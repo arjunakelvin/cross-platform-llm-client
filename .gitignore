@@ -102,3 +102,9 @@ reference_local_diffusion/
 # Prebuilt llama.cpp for iOS (scripts/build_llama_ios.sh)
 local_plugins/llama_flutter_android/ios/llama_ios/*
 !local_plugins/llama_flutter_android/ios/llama_ios/README.md
+
+# wrangler files
+.wrangler
+.dev.vars*
+!.dev.vars.example
+!.env.example
