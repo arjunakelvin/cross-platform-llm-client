@@ -26,7 +26,7 @@ class HomeView extends GetView<HomeController> {
     _NavItem(
         icon: Icons.sell_outlined,
         activeIcon: Icons.sell_rounded,
-        label: 'Plans'),
+        label: 'Subscribe'),
     if (!kIsWeb)
       _NavItem(
           icon: Icons.lan_outlined,

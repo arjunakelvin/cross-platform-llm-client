@@ -1,4 +1,4 @@
-// Tab **Plans** — paket berbayar (credit pack & membership VIP/Pro).
+// Tab **Subscribe** — paket berbayar (credit pack & membership VIP/Pro).
 //
 // Alur pembelian:
 // 1. User memilih paket → pilih metode (ShopeePay/GoPay).
@@ -21,6 +21,7 @@ import 'package:image_picker/image_picker.dart';
 import '../core/ui.dart';
 import '../services/admin_db_service.dart' show AdminAccount;
 import '../services/discord_service.dart';
+import '../services/file_safety.dart';
 import '../services/plans_service.dart';
 
 class PlansView extends StatefulWidget {
@@ -61,7 +62,7 @@ class _PlansViewState extends State<PlansView> {
     final t = AppTokens.of(context);
     return Scaffold(
       backgroundColor: t.bg,
-      appBar: appScreenBar(context, title: 'Plans'),
+      appBar: appScreenBar(context, title: 'Subscribe'),
       // Halaman tidak boleh makin panjang ke bawah: daftar paket dan daftar
       // pesanan masing-masing dibikin area scroll sendiri.
       body: Column(
@@ -793,9 +794,21 @@ class _PlansViewState extends State<PlansView> {
         );
       }
       if (file == null) return;
+      // Validasi magic bytes lokal sebelum unggah.
+      final safetyBytes = await file.readAsBytes();
+      if (!isSafeMediaBytes(safetyBytes, video: mode == 'video')) {
+        if (!mounted || !context.mounted) return;
+        showToast(
+          'Berkas ditolak',
+          'Isi berkas bukan gambar/video yang valid (JPG/PNG/WebP/MP4) atau '
+              'mengandung konten berbahaya.',
+          tone: ToastTone.error,
+        );
+        return;
+      }
       // XFile.readAsBytes() bekerja di native & Flutter web (dart:io File
       // tidak tersedia di browser).
-      final bytes = await file.readAsBytes();
+      final bytes = safetyBytes;
       final mime = file.name.toLowerCase().endsWith('.png')
           ? 'image/png'
           : mode == 'video'

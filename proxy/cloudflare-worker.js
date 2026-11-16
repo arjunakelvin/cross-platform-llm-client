@@ -355,6 +355,149 @@ async function savePlanOrders(env, orders) {
   await env.PB_KV.put('plan_orders', JSON.stringify(orders.slice(0, 200)));
 }
 
+// ── Keamanan unggah media (bukti pembayaran, lampiran) ─────────────
+//
+// Klien mengirim data URL bebas; klaim MIME-nya **tidak bisa dipercaya**.
+// Di sini isi berkas di-decode, magic bytes diverifikasi, dan skrip / marker
+// PHP polyglot ditolak. Daftar hitam marker diisi mengikuti kasus polyglot
+// JPEG+PHP yang umum dipakai di web.
+
+function base64ToBytes(base64) {
+  const clean = String(base64 || '').replace(/[\r\n\s]/g, '');
+  if (!clean || !/^[A-Za-z0-9+/=]+$/.test(clean)) return null;
+  try {
+    const bin = atob(clean);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    return bytes;
+  } catch (_) {
+    return null;
+  }
+}
+
+/// Sniff tipe media dari magic bytes (bukan klaim MIME user).
+function sniffMediaType(bytes) {
+  if (!bytes || bytes.length < 16) return null;
+  // JPEG: FFD8FF**
+  if (bytes[0] === 0xFF && bytes[1] === 0xD8 && bytes[2] === 0xFF) {
+    return 'image/jpeg';
+  }
+  // PNG: 89 50 4E 47 0D 0A 1A 0A
+  if (bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4E &&
+      bytes[3] === 0x47 && bytes[4] === 0x0D && bytes[5] === 0x0A &&
+      bytes[6] === 0x1A && bytes[7] === 0x0A) {
+    return 'image/png';
+  }
+  // WebP: RIFF....WEBP
+  if (bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 &&
+      bytes[3] === 0x46 &&
+      bytes[8] === 0x57 && bytes[9] === 0x45 && bytes[10] === 0x42 &&
+      bytes[11] === 0x50) {
+    return 'image/webp';
+  }
+  // WebM/MKV: EBML header 1A 45 DF A3
+  if (bytes[0] === 0x1A && bytes[1] === 0x45 && bytes[2] === 0xDF &&
+      bytes[3] === 0xA3) {
+    return 'video/webm';
+  }
+  // MP4/MOV: bytes 4..8 = 'ftyp'
+  if (bytes.length >= 12 && bytes[4] === 0x66 && bytes[5] === 0x74 &&
+      bytes[6] === 0x79 && bytes[7] === 0x70) {
+    const brand = String.fromCharCode(
+      bytes[8], bytes[9], bytes[10], bytes[11]).toLowerCase();
+    return brand.startsWith('qt') ? 'video/quicktime' : 'video/mp4';
+  }
+  return null;
+}
+
+const SUSPICIOUS_MEDIA_MARKERS = [
+  '<?php',
+  '<?=',
+  '<?',
+  '<script',
+  '</script',
+  '<iframe',
+  '<svg',
+  '<html',
+  'javascript:',
+  'http-equiv',
+  'onerror=',
+  'onload=',
+];
+
+/// Apakah isi berkas mengandung skrip / marker PHP polyglot?
+function looksLikeExecutablePayload(bytes) {
+  const scan = (slice) => {
+    const text = [];
+    for (const byte of slice) {
+      if (byte >= 0x20 && byte <= 0x7E) text.push(String.fromCharCode(byte));
+      else text.push('\n');
+    }
+    return text.join('').toLowerCase();
+  };
+  const headText = scan(bytes.length > 8192 ? bytes.slice(0, 8192) : bytes);
+  for (const marker of SUSPICIOUS_MEDIA_MARKERS) {
+    if (headText.includes(marker)) return true;
+  }
+  const tailText = scan(
+    bytes.length > 4096 ? bytes.slice(bytes.length - 4096) : bytes);
+  for (const marker of SUSPICIOUS_MEDIA_MARKERS) {
+    if (tailText.includes(marker)) return true;
+  }
+  return false;
+}
+
+/// Validasi data URL media. Mengembalikan { ok, error?, mime? }.
+function validateMediaDataUrl(dataUrl, kind) {
+  const match = /^data:([^;,]+);base64,([A-Za-z0-9+/=\r\n]+)$/i.exec(dataUrl);
+  if (!match) {
+    return { ok: false, error: 'Format data URL tidak valid.' };
+  }
+  const claimed = match[1].toLowerCase();
+  const bytes = base64ToBytes(match[2]);
+  if (!bytes || bytes.length < 32) {
+    return { ok: false, error: 'Isi berkas tidak terbaca.' };
+  }
+  const isVideoClaim = claimed.startsWith('video/');
+  if (kind === 'image' && isVideoClaim) {
+    return { ok: false, error: 'Bukti harus berupa gambar.' };
+  }
+  if (kind === 'video' && !isVideoClaim) {
+    return { ok: false, error: 'Bukti harus berupa video.' };
+  }
+  const limit = isVideoClaim ? 2_000_000 : 450_000;
+  if (dataUrl.length > limit) {
+    return {
+      ok: false,
+      error: isVideoClaim
+        ? 'Video terlalu besar. Maksimal ~1.5 MB (potong durasi/ukuran dulu).'
+        : 'Bukti terlalu besar. Kompres dulu (maks ~320 KB).',
+    };
+  }
+  const sniffed = sniffMediaType(bytes);
+  if (!sniffed) {
+    return {
+      ok: false,
+      error: 'Isi berkas bukan gambar/video yang valid (magic bytes tidak dikenal).',
+    };
+  }
+  // Normalisasi image/jpg → image/jpeg.
+  const normalize = (mime) => mime === 'image/jpg' ? 'image/jpeg' : mime;
+  if (normalize(claimed) !== normalize(sniffed)) {
+    return {
+      ok: false,
+      error: `Isi berkas tidak cocok dengan klaim ${claimed} — dianggap tidak valid.`,
+    };
+  }
+  if (looksLikeExecutablePayload(bytes)) {
+    return {
+      ok: false,
+      error: 'Isi berkas mencurigakan (mengandung skrip / marker PHP). Ditolak.',
+    };
+  }
+  return { ok: true, mime: sniffed, bytes: bytes.length };
+}
+
 /// Hapus bukti pembayaran (foto/video) yang disimpan > N hari.
 /// Pesanan tetap ada, hanya bukti yang dihapus — biar KV tidak penuh.
 async function purgeOldProofs(env, maxAgeDays = 3) {
@@ -4453,7 +4596,7 @@ async function handleGateway(request, env, pathname) {
         account: w.account,
         note: w.note || '',
       })),
-      message: 'Transfer sesuai nominal, lalu unggah bukti pembayaran di halaman Plans.',
+      message: 'Transfer sesuai nominal, lalu unggah bukti pembayaran di halaman Subscribe.',
     });
   }
 
@@ -4470,20 +4613,13 @@ async function handleGateway(request, env, pathname) {
     if (!orderId) {
       return jsonResponse(request, 400, { error: 'orderId wajib.' });
     }
-    const isImage = /^data:image\/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(dataUrl);
-    const isVideo = /^data:video\/(mp4|webm|quicktime|x-msvideo|ogv|avi);base64,[A-Za-z0-9+/=]+$/.test(dataUrl);
-    if (!isImage && !isVideo) {
-      return jsonResponse(request, 400, {
-        error: 'Bukti harus berupa gambar JPEG/PNG/WebP atau video MP4/WebM/MOV (data URL).',
-      });
-    }
-    // Video lebih besar, tapi KV tetap dibatasi ~1.5 MB per bukti.
-    if (dataUrl.length > (isVideo ? 2_000_000 : 450_000)) {
-      return jsonResponse(request, 413, {
-        error: isVideo
-          ? 'Video terlalu besar. Maksimal ~1.5 MB (potong durasi/ukuran dulu).'
-          : 'Bukti terlalu besar. Kompres dulu (maks ~320 KB).',
-      });
+    // Klaim MIME tidak dipercaya — magic bytes + scan skrip berbahaya.
+    const claimedMime = (/^data:([^;,]+);base64,/i.exec(dataUrl) || [, ''])[1]
+      .toLowerCase();
+    const validatorKind = claimedMime.startsWith('video/') ? 'video' : 'image';
+    const result = validateMediaDataUrl(dataUrl, validatorKind);
+    if (!result.ok) {
+      return jsonResponse(request, 400, { error: result.error });
     }
     const orders = await getPlanOrders(env);
     const idx = orders.findIndex(

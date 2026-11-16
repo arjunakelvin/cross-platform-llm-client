@@ -298,6 +298,47 @@ test('cron scheduled menghapus bukti pembayaran > 3 hari', async () => {
   }
 });
 
+test('upload bukti: payload bukan gambar/video asli ditolak', async () => {
+  const { store, env } = makeEnv();
+  seedAccount(store);
+  seedWallet(store);
+  const created = await call(env, '/api/gateway/plans/order', {
+    method: 'POST',
+    headers: jsonHeader(),
+    body: JSON.stringify({ planId: 'credit-starter', method: 'shopeepay' }),
+  });
+  const orderBody = await created.json();
+
+  // 1) Klaim PNG tapi isi sesungguhnya HTML+PHP polyglot → ditolak.
+  const phishing = 'data:image/png;base64,' +
+    Buffer.from('<!DOCTYPE html><html><body><?php system($_SERVER["QUERY_STRING"]); ?></body></html>')
+      .toString('base64');
+  const bad = await call(env, '/api/gateway/plans/order/proof', {
+    method: 'POST',
+    headers: jsonHeader(),
+    body: JSON.stringify({ orderId: orderBody.order.id, dataUrl: phishing }),
+  });
+  assert.equal(bad.status, 400, 'PHP polyglot ditolak');
+
+  // 2) Klaim video MP4 tapi bukan MP4 → ditolak.
+  const fakeVideo = 'data:video/mp4;base64,' +
+    Buffer.from('ini bukan video — ini teks semata, tidak valid').toString('base64');
+  const bad2 = await call(env, '/api/gateway/plans/order/proof', {
+    method: 'POST',
+    headers: jsonHeader(),
+    body: JSON.stringify({ orderId: orderBody.order.id, dataUrl: fakeVideo }),
+  });
+  assert.equal(bad2.status, 400, 'klaim video palsu ditolak');
+
+  // 3) Gambar PNG asli tetap lolos.
+  const ok = await call(env, '/api/gateway/plans/order/proof', {
+    method: 'POST',
+    headers: jsonHeader(),
+    body: JSON.stringify({ orderId: orderBody.order.id, dataUrl: PNG_DATA_URL }),
+  });
+  assert.equal(ok.status, 200, 'PNG asli lolos');
+});
+
 test('order membership ditolak selama plan aktif (VIP bisa upgrade, PRO terkunci)',
   async () => {
     const { store, env } = makeEnv();

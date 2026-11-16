@@ -24,6 +24,7 @@ import '../services/hive_service.dart';
 import '../services/inference_service.dart';
 import '../services/cloud_service.dart';
 import '../services/dashboard_config_service.dart';
+import '../services/file_safety.dart';
 import '../services/local_image_service.dart';
 import '../services/app_log_service.dart';
 import '../services/image_generation_notification_service.dart';
@@ -273,6 +274,15 @@ class ChatController extends GetxController {
     );
     if (file == null) return;
     final bytes = await file.readAsBytes();
+    if (!isSafeMediaBytes(bytes, video: false)) {
+      showToast(
+        'Berkas ditolak',
+        'Isi berkas bukan gambar yang valid (JPG/PNG/WebP) atau mengandung '
+            'konten berbahaya.',
+        tone: ToastTone.error,
+      );
+      return;
+    }
     await _applyPickedImage(
       bytes: bytes,
       originalName: file.name,
