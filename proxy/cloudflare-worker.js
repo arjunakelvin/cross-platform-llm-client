@@ -379,6 +379,8 @@ const DEFAULT_CONFIG = {
   guestTokenBalance: 10000000, // 10M tanpa login
   loginTokenBalance: 20000000, // 20M setelah login Discord (10M + bonus 10M)
   tokenResetDays: 1, // durasi reset token (hari), bisa diubah di dashboard
+  // Media sosial yang ditampilkan di aplikasi (Pengaturan → About).
+  socials: { discord: '', instagram: '', whatsapp: '', telegram: '' },
   // Kuota RPM per tier (request per model per akun). Key = tier.
   rpm: { ...DEFAULT_RPM_LIMITS },
   rpmResetDays: DEFAULT_RPM_RESET_DAYS,
@@ -456,6 +458,32 @@ async function getConfig(env) {
     ...stored,
     rpm: { ...DEFAULT_CONFIG.rpm, ...storedRpm },
     discord: { ...DEFAULT_CONFIG.discord, ...(stored.discord || {}) },
+    socials: { ...DEFAULT_CONFIG.socials, ...(stored.socials || {}) },
+  };
+}
+
+/// Bersihkan nilai link media sosial dari admin (trim + hanya https/http).
+function cleanSocials(input) {
+  const src = input && typeof input === 'object' ? input : {};
+  const clean = (value) => {
+    const text = String(value || '').trim().slice(0, 300);
+    if (!text) return '';
+    try {
+      const url = new URL(text);
+      return (url.protocol === 'https:' || url.protocol === 'http:')
+        ? url.toString()
+        : '';
+    } catch {
+      return text.startsWith('wa.me/') || text.startsWith('t.me/')
+        ? 'https://' + text
+        : '';
+    }
+  };
+  return {
+    discord: clean(src.discord),
+    instagram: clean(src.instagram),
+    whatsapp: clean(src.whatsapp),
+    telegram: clean(src.telegram),
   };
 }
 
@@ -1801,6 +1829,8 @@ function publicConfig(request, config) {
     managerUrl: config.managerUrl || '',
     // Prompt global admin ikut ke aplikasi lewat config publik (bukan rahasia).
     systemPrompt: (config.systemPrompt || '').trim(),
+    // Media sosial (link publik yang tampil di Pengaturan → About aplikasi).
+    socials: cleanSocials(config.socials),
   };
 }
 
@@ -2312,6 +2342,8 @@ async function handleAdmin(request, env, pathname) {
         managerUrl: config.managerUrl || '',
         managerSecretKey: config.managerSecretKey || '',
         systemPrompt: config.systemPrompt || '',
+        // Media sosial yang tampil di aplikasi.
+        socials: cleanSocials(config.socials),
       });
     }
     if (request.method === 'PATCH') {
@@ -2366,6 +2398,9 @@ async function handleAdmin(request, env, pathname) {
       const rpmResetDays = Math.floor(Number(body.rpmResetDays) || 0);
       if (rpmResetDays === 7 || rpmResetDays === 1) {
         next.rpmResetDays = rpmResetDays;
+      }
+      if (body.socials && typeof body.socials === 'object') {
+        next.socials = cleanSocials(body.socials);
       }
       if (typeof body.dailyRequestLimit === 'number' &&
           body.dailyRequestLimit >= 0) {

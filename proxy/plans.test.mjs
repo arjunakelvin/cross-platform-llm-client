@@ -455,6 +455,43 @@ test('harga pesanan memakai harga diskon saat sale aktif, harga asli kalau lewat
     assert.equal(expiredBody.order.priceIdr, 100000, 'sale berakhir → harga asli');
   });
 
+test('RPM kembali ke tier free saat plan kedaluwarsa / dihapus admin', async () => {
+  const { store, env } = makeEnv();
+  seedAccount(store);
+
+  // Set VIP 1 hari → RPM VIP (default 30).
+  const set = await setPlan(env, { planAction: 'set', planTier: 'vip', planDays: 1 });
+  assert.equal(set.status, 200);
+  const quota1 = await call(env, '/api/auth/request-quota', {
+    headers: { Authorization: `Bearer ${SESSION}` },
+  });
+  const body1 = await quota1.json();
+  assert.equal(body1.tier, 'vip');
+  assert.equal(body1.limit, 30);
+
+  // Paksa expired: RPM kembali ke free (15).
+  const acc = JSON.parse(store.get('account:u1'));
+  acc.plan.expiresAt = Date.now() - 1000;
+  store.set('account:u1', JSON.stringify(acc));
+  const expired = await call(env, '/api/auth/request-quota', {
+    headers: { Authorization: `Bearer ${SESSION}` },
+  });
+  const bodyExpired = await expired.json();
+  assert.equal(bodyExpired.tier, 'free');
+  assert.equal(bodyExpired.limit, 15, 'expired → RPM free 15');
+
+  // Admin set VIP lagi, lalu clear (hapus plan) → kembali ke free.
+  await setPlan(env, { planAction: 'set', planTier: 'vip', planDays: 30 });
+  const clear = await setPlan(env, { planAction: 'clear' });
+  assert.equal(clear.status, 200);
+  const afterClear = await call(env, '/api/auth/request-quota', {
+    headers: { Authorization: `Bearer ${SESSION}` },
+  });
+  const bodyClear = await afterClear.json();
+  assert.equal(bodyClear.tier, 'free');
+  assert.equal(bodyClear.limit, 15, 'clear plan → RPM free 15');
+});
+
 test('method pembayaran selain shopeepay/gopay ditolak', async () => {
   const { store, env } = makeEnv();
   seedAccount(store);

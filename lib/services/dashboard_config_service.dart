@@ -400,6 +400,10 @@ class DashboardConfigService extends GetxService {
   /// prompt bawaannya (model uncensored tetap punya prompt sendiri).
   final systemPrompt = ''.obs;
 
+  /// Media sosial dari dashboard admin: `{discord, instagram, whatsapp,
+  /// telegram}` — kosong berarti tidak ditampilkan.
+  final socials = <String, String>{}.obs;
+
   /// Statistik cache daftar model (24 jam terakhir) dari server.
   final cacheHitRate = 0.0.obs;
   final cacheHits = 0.obs;
@@ -702,6 +706,16 @@ class DashboardConfigService extends GetxService {
     defaultTier.value =
         (data['defaultTier'] ?? 'free').toString().trim().toLowerCase();
     systemPrompt.value = (data['systemPrompt'] ?? '').toString().trim();
+    // Media sosial dari dashboard (Pengaturan → About → Media sosial).
+    final rawSocials = data['socials'];
+    final parsedSocials = <String, String>{};
+    if (rawSocials is Map) {
+      for (final key in const ['discord', 'instagram', 'whatsapp', 'telegram']) {
+        final value = (rawSocials[key] ?? '').toString().trim();
+        if (value.isNotEmpty) parsedSocials[key] = value;
+      }
+    }
+    socials.assignAll(parsedSocials);
     loadedAt.value = DateTime.now();
     _loaded = true;
   }

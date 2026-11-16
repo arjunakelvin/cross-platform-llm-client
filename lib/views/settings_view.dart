@@ -1,8 +1,11 @@
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_svg/flutter_svg.dart';
 import 'package:get/get.dart';
+import 'package:url_launcher/url_launcher.dart';
 import '../controllers/settings_controller.dart';
+import '../services/dashboard_config_service.dart';
 import '../services/discord_service.dart';
 import '../core/ui.dart';
 import '../widgets/account_info_sheet.dart';
@@ -143,9 +146,69 @@ class SettingsView extends GetView<SettingsController> {
                     : 'Version ${controller.appVersion.value} · by distro-kelvin',
               ),
             ]),
+            // Bagian tersembunyi otomatis kalau admin belum mengisi link.
+            Obx(() {
+              final config = Get.isRegistered<DashboardConfigService>()
+                  ? Get.find<DashboardConfigService>()
+                  : null;
+              final socials = config?.socials.value ?? const <String, String>{};
+              if (socials.isEmpty) return const SizedBox.shrink();
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const SectionHeader('Media sosial',
+                      padding: EdgeInsets.fromLTRB(4, 8, 4, 8)),
+                  _buildSocialGroup(context, socials),
+                ],
+              );
+            }),
           ],
         );
       }),
+    );
+  }
+
+  // ─── Media sosial (link diatur dari dashboard admin) ───────────────
+
+  static const _socialDefs = <(String, String, String, Color)>[
+    ('discord', 'Discord', 'assets/icons/social/discord.svg', Color(0xFF5865F2)),
+    ('instagram', 'Instagram', 'assets/icons/social/instagram.svg', Color(0xFFE1306C)),
+    ('whatsapp', 'WhatsApp', 'assets/icons/social/whatsapp.svg', Color(0xFF25D366)),
+    ('telegram', 'Telegram', 'assets/icons/social/telegram.svg', Color(0xFF229ED9)),
+  ];
+
+  Future<void> _openExternal(String url) async {
+    final uri = Uri.tryParse(url);
+    if (uri == null || !uri.hasScheme) return;
+    try {
+      await launchUrl(uri, mode: LaunchMode.externalApplication);
+    } catch (_) {
+      // Jika browser eksternal tidak bisa dibuka, biarkan diam.
+    }
+  }
+
+  /// Grup media sosial di About. Link & logo tampil sesuai brand.
+  Widget _buildSocialGroup(
+      BuildContext context, Map<String, String> socials) {
+    return AppGroup(
+      dividerIndent: 60,
+      children: [
+        for (final (key, label, asset, color) in _socialDefs)
+          if ((socials[key] ?? '').trim().isNotEmpty)
+            AppRow(
+              leading: SvgPicture.asset(
+                asset,
+                width: 22,
+                height: 22,
+                colorFilter: ColorFilter.mode(color, BlendMode.srcIn),
+              ),
+              title: label,
+              subtitle: socials[key],
+              chevron: true,
+              onTap: () => _openExternal(socials[key]!),
+            ),
+      ],
     );
   }
 
