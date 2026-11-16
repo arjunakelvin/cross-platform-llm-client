@@ -221,19 +221,12 @@ class _PlansViewState extends State<PlansView> {
           Container(
             decoration: BoxDecoration(
               color: superSale
-                  ? null
+                  ? saleBlueFill
                   : (plan.isLimitedSale ? _goldFill : baseT.fill),
-              gradient: superSale
-                  ? const LinearGradient(
-                      begin: Alignment.topLeft,
-                      end: Alignment.bottomRight,
-                      colors: [saleNavyTop, saleNavyBottom],
-                    )
-                  : null,
               border: plan.isLimitedSale
                   ? Border.all(
                       color: superSale
-                          ? saleBlue.withValues(alpha: 0.75)
+                          ? saleBlueDeep.withValues(alpha: 0.65)
                           : _goldDeep.withValues(alpha: 0.65),
                       width: 1.5,
                     )
@@ -242,10 +235,10 @@ class _PlansViewState extends State<PlansView> {
               boxShadow: superSale
                   ? [
                       BoxShadow(
-                        color: saleBlueDeep.withValues(alpha: 0.35),
-                        blurRadius: 24,
-                        spreadRadius: 0.5,
-                        offset: const Offset(0, 8),
+                        color: saleBlueDeep.withValues(alpha: 0.22),
+                        blurRadius: 18,
+                        spreadRadius: 0.2,
+                        offset: const Offset(0, 6),
                       ),
                     ]
                   : null,
@@ -258,13 +251,11 @@ class _PlansViewState extends State<PlansView> {
                 child: const IgnorePointer(child: SuperSaleFireworks()),
               ),
             ),
-          // Konten kartu — Super Sale memakai token gelap (teks terang di
-          // atas navy).
-          Theme(
-            data: Theme.of(context).copyWith(brightness: Brightness.dark),
-            child: Builder(builder: (context) {
-              final t = superSale ? AppTokens.of(context) : baseT;
-              return Padding(
+          // Konten kartu — kartu tetap terang; hanya header & harga Sale
+          // yang berwarna.
+          Builder(builder: (context) {
+            final t = baseT;
+            return Padding(
                 padding: const EdgeInsets.all(14),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -371,7 +362,6 @@ class _PlansViewState extends State<PlansView> {
         ),
         );
         }),
-      ),
       if (soldOut)
             Positioned.fill(
               child: AbsorbPointer(

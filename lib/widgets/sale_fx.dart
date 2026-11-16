@@ -13,12 +13,12 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 
-/// Palet biru untuk kartu Super Sale.
+/// Palet biru untuk kartu Super Sale (kartu tetap TERANG; hanya aksen &
+/// header yang biru).
 const Color saleBlue = Color(0xFF60A5FA);
 const Color saleBlueDeep = Color(0xFF3B82F6);
-const Color saleBlueOnBlue = Color(0xFF9CC8FF);
-const Color saleNavyTop = Color(0xFF17294B);
-const Color saleNavyBottom = Color(0xFF0B1830);
+const Color saleBlueOnBlue = Color(0xFF2563EB); // teks/harga di atas tint biru
+const Color saleBlueFill = Color(0x1F3B82F6);   // tint biru transparan
 
 /// Badge "SALE" kuning keemasan dengan ikon jam — melayang di atas logo
 /// tombol nav Subscribe. Berdenyut halus supaya menarik perhatian.
@@ -242,12 +242,15 @@ class _Spark {
 
 class _SuperSaleFireworksState extends State<SuperSaleFireworks>
     with SingleTickerProviderStateMixin {
+  // Warna jenuh yang terbaca di atas kartu terang (tint biru muda) —
+  // putih/magenta muda terlalu pudar di latar terang.
   static const _palette = <Color>[
-    Color(0xFFFFD166), // emas — kontras di atas navy
-    Color(0xFF7DD3FC), // cyan
-    Color(0xFFFF8FAB), // pink
-    Color(0xFFFFFFFF), // putih
-    Color(0xFFB388FF), // ungu
+    Color(0xFFF97316), // oranye
+    Color(0xFFEF4444), // merah
+    Color(0xFFDB2777), // pink tua
+    Color(0xFF7C3AED), // ungu
+    Color(0xFF0EA5E9), // cyan
+    Color(0xFFEAB308), // amber
   ];
 
   late final AnimationController _controller;
@@ -381,8 +384,8 @@ class _FireworksPainter extends CustomPainter {
         Offset(rocket.x, rocket.y),
         2.6,
         Paint()
-          ..color = Colors.white
-          ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 2.4),
+          ..color = rocket.color
+          ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 2.2),
       );
     }
 
@@ -392,7 +395,7 @@ class _FireworksPainter extends CustomPainter {
       final twinkle = 0.62 + 0.38 * math.sin(time * 16 + spark.phase);
       final alpha = math.pow(1 - t, 1.5).toDouble() * twinkle;
       if (alpha <= 0.02) continue;
-      final radius = 1.35 + (1 - t) * 1.15;
+      final radius = 1.8 + (1 - t) * 1.5;
       final paint = Paint()..color = spark.color.withValues(alpha: alpha);
       final pos = Offset(spark.x, spark.y);
       canvas.drawCircle(pos, radius, paint);
