@@ -994,6 +994,7 @@ function providerMetadataLimitItem(item) {
     item.max_context_length,
     item.max_input_tokens,
     item.input_token_limit,
+    item.inputTokenLimit,
     item.contextSize,
     item.context_size,
     properties.context_length,
@@ -1004,6 +1005,7 @@ function providerMetadataLimitItem(item) {
     item.max_output_tokens,
     item.max_tokens,
     item.output_token_limit,
+    item.outputTokenLimit,
     item.maxOutput,
     item.max_output,
     top.max_completion_tokens,
@@ -1015,9 +1017,11 @@ function providerMetadataLimitItem(item) {
   return { id, contextSize, maxOutput };
 }
 
-/// Endpoint `/models` yang mungkin dipakai provider. Format OpenAI-compatible
-/// umumnya `/v1/models`; Anthropic `/v1/models`; Cloudflare memakai
-/// `/ai/models/search`.
+/// Tautan model listing untuk provider Google Gemini (v1beta).
+function isGoogleApiHost(value) {
+  return /(^|\/\/)generativelanguage\.googleapis\.com\//i.test(String(value || ''));
+}
+
 function providerMetadataUrls(provider) {
   const raw = String(provider && provider.baseUrl || '')
     .trim().replace(/\/+$/, '');
@@ -1029,6 +1033,13 @@ function providerMetadataUrls(provider) {
   };
   const accountsMatch =
     raw.match(/^(https?:\/\/[^/]+\/client\/v4\/accounts\/[^/]+)/i);
+  if (isGoogleApiHost(raw) || /^google$/.test(String(provider.format || '').toLowerCase())) {
+    // Gemini REST: daftar model di /v1beta/models.
+    const root = raw.replace(/\/models(\/.*)?$/i, '');
+    if (/\/v\d/i.test(root)) add(`${root}/models`);
+    else add(`${root}/v1beta/models`);
+    return urls;
+  }
   if (accountsMatch) {
     add(`${accountsMatch[1]}/ai/models/search`);
     add(`${accountsMatch[1]}/ai/models`);
@@ -1132,11 +1143,12 @@ function isCloudflareApiHost(value) {
 /// `/v1/messages`.
 function apiProviderMode(provider, model) {
   const explicit = String(provider.format || 'auto');
-  if (['openai', 'anthropic', 'cloudflare', 'cloudflare-universal']
+  if (['openai', 'anthropic', 'cloudflare', 'cloudflare-universal', 'google']
     .includes(explicit)) {
     return explicit;
   }
   const raw = String(provider.baseUrl || '').trim().replace(/\/+$/, '');
+  if (isGoogleApiHost(raw)) return 'google';
   const modelId = apiProviderModelName(provider, model);
   const anthropicHost = /(^|\/\/)api\.anthropic\.com\//i.test(raw);
   const anthropicModel = /^anthropic\//i.test(modelId) ||
@@ -1165,12 +1177,28 @@ function apiProviderMode(provider, model) {
 /// URL final yang dipanggil gateway + mode body-nya.
 /// Admin cukup menempel salah satu bentuk base URL Cloudflare; sisa path
 /// dilengkapi otomatis supaya tidak perlu paham perbedaan endpoint.
-function apiProviderTarget(provider, model) {
+function apiProviderTarget(provider, model, wantsStream) {
   const raw = String(provider.baseUrl || '').trim();
   if (!raw) return { url: '', mode: 'openai' };
   const base = raw.replace(/\/+$/, '');
   const modelId = apiProviderModelName(provider, model).replace(/^\/+/, '');
   const mode = apiProviderMode(provider, model);
+
+  if (mode === 'google') {
+    // Gemini REST:
+    //   POST /models/{model}:generateContent            (non-stream)
+    //   POST /models/{model}:streamGenerateContent?alt=sse (stream)
+    let root = base.replace(/\/models(\/[^/]*)?$/i, '');
+    root = root.replace(/\/v\d[a-z0-9.]*$/i, '');
+    const versioned = `${root}/v1beta`;
+    if (wantsStream) {
+      return {
+        url: `${versioned}/models/${modelId}:streamGenerateContent?alt=sse`,
+        mode,
+      };
+    }
+    return { url: `${versioned}/models/${modelId}:generateContent`, mode };
+  }
 
   if (mode === 'cloudflare') {
     if (/\/ai\/run\/.+/i.test(base)) return { url: base, mode };
@@ -1225,6 +1253,11 @@ function apiProviderHeaders(provider, mode, model) {
   const headers = new Headers();
   headers.set('Content-Type', 'application/json');
   const key = String(provider.apiKey || '').trim();
+  if (mode === 'google') {
+    // Gemini REST: key di header `x-goog-api-key`.
+    if (key) headers.set('x-goog-api-key', key);
+    return headers;
+  }
   const nativeAnthropic =
     mode === 'anthropic' && /anthropic\.com/i.test(String(provider.baseUrl));
   if (nativeAnthropic) {
@@ -1315,12 +1348,83 @@ function openAiToAnthropic(body, modelId, maxTokens) {
   return result;
 }
 
+/// Ubah content OpenAI (string / array part) ke `parts` Gemini.
+function openAiContentToGemini(content) {
+  if (typeof content === 'string') return [{ text: content }];
+  if (!Array.isArray(content)) return [];
+  const parts = [];
+  for (const part of content) {
+    if (!part || typeof part !== 'object') continue;
+    if (part.type === 'text' && typeof part.text === 'string') {
+      if (part.text.trim()) parts.push({ text: part.text });
+      continue;
+    }
+    if (part.type === 'image_url' && part.image_url &&
+        typeof part.image_url.url === 'string') {
+      const dataUrl = /^data:([^;]+);base64,(.+)$/i.exec(String(part.image_url.url));
+      if (dataUrl) {
+        parts.push({
+          inline_data: { mime_type: dataUrl[1], data: dataUrl[2] },
+        });
+      } else if (/^https?:/i.test(part.image_url.url)) {
+        parts.push({ file_data: { file_uri: part.image_url.url } });
+      }
+    }
+  }
+  return parts;
+}
+
+/// Body Google Gemini (v1beta) dari body OpenAI chat completions.
+function openAiToGemini(body, maxTokens) {
+  const contents = [];
+  const systemTexts = [];
+  for (const message of Array.isArray(body && body.messages) ? body.messages : []) {
+    if (!message || !message.role) continue;
+    const role = String(message.role).toLowerCase();
+    const parts = openAiContentToGemini(message.content);
+    if (!parts.length) continue;
+    if (role === 'system' || role === 'developer') {
+      const text = parts.map((p) => p.text || '').join('\n');
+      if (text.trim()) systemTexts.push(text);
+      continue;
+    }
+    if (role !== 'user' && role !== 'assistant') continue;
+    contents.push({ role: role === 'assistant' ? 'model' : 'user', parts });
+  }
+  if (!contents.length) {
+    contents.push({ role: 'user', parts: [{ text: 'Halo' }] });
+  }
+  const generationConfig = {
+    // Gemini mewajibkan maxOutputTokens ≥ 1.
+    maxOutputTokens: Math.max(1, Number(maxTokens) || 1024),
+  };
+  if (body && body.temperature !== undefined) {
+    generationConfig.temperature = body.temperature;
+  }
+  if (body && body.top_p !== undefined) {
+    generationConfig.topP = body.top_p;
+  }
+  if (body && body.stop !== undefined) {
+    generationConfig.stopSequences = Array.isArray(body.stop)
+      ? body.stop.map(String)
+      : [String(body.stop)];
+  }
+  const result = { contents, generationConfig };
+  if (systemTexts.length) {
+    result.systemInstruction = { parts: [{ text: systemTexts.join('\n\n') }] };
+  }
+  return result;
+}
+
 /// Body request sesuai mode upstream.
 function apiProviderBody(provider, model, body, maxTokens) {
   const mode = apiProviderMode(provider, model);
   const modelId = apiProviderModelName(provider, model);
   if (mode === 'anthropic') {
     return openAiToAnthropic(body, modelId, maxTokens);
+  }
+  if (mode === 'google') {
+    return openAiToGemini(body, maxTokens);
   }
   const base = { ...body, max_tokens: maxTokens };
   delete base.model;
@@ -1342,13 +1446,33 @@ function apiProviderBody(provider, model, body, maxTokens) {
   return openai;
 }
 
-/// Ambil teks dari respons non-OpenAI (Anthropic / Workers AI / universal).
+/// Ambil teks dari respons non-OpenAI (Anthropic / Workers AI / universal /
+/// Gemini).
 function providerText(data) {
   if (!data) return '';
   if (typeof data === 'string') return data;
   if (typeof data.response === 'string') return data.response;
   if (typeof data.output_text === 'string') return data.output_text;
   if (typeof data.text === 'string') return data.text;
+  // Google Gemini: [{candidates: [{content: {parts: [...]}}]}]
+  if (Array.isArray(data.candidates)) {
+    const parts = [];
+    for (const candidate of data.candidates) {
+      const content = candidate && (candidate.content || candidate);
+      const list = Array.isArray(content && content.parts) ? content.parts : [];
+      for (const part of list) {
+        if (!part || typeof part !== 'object') continue;
+        const inline = part.inlineData || part.inline_data;
+        const mime = String((inline && (inline.mimeType || inline.mime_type)) || '');
+        if (inline && mime.startsWith('image/') && typeof inline.data === 'string') {
+          // Chat mengenali prefiks IMAGE_BASE64.
+          return '[IMAGE_BASE64]' + inline.data;
+        }
+        if (typeof part.text === 'string' && part.text) parts.push(part.text);
+      }
+    }
+    return parts.join('');
+  }
   if (Array.isArray(data.content)) {
     return data.content
       .filter((block) => block && block.type === 'text' &&
@@ -1378,17 +1502,21 @@ function unwrapProviderResult(data) {
 /// Normalisasi respons provider apa pun menjadi `chat.completion` OpenAI.
 function normalizeProviderChatResponse(data, modelId, fallbackPromptTokens) {
   const root = unwrapProviderResult(data);
-  const rawUsage = (root && root.usage) || (data && data.usage) || {};
+  const rawUsage = (root && root.usage) || (data && data.usage) ||
+    (root && root.usageMetadata) || (data && data.usageMetadata) || {};
   let promptTokens = Number(
-    rawUsage.prompt_tokens ?? rawUsage.input_tokens) || 0;
+    rawUsage.prompt_tokens ?? rawUsage.input_tokens ??
+    rawUsage.promptTokenCount) || 0;
   let completionTokens = Number(
-    rawUsage.completion_tokens ?? rawUsage.output_tokens) || 0;
+    rawUsage.completion_tokens ?? rawUsage.output_tokens ??
+    rawUsage.candidatesTokenCount) || 0;
   if (!promptTokens) promptTokens = Number(fallbackPromptTokens) || 0;
   // Token prompt yang dilayani dari cache provider (kalau dilaporkan).
   const details = rawUsage.prompt_tokens_details ||
     rawUsage.input_tokens_details || {};
   const cachedTokens = Math.max(0, Number(
-    (details && details.cached_tokens) ?? rawUsage.cache_read_input_tokens) || 0);
+    (details && details.cached_tokens) ?? rawUsage.cache_read_input_tokens ??
+    rawUsage.cachedContentTokenCount) || 0);
   const usageOf = () => ({
     prompt_tokens: promptTokens,
     completion_tokens: completionTokens,
@@ -1456,6 +1584,11 @@ function providerSseChunks(parsed, modelId) {
       type === 'message_stop' || type === 'ping') {
     return [];
   }
+  // Google Gemini: `{candidates: [{content: {parts: [{text}]}}]}`.
+  if (Array.isArray(parsed && parsed.candidates)) {
+    const text = providerText(parsed);
+    return text ? [providerOpenAiChunk(text, modelId)] : [];
+  }
   // OpenAI-compatible (termasuk Cloudflare `/ai/v1/chat/completions`).
   if (Array.isArray(event.choices)) {
     return event.choices.length ? [event] : [];
@@ -1471,14 +1604,18 @@ function providerSseUsage(parsed, current) {
   const usage = {};
   const collect = (raw) => {
     if (!raw || typeof raw !== 'object') return;
-    const prompt = Number(raw.prompt_tokens ?? raw.input_tokens) || 0;
-    const completion = Number(raw.completion_tokens ?? raw.output_tokens) || 0;
+    const prompt = Number(raw.prompt_tokens ?? raw.input_tokens ??
+    raw.promptTokenCount) || 0;
+    const completion = Number(raw.completion_tokens ?? raw.output_tokens ??
+    raw.candidatesTokenCount) || 0;
     // Token prompt yang dilayani dari cache provider:
     // - OpenAI/Cloudflare: usage.prompt_tokens_details.cached_tokens
     // - Anthropic: usage.cache_read_input_tokens
+    // - Google Gemini: usageMetadata.cachedContentTokenCount
     const details = raw.prompt_tokens_details || raw.input_tokens_details || {};
     const cached = Number(
-      (details && details.cached_tokens) ?? raw.cache_read_input_tokens) || 0;
+      (details && details.cached_tokens) ?? raw.cache_read_input_tokens ??
+      raw.cachedContentTokenCount) || 0;
     if (prompt) usage.prompt_tokens = prompt;
     if (completion) usage.completion_tokens = completion;
     if (cached) {
@@ -1487,7 +1624,9 @@ function providerSseUsage(parsed, current) {
   };
   const event = unwrapProviderResult(parsed);
   collect(parsed && parsed.usage);
+  collect(parsed && parsed.usageMetadata);
   collect(event && event.usage);
+  collect(event && event.usageMetadata);
   collect(event && event.message && event.message.usage);
   return {
     prompt_tokens: usage.prompt_tokens || current.prompt_tokens || 0,
@@ -4595,7 +4734,7 @@ async function handleGateway(request, env, pathname) {
 
     const base = backendUrl.replace(/\/+$/, '');
     const providerTarget = providerConfig
-      ? apiProviderTarget(providerConfig, providerModel)
+      ? apiProviderTarget(providerConfig, providerModel, body.stream === true)
       : null;
     const targetUrl = providerTarget
       ? providerTarget.url

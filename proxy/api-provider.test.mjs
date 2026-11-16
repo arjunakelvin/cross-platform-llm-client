@@ -949,6 +949,116 @@ test('Anthropic native: body, header, dan respons dikonversi ke OpenAI', async (
   }
 });
 
+test('Google Gemini (v1beta): body, header & respons dikonversi ke OpenAI', async () => {
+  const { store, env } = makeEnv();
+  seedAccount(store);
+  seedCloudProvider(store, {
+    id: 'gemini',
+    name: 'Google Gemini',
+    baseUrl: 'https://generativelanguage.googleapis.com/v1beta',
+    apiKey: 'AIza-test',
+    models: [{
+      key: 'hydrogen',
+      modelId: 'gemini-4-hydrogen',
+      name: 'Gemini 4 Hydrogen',
+      contextSize: 1048576,
+      maxOutput: 65536,
+      pricing: {},
+      enabled: true,
+    }],
+  });
+
+  let captured = null;
+  const restore = mockFetch(async (url, init) => {
+    captured = { url: String(url), init };
+    return new Response(JSON.stringify({
+      candidates: [{
+        content: { parts: [{ text: 'Halo dari Gemini 4 Hydrogen' }] },
+        finishReason: 'STOP',
+      }],
+      usageMetadata: {
+        promptTokenCount: 13,
+        candidatesTokenCount: 7,
+        totalTokenCount: 20,
+      },
+    }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+  });
+  try {
+    const res = await chat(env, {
+      model: 'api:gemini:hydrogen',
+      messages: [
+        { role: 'system', content: 'Kamu asisten ringkas.' },
+        { role: 'user', content: 'halo' },
+      ],
+    });
+    const body = await res.json();
+    assert.equal(res.status, 200, `status ${res.status}`);
+    assert.equal(
+      captured.url,
+      'https://generativelanguage.googleapis.com/v1beta/models/gemini-4-hydrogen:generateContent',
+    );
+    assert.equal(captured.init.headers.get('x-goog-api-key'), 'AIza-test');
+    assert.equal(captured.init.headers.get('Authorization'), null);
+    const sent = JSON.parse(captured.init.body);
+    assert.equal(sent.systemInstruction.parts[0].text, 'Kamu asisten ringkas.');
+    assert.equal(sent.contents[0].role, 'user');
+    assert.equal(sent.contents[0].parts[0].text, 'halo');
+    assert.ok(sent.generationConfig.maxOutputTokens > 0);
+    assert.equal(body.choices[0].message.content, 'Halo dari Gemini 4 Hydrogen');
+    assert.equal(body.usage.prompt_tokens, 13);
+    assert.equal(body.usage.completion_tokens, 7);
+  } finally {
+    restore();
+  }
+});
+
+test('Google Gemini (v1beta) stream: SSE dinormalisasi ke delta OpenAI', async () => {
+  const { store, env } = makeEnv();
+  seedAccount(store);
+  seedCloudProvider(store, {
+    id: 'gemini',
+    name: 'Google Gemini',
+    baseUrl: 'https://generativelanguage.googleapis.com/v1beta',
+    apiKey: 'AIza-test',
+    models: [{
+      key: 'hydrogen',
+      modelId: 'gemini-4-hydrogen',
+      name: 'Gemini 4 Hydrogen',
+      contextSize: 1048576,
+      maxOutput: 65536,
+      pricing: {},
+      enabled: true,
+    }],
+  });
+
+  const encoder = new TextEncoder();
+  const sse =
+    'data: {"candidates":[{"content":{"parts":[{"text":"Halo"}]}}]}\n\n' +
+    'data: {"candidates":[{"content":{"parts":[{"text":" Gemini"}]}}]}\n\n' +
+    'data: {"candidates":[{"content":{"parts":[{"text":"!"}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":11,"candidatesTokenCount":3,"totalTokenCount":14}}\n\n' +
+    'data: [DONE]\n\n';
+  let capturedUrl = '';
+  const restore = mockFetch(async (url) => {
+    capturedUrl = String(url);
+    return new Response(encoder.encode(sse), {
+      status: 200,
+      headers: { 'Content-Type': 'text/event-stream' },
+    });
+  });
+  try {
+    const res = await chat(env, { model: 'api:gemini:hydrogen', stream: true });
+    const text = await res.text();
+    assert.equal(res.status, 200, `status ${res.status}`);
+    assert.match(capturedUrl, /:streamGenerateContent\?alt=sse$/);
+    assert.match(text, /"delta":\{"content":"Halo"/);
+    assert.match(text, /"delta":\{"content":" Gemini"/);
+    assert.match(text, /"delta":\{"content":"!"/);
+    assert.match(text, /data: \[DONE\]/);
+  } finally {
+    restore();
+  }
+});
+
 test('Cloudflare /ai/v1 + model anthropic memakai Bearer dan /ai/v1/messages', async () => {
   const { store, env } = makeEnv();
   seedAccount(store);
