@@ -905,6 +905,22 @@ function cleanPricing(raw, fallback) {
   return pricing;
 }
 
+/// Kemampuan model yang dikenal aplikasi (dipakai sebagai filter).
+const KNOWN_CAPABILITIES = [
+  'text', 'vision', 'image', 'audio', 'video', 'tools', 'file', 'pdf',
+];
+
+/// Sanitasi daftar kemampuan model. Default: teks.
+function sanitizeCapabilities(value) {
+  const list = Array.isArray(value) ? value : (typeof value === 'string'
+    ? String(value).split(',')
+    : []);
+  const clean = [...new Set(list
+    .map((item) => String(item || '').trim().toLowerCase())
+    .filter((item) => KNOWN_CAPABILITIES.includes(item)))];
+  return clean.length ? clean : ['text'];
+}
+
 /// Satu model di dalam provider. Admin bisa mengatur context, max output,
 /// limit harian, harga, dan on/off per model.
 function cleanProviderModel(raw, index, defaults) {
@@ -931,6 +947,10 @@ function cleanProviderModel(raw, index, defaults) {
     limitsAuto,
     dailyRequestLimit: Math.max(0, Math.floor(
       Number(source.dailyRequestLimit ?? defaults.dailyRequestLimit ?? 0) || 0)),
+    // Kuota RPM bisa dimatikan per model di dashboard. Default: aktif.
+    rpmEnabled: source.rpmEnabled === undefined ? true : !!source.rpmEnabled,
+    // Kemampuan model (dipakai sebagai filter di aplikasi).
+    capabilities: sanitizeCapabilities(source.capabilities),
     pricing: cleanPricing(source.pricing, defaults.pricing),
     enabled: source.enabled === undefined ? true : !!source.enabled,
   };
@@ -1944,6 +1964,7 @@ function apiProviderModelEntry(provider, model, total) {
     pricing: model.pricing || {},
     dailyRequestLimit: Number(model.dailyRequestLimit) || 0,
     provider: 'external',
+    capabilities: sanitizeCapabilities(model.capabilities),
   };
 }
 
@@ -3465,6 +3486,11 @@ async function syncDetectedModels(env, server, detected, daemons = []) {
         (existing ? (Number(existing.maxOutput) || 0) : 0),
       detected: true,
       active: true,
+      // Pertahankan preferensi RPM & kemampuan yang sudah diatur admin.
+      rpmEnabled: existing ? existing.rpmEnabled !== false : true,
+      capabilities: existing && Array.isArray(existing.capabilities)
+        ? existing.capabilities
+        : ['text'],
       createdAt: (existing && existing.createdAt) || now,
       updatedAt: now,
     };
@@ -4733,6 +4759,8 @@ async function handleGateway(request, env, pathname) {
           enabled: providerConfig.enabled !== false &&
             providerModel.enabled !== false,
           provider: 'external',
+          // Kuota RPM bisa dimatikan per model di dashboard. Default: aktif.
+          rpmEnabled: providerModel.rpmEnabled !== false,
         };
       }
     }
@@ -4778,8 +4806,10 @@ async function handleGateway(request, env, pathname) {
     // semua model user (dari tier: free/vip/pro/guest yang di-set di dashboard
     // admin) — pemakaiannya dihitung per model (`modelId`), jadi pakai satu
     // model tidak membatasi model lain. Reset bisa di-set admin: harian (1)
-    // atau 7 hari. Berlaku untuk provider eksternal (Provider API) dan local.
-    const rpmLimit = accountRpmLimit(config, account);
+    // atau 7 hari. Admin bisa menonaktifkan RPM per model di dashboard.
+    // Berlaku untuk provider eksternal (Provider API) dan local.
+    const rpmSuppressed = modelConfig && modelConfig.rpmEnabled === false;
+    const rpmLimit = rpmSuppressed ? 0 : accountRpmLimit(config, account);
     const rpmModelId = String((modelConfig && modelConfig.modelId) || wantedModel || '');
     let rpmExceeded = false;
     if (rpmLimit > 0) {
@@ -5262,6 +5292,12 @@ async function handleServerModels(request, env, pathname) {
       enabled: body.enabled !== undefined
         ? !!body.enabled
         : (base.enabled !== false),
+      // Kuota RPM per model — admin bisa mematikan di dashboard. Default: aktif.
+      rpmEnabled: body.rpmEnabled !== undefined
+        ? !!body.rpmEnabled
+        : (base.rpmEnabled === undefined ? true : !!base.rpmEnabled),
+      capabilities: sanitizeCapabilities(
+        body.capabilities !== undefined ? body.capabilities : base.capabilities),
       contextSize: body.contextSize ?? base.contextSize ?? 0,
       maxOutput: body.maxOutput ?? base.maxOutput ?? 0,
       detected: body.detected !== undefined

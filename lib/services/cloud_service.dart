@@ -552,8 +552,8 @@ class CloudService extends GetxService {
     }
 
     final data = jsonDecode(response.body);
-    return _openAiContentToResponse(
-        data['choices'][0]['message']['content'], 'provider');
+    return _openAiMessageToResponse(
+        data['choices'][0]['message'], 'provider');
   }
 
   // ─── Anthropic ──────────────────────────────────
@@ -838,8 +838,8 @@ class CloudService extends GetxService {
     }
 
     final data = jsonDecode(response.body);
-    return _openAiContentToResponse(
-        data['choices'][0]['message']['content'], 'provider');
+    return _openAiMessageToResponse(
+        data['choices'][0]['message'], 'provider');
   }
 
   Future<String> _sendNvidia(
@@ -870,8 +870,8 @@ class CloudService extends GetxService {
     }
 
     final data = jsonDecode(response.body);
-    return _openAiContentToResponse(
-        data['choices'][0]['message']['content'], 'provider');
+    return _openAiMessageToResponse(
+        data['choices'][0]['message'], 'provider');
   }
 
   Future<String> _sendOpenRouter(
@@ -1337,7 +1337,7 @@ class CloudService extends GetxService {
       }
       final message = data['choices'][0]['message'];
       final content = message is Map
-          ? _openAiContentToResponse(message['content'], providerLabel)
+          ? _openAiMessageToResponse(message, providerLabel)
           : '';
       if (content.isNotEmpty) return content;
       // Reasoning models can spend the whole reply thinking; show the
@@ -1514,6 +1514,23 @@ class CloudService extends GetxService {
           onToken(reasoningToken);
         }
 
+        // OpenRouter/image-gen memasukkan gambar di field `images` pada delta.
+        final deltaImages = delta['images'];
+        if (deltaImages is List) {
+          for (final img in deltaImages) {
+            if (img is! Map) continue;
+            var src = img['image_url'] ?? img['url'] ?? img['source'];
+            if (src is Map) src = src['url'] ?? src['data'];
+            final url = src?.toString();
+            if (url == null || url.isEmpty || !url.startsWith('data:')) {
+              continue;
+            }
+            final comma = url.indexOf(',');
+            final base64 = comma > 0 ? url.substring(comma + 1) : '';
+            if (base64.isNotEmpty) generatedImages.add(base64);
+          }
+        }
+
         // delta.content bisa string ATAU list of parts (menurut provider).
         final deltaContentRaw = delta['content'];
         if (deltaContentRaw is List) {
@@ -1645,6 +1662,54 @@ class CloudService extends GetxService {
     }
 
     return apiMessages;
+  }
+
+  /// Hasil gambar dari message non-streaming (OpenRouter dll).
+  ///
+  /// Bedanya dengan `message.content` ada di field `message.images` (gaya
+  /// OpenRouter/image-gen) dan markdown `![...](data:image/...)` yang
+  /// disisipkan langsung di teks konten.
+  List<String> _extractImagesFromMessage(Map message) {
+    final out = <String>[];
+    final images = message['images'];
+    if (images is List) {
+      for (final img in images) {
+        if (img is! Map) continue;
+        var src = img['image_url'] ?? img['url'] ?? img['source'];
+        if (src is Map) src = src['url'] ?? src['data'];
+        final url = src?.toString();
+        if (url == null || url.isEmpty) continue;
+        _pushDataImage(url, out);
+      }
+    }
+    // Markdown image data URL langsung di content.
+    final content = message['content'];
+    if (content is String) {
+      final match =
+          RegExp(r'data:image/[^;)\s]+;base64,([A-Za-z0-9+/=]+)').firstMatch(content);
+      if (match != null) out.add(match.group(1)!);
+    }
+    return out;
+  }
+
+  void _pushDataImage(String url, List<String> out) {
+    if (!url.startsWith('data:')) return;
+    final comma = url.indexOf(',');
+    if (comma <= 0) return;
+    final base64 = url.substring(comma + 1).trim();
+    if (base64.isNotEmpty) out.add(base64);
+  }
+
+  /// Wrapper di atas [_openAiContentToResponse] yang sekalian menangkap
+  /// gambar dari field `message` (bukan hanya `content`).
+  String _openAiMessageToResponse(dynamic message, String providerLabel) {
+    if (message is Map) {
+      final images = _extractImagesFromMessage(message);
+      if (images.isNotEmpty) return '[IMAGE_BASE64]${images.first}';
+    }
+    final Map? msg = message is Map ? message : null;
+    return _openAiContentToResponse(
+      msg?['content'], providerLabel);
   }
 
   /// Ekstrak teks + gambar (bila ada) dari field `content` gaya OpenAI.

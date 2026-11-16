@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -151,7 +152,18 @@ class SettingsView extends GetView<SettingsController> {
               final config = Get.isRegistered<DashboardConfigService>()
                   ? Get.find<DashboardConfigService>()
                   : null;
-              final socials = config?.socials.value ?? const <String, String>{};
+              final raw = config?.socialsJson.value ?? '';
+              if (raw.isEmpty) return const SizedBox.shrink();
+              Map<String, String> socials;
+              try {
+                final decoded = jsonDecode(raw);
+                socials = decoded is Map
+                    ? decoded.map((k, v) =>
+                        MapEntry(k.toString(), v.toString()))
+                    : <String, String>{};
+              } catch (_) {
+                socials = const {};
+              }
               if (socials.isEmpty) return const SizedBox.shrink();
               return Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,

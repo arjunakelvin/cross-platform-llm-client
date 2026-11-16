@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_markdown/flutter_markdown.dart';
 import 'package:google_fonts/google_fonts.dart';
 import '../models/chat_message.dart';
+import '../services/pdf_exporter.dart';
 import '../utils/thought_parser.dart';
 import 'attachment_preview.dart';
 import 'image_viewer.dart';
@@ -164,8 +165,10 @@ class ChatBubble extends StatelessWidget {
           Transform.translate(
               offset: const Offset(-6, 0),
               child: Row(children: [
-                if (answerContent.isNotEmpty)
+                if (answerContent.isNotEmpty) ...[
                   _CopyButton(text: answerContent, color: muted),
+                  _PdfButton(text: answerContent, color: muted),
+                ],
                 if (meta.isNotEmpty) ...[
                   const SizedBox(width: 6),
                   Text(meta.join(' · '),
@@ -359,6 +362,52 @@ class _CopyButton extends StatefulWidget {
 
   @override
   State<_CopyButton> createState() => _CopyButtonState();
+}
+
+/// Tombol unduh PDF (hanya web/desktop/mobile native).
+class _PdfButton extends StatefulWidget {
+  final String text;
+  final Color color;
+  const _PdfButton({required this.text, required this.color});
+
+  @override
+  State<_PdfButton> createState() => _PdfButtonState();
+}
+
+class _PdfButtonState extends State<_PdfButton> {
+  bool _saving = false;
+
+  Future<void> _download() async {
+    if (_saving) return;
+    setState(() => _saving = true);
+    try {
+      await shareAssistantAsPdf(widget.text);
+      Haptics.lightImpact();
+    } catch (_) {
+      // Abaikan — UI tidak wajib tampil error.
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Tooltip(
+      message: 'Unduh sebagai PDF',
+      child: InkResponse(
+        onTap: _download,
+        radius: 18,
+        child: Padding(
+          padding: const EdgeInsets.all(6),
+          child: Icon(
+            Icons.picture_as_pdf_outlined,
+            size: 16,
+            color: widget.color,
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 class _CopyButtonState extends State<_CopyButton> {

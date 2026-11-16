@@ -24,6 +24,7 @@ class AdminModelInfo {
     this.backendModelId = '',
     this.dailyRequestLimit = 0,
     this.provider = '',
+    this.capabilities = const ['text'],
   });
 
   final String modelId;
@@ -40,6 +41,10 @@ class AdminModelInfo {
   /// Batas request per akun per hari (khusus provider API eksternal;
   /// 0 = tanpa batas / ikut limit global).
   final int dailyRequestLimit;
+
+  /// Kemampuan model (diatur admin): text, image, vision, file, pdf, tools,
+  /// audio, video. Dipakai sebagai filter & tag di list model.
+  final List<String> capabilities;
 
   /// `external` = provider API luar (base URL + API key di dashboard admin).
   final String provider;
@@ -403,6 +408,9 @@ class DashboardConfigService extends GetxService {
   /// Media sosial dari dashboard admin: `{discord, instagram, whatsapp,
   /// telegram}` — kosong berarti tidak ditampilkan.
   final socials = <String, String>{}.obs;
+  /// Seluruh peta media sosial sebagai JSON — di sini dibaca Obx() supaya
+  /// sensitif terhadap perubahan.
+  final socialsJson = ''.obs;
 
   /// Statistik cache daftar model (24 jam terakhir) dari server.
   final cacheHitRate = 0.0.obs;
@@ -693,6 +701,12 @@ class DashboardConfigService extends GetxService {
           backendModelId: (item['backendModelId'] ?? '').toString(),
           dailyRequestLimit: _int(item['dailyRequestLimit']),
           provider: (item['provider'] ?? '').toString(),
+          capabilities: (item['capabilities'] is List)
+              ? (item['capabilities'] as List)
+                  .map((c) => c.toString().trim().toLowerCase())
+                  .where((c) => c.isNotEmpty)
+                  .toList()
+              : const ['text'],
         ));
       }
     }
@@ -716,6 +730,7 @@ class DashboardConfigService extends GetxService {
       }
     }
     socials.assignAll(parsedSocials);
+    socialsJson.value = jsonEncode(parsedSocials);
     loadedAt.value = DateTime.now();
     _loaded = true;
   }

@@ -626,6 +626,15 @@ class ModelView extends GetView<ModelController> {
             return model.usesCredits;
           case 'api':
             return model.provider == 'external';
+          case 'text':
+          case 'image':
+          case 'vision':
+          case 'file':
+          case 'pdf':
+          case 'tools':
+          case 'audio':
+          case 'video':
+            return model.capabilities.contains(filter);
           default:
             return true;
         }
@@ -735,6 +744,14 @@ class ModelView extends GetView<ModelController> {
               ('token', 'Token'),
               ('credit', 'Kredit'),
               ('api', 'API'),
+              ('text', 'Teks'),
+              ('image', 'Gambar'),
+              ('vision', 'Vision'),
+              ('file', 'File'),
+              ('pdf', 'PDF'),
+              ('tools', 'Tools'),
+              ('audio', 'Audio'),
+              ('video', 'Video'),
             ],
             selected: filter,
             onSelected: controller.setAdminModelFilter,
@@ -790,6 +807,19 @@ class ModelView extends GetView<ModelController> {
       );
     });
   }
+
+  /// Label singkat kemampuan model (diatur admin: text, image, vision, ...).
+  static String capabilityLabel(String cap) => switch (cap) {
+        'text' => 'Teks',
+        'image' => 'Gambar',
+        'vision' => 'Vision',
+        'file' => 'File',
+        'pdf' => 'PDF',
+        'tools' => 'Tools',
+        'audio' => 'Audio',
+        'video' => 'Video',
+        _ => cap.isEmpty ? '' : cap[0].toUpperCase() + cap.substring(1),
+      };
 
   /// Teks sisa RPM untuk satu model (counter gateway per akun, per model).
   static String _quotaLabel(RequestQuota? quota, String modelId) {
@@ -904,6 +934,8 @@ class ModelView extends GetView<ModelController> {
                       AppTag(model.usesTokens ? 'Token quota' : 'Credit'),
                       if (model.provider == 'external') AppTag('API'),
                       if (meta.isNotEmpty) AppTag(meta),
+                      for (final cap in model.capabilities.take(4))
+                        AppTag(capabilityLabel(cap)),
                     ],
                   ),
                   const SizedBox(height: 6),
