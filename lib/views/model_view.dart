@@ -932,6 +932,7 @@ class ModelView extends GetView<ModelController> {
                     children: [
                       AppTag(tier.toUpperCase()),
                       AppTag(model.usesTokens ? 'Token quota' : 'Credit'),
+                      if (!model.rpmEnabled) AppTag('Bebas RPM', color: t.accent),
                       if (model.provider == 'external') AppTag('API'),
                       if (meta.isNotEmpty) AppTag(meta),
                       for (final cap in model.capabilities.take(4))
@@ -956,30 +957,55 @@ class ModelView extends GetView<ModelController> {
                       overflow: TextOverflow.ellipsis,
                     ),
                   ],
-                  // Sisa RPM akun ini untuk model ini.
-                  const SizedBox(height: 3),
-                  Row(
-                    children: [
-                      Icon(
-                        Icons.speed_rounded,
-                        size: 13,
-                        color: quotaRemaining == 0 ? t.orange : t.muted,
-                      ),
-                      const SizedBox(width: 4),
-                      Expanded(
-                        child: Text(
-                          _quotaLabel(quota, model.modelId),
-                          style: t.small.copyWith(
-                            color: quotaRemaining == 0
-                                ? t.orange
-                                : (quotaRemaining != null ? t.text : t.muted),
-                          ),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
+                  // Model bebas RPM tidak menampilkan sisa RPM sama sekali:
+                  // pemakaiannya dibayar lewat wallet (token untuk FREE,
+                  // kredit untuk VIP/PRO berharga), sama seperti model tanpa
+                  // kuota RPM lain di dashboard.
+                  if (model.rpmEnabled) ...[
+                    const SizedBox(height: 3),
+                    Row(
+                      children: [
+                        Icon(
+                          Icons.speed_rounded,
+                          size: 13,
+                          color: quotaRemaining == 0 ? t.orange : t.muted,
                         ),
-                      ),
-                    ],
-                  ),
+                        const SizedBox(width: 4),
+                        Expanded(
+                          child: Text(
+                            _quotaLabel(quota, model.modelId),
+                            style: t.small.copyWith(
+                              color: quotaRemaining == 0
+                                  ? t.orange
+                                  : (quotaRemaining != null ? t.text : t.muted),
+                            ),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ] else ...[
+                    const SizedBox(height: 3),
+                    Row(
+                      children: [
+                        Icon(
+                          Icons.all_inclusive_rounded,
+                          size: 13,
+                          color: t.accent,
+                        ),
+                        const SizedBox(width: 4),
+                        Expanded(
+                          child: Text(
+                            'Bebas RPM · pakai kuota tier (token) / kredit sesuai harga di dashboard',
+                            style: t.small.copyWith(color: t.muted),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
                   // Grafik cache rate 24 jam (bukan teks) + ringkasan hit/miss.
                   if (stat != null) ...[
                     const SizedBox(height: 6),

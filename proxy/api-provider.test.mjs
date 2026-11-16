@@ -1338,3 +1338,82 @@ test('token cache provider dicatat untuk grafik per model', async () => {
   assert.equal(entry.hours[hourKey].hits, 1);
 });
 
+
+test('model dengan RPM dimatikan admin TIDAK memotong RPM akun', async () => {
+  const { store, env } = makeEnv();
+  seedAccount(store); // tier free, jatah RPM 15/model (default)
+  // Admin mematikan RPM untuk model ini di dashboard.
+  store.set('config', JSON.stringify({ rpm: { free: 2 }, rpmResetDays: 1 }));
+  seedProvider(store, {
+    models: [{
+      key: 'kimi-free',
+      modelId: '@cf/moonshotai/kimi-k2.7-code',
+      name: 'Kimi Free',
+      rpmEnabled: false,
+      enabled: true,
+    }],
+  });
+
+  const counter = { calls: 0 };
+  const restore = okProviderFetch(counter);
+  try {
+    for (let i = 0; i < 5; i++) {
+      const res = await chat(env, { model: 'api:cf-kimi:kimi-free' });
+      assert.equal(res.status, 200,
+        'request ke-' + (i + 1) + ' harus lolos meski RPM dimatikan');
+    }
+  } finally {
+    restore();
+  }
+  assert.equal(counter.calls, 5);
+  assert.equal(store.has('rpm:u1'), false,
+    'counter RPM tidak boleh dipakai untuk model bebas RPM');
+});
+
+test('config publik mengirim flag rpmEnabled ke aplikasi (provider + server model)', async () => {
+  const { store, env } = makeEnv();
+  store.set('session:' + SESSION, 'u1');
+  store.set('account:u1', JSON.stringify({
+    id: 'u1',
+    name: 'user',
+    tier: 'pro',
+    status: 'active',
+    tokenBalance: 100000,
+    tokenUsed: 0,
+    creditBalance: 1,
+    creditUsed: 0,
+  }));
+  seedProvider(store, {
+    models: [{
+      key: 'kimi-free',
+      modelId: '@cf/moonshotai/kimi-k2.7-code',
+      name: 'Kimi Free',
+      rpmEnabled: false,
+      enabled: true,
+    }],
+  });
+  store.set('mgr_servers', JSON.stringify([
+    { id: 'server-1', name: 'VPS 1', enabled: true, baseUrl: 'http://127.0.0.1:8080' },
+  ]));
+  store.set('server_models', JSON.stringify([{
+    modelId: 'qwen-3b:qwen2.5-coder-3b:pro',
+    backendModelId: 'qwen2.5-coder-3b',
+    name: 'Qwen 3B',
+    serverId: 'server-1',
+    tierAccess: ['pro', 'vip'],
+    pricing: { inputPerReq: 0 },
+    rpmEnabled: false,
+    active: true,
+  }]));
+
+  const res = await call(env, '/api/auth/config');
+  assert.equal(res.status, 200);
+  const body = await res.json();
+  const providerModel = body.models.find((m) => m.modelId === 'api:cf-kimi:kimi-free');
+  const serverModel = body.models.find(
+    (m) => m.modelId === 'qwen-3b:qwen2.5-coder-3b:pro');
+  assert.ok(providerModel, 'model provider tampil di config');
+  assert.ok(serverModel, 'model server tampil di config');
+  assert.equal(providerModel.rpmEnabled, false, 'flag rpmEnabled provider ikut');
+  assert.equal(serverModel.rpmEnabled, false, 'flag rpmEnabled server ikut');
+});

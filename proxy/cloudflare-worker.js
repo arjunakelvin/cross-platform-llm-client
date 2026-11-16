@@ -1965,6 +1965,9 @@ function apiProviderModelEntry(provider, model, total) {
     dailyRequestLimit: Number(model.dailyRequestLimit) || 0,
     provider: 'external',
     capabilities: sanitizeCapabilities(model.capabilities),
+    // Aplikasi menyembunyikan baris "Sisa RPM" untuk model ini — kuotanya
+    // dihitung lewat wallet (token untuk FREE, kredit untuk VIP/PRO berharga).
+    rpmEnabled: model.rpmEnabled === false ? false : true,
   };
 }
 
@@ -2407,6 +2410,9 @@ async function handleAuth(request, env, pathname) {
             contextSize: Number(m.contextSize) || 0,
             maxOutput: Number(m.maxOutput) || 0,
             pricing: m.pricing || {},
+            capabilities: sanitizeCapabilities(m.capabilities),
+            // Aplikasi tidak menampilkan sisa RPM untuk model yang bebas RPM.
+            rpmEnabled: m.rpmEnabled === false ? false : true,
           };
         });
       // Provider API eksternal (base URL + API key di dashboard admin).

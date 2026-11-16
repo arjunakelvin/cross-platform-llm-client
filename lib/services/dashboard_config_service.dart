@@ -25,6 +25,7 @@ class AdminModelInfo {
     this.dailyRequestLimit = 0,
     this.provider = '',
     this.capabilities = const ['text'],
+    this.rpmEnabled = true,
   });
 
   final String modelId;
@@ -48,6 +49,11 @@ class AdminModelInfo {
 
   /// `external` = provider API luar (base URL + API key di dashboard admin).
   final String provider;
+
+  /// Apakah model ini memotong RPM akun (diatur admin: toggle RPM).
+  /// `false` = model bebas RPM; pemakaiannya dibayar lewat wallet
+  /// (token untuk model FREE, kredit untuk model VIP/PRO berharga).
+  final bool rpmEnabled;
 
   /// Nama model asli di server inference. Berbeda dari [modelId] kalau dua
   /// VPS punya model dengan nama sama (dashboard memberi prefix server).
@@ -707,6 +713,9 @@ class DashboardConfigService extends GetxService {
                   .where((c) => c.isNotEmpty)
                   .toList()
               : const ['text'],
+          rpmEnabled: item['rpmEnabled'] == null
+              ? true
+              : item['rpmEnabled'] == true,
         ));
       }
     }
