@@ -122,7 +122,10 @@ void main() {
     Get.put(DownloadService());
     // Config dari dashboard admin (server, model, alamat AI server).
     Get.put(DashboardConfigService(), permanent: true).ensureLoaded();
-    Get.put(PlansService(), permanent: true);
+    // Muat paket sekali di awal supaya badge "SALE" di nav Subscribe tahu
+    // ada Limited Sale aktif tanpa perlu membuka tab Subscribe dulu.
+    final plansService = Get.put(PlansService(), permanent: true);
+    plansService.fetchPlans(); // sengaja tidak di-await; hasil ke flag Rx
     // Web: muat ulang otomatis kalau ada bundle baru di server.
     Get.put(WebUpdateService(), permanent: true)..start();
 

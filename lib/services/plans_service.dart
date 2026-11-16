@@ -68,6 +68,12 @@ class PlanInfo {
   bool get isLimitedSale => saleActive && discountPercent > 0 &&
       (saleEvent.isNotEmpty || saleUntil > 0);
 
+  /// Super Sale = Limited Sale yang nama event-nya mengandung "super"
+  /// (mis. "Super Sale 12.12"). Aturannya sama (diskon, stok, countdown),
+  /// hanya gaya tampilan yang berbeda: biru + kembang api.
+  bool get isSuperSale => isLimitedSale &&
+      saleEvent.trim().toLowerCase().contains('super');
+
   /// Sisa stok limited sale — hanya saat sale aktif & stok terbatas.
   int? get limitedStockLeft =>
       (saleActive && saleStock > 0) ? (saleStockLeft ?? 0) : null;
@@ -189,16 +195,26 @@ class PlanOrderResult {
 ///
 /// Semua endpoint memerlukan sesi login (Authorization: Bearer <session>).
 class PlansService extends GetxService {
+  /// `true` kalau minimal ada satu paket yang sedang sale (Limited Sale atau
+  /// Super Sale) di gateway — dipakai badge "SALE" di tombol nav Subscribe.
+  /// Badge baru muncul kalau sale sedang aktif; kalau tidak, tetap bersih.
+  final RxBool anyLimitedSaleActive = false.obs;
+
   /// Daftar paket yang tersedia (hanya yang aktif).
   Future<List<PlanInfo>?> fetchPlans() async {
     final data = await _getJson('/api/gateway/plans');
     final list = data?['data'];
-    if (list is! List) return null;
-    return list
+    if (list is! List) {
+      anyLimitedSaleActive.value = false;
+      return null;
+    }
+    final plans = list
         .whereType<Map>()
         .map((e) => PlanInfo.fromMap(Map<String, dynamic>.from(e)))
         .where((p) => p.id.isNotEmpty)
         .toList();
+    anyLimitedSaleActive.value = plans.any((p) => p.isLimitedSale);
+    return plans;
   }
 
   /// Buat pesanan pembelian paket. [method] harus `shopeepay` atau `gopay`.

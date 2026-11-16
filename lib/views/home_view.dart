@@ -10,6 +10,8 @@ import 'plans_view.dart';
 import 'server_view.dart';
 import 'settings_view.dart';
 import '../core/haptics.dart';
+import '../services/plans_service.dart';
+import '../widgets/sale_fx.dart';
 
 class HomeView extends GetView<HomeController> {
   const HomeView({super.key});
@@ -126,14 +128,33 @@ class HomeView extends GetView<HomeController> {
                     child: Column(
                       mainAxisAlignment: MainAxisAlignment.center,
                       children: [
-                        AnimatedSwitcher(
-                          duration: const Duration(milliseconds: 160),
-                          child: Icon(
-                            current == i ? _tabs[i].activeIcon : _tabs[i].icon,
-                            key: ValueKey(current == i),
-                            size: 23,
-                            color: current == i ? accent : muted,
-                          ),
+                        Stack(
+                          clipBehavior: Clip.none,
+                          alignment: Alignment.center,
+                          children: [
+                            AnimatedSwitcher(
+                              duration: const Duration(milliseconds: 160),
+                              child: Icon(
+                                current == i ? _tabs[i].activeIcon : _tabs[i].icon,
+                                key: ValueKey(current == i),
+                                size: 23,
+                                color: current == i ? accent : muted,
+                              ),
+                            ),
+                            // Badge SALE kuning keemasan — hanya muncul saat
+                            // ada Limited Sale aktif di gateway.
+                            if (_tabs[i].label == 'Subscribe')
+                              Positioned(
+                                top: -9,
+                                child: Obx(() {
+                                  final svc = Get.find<PlansService>();
+                                  if (!svc.anyLimitedSaleActive.value) {
+                                    return const SizedBox.shrink();
+                                  }
+                                  return const SaleNavBadge();
+                                }),
+                              ),
+                          ],
                         ),
                         const SizedBox(height: 3),
                         Text(_tabs[i].label,
