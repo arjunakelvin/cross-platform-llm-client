@@ -1874,7 +1874,8 @@ function applyMembershipPlan(account, tierInput, daysInput, opts = {}) {
   const tierRpm = effectiveRpmLimit(tier, (opts.config && opts.config.rpm) || {});
   account.plan = {
     id: String(opts.id || (current && current.id) ||
-      `membership-${tier}-${now.toString(36)}`),
+      `membership-${tier}-${now.toString(36)}-${
+        crypto.randomUUID().slice(0, 8)}`),
     name: String(opts.name || (current && current.name) || tier.toUpperCase())
       .trim().slice(0, 80) || tier.toUpperCase(),
     tier,
@@ -1915,6 +1916,24 @@ function ensureMembershipPlan(account) {
 /// tier free). Dipanggil setiap kali akun dibaca dari KV supaya tidak perlu
 /// cron job terpisah. Akun VIP/PRO lama tanpa plan otomatis diberi plan
 /// 30 hari agar tidak lagi tampil sebagai membership permanen.
+/// Hapus seluruh hitungan RPM akun (semua model). Dipanggil saat membership
+/// VIP/PRO kedaluwarsa / dihapus admin — user kembali ke akun Free dengan
+/// jatah RPM segar (limit Free + counter 0), bukan sisa jatah VIP yang sudah
+/// dipakai.
+async function resetRpmUsage(env, accountId) {
+  try {
+    await env.PB_KV.delete(`rpm:${accountId}`);
+  } catch {
+    // KV lama tanpa opsi delete → timpa dengan state kosong.
+    try {
+      await env.PB_KV.put(`rpm:${accountId}`,
+        JSON.stringify({ period: '', models: {} }));
+    } catch {
+      // Abaikan — reset bersifat best effort.
+    }
+  }
+}
+
 async function applyPlanExpiry(env, account) {
   if (!account) return account;
   const plan = account.plan && typeof account.plan === 'object'
@@ -1926,8 +1945,17 @@ async function applyPlanExpiry(env, account) {
     next.tier = 'free';
     next.dailyRequestLimit = Math.max(0,
       Math.floor(Number(plan.prevDailyReqLimit) || 0));
+    const planId = String(plan.id || (`plan-${expiresAt}`));
+    // Reset RPM hanya sekali per downgrade (marker per plan instance),
+    // supaya pengguna tidak bisa memicu reset berulang dengan cara apa pun.
+    const alreadyReset = String(account.rpmResetMarker || '') === planId;
+    if (!alreadyReset) next.rpmResetMarker = planId;
     delete next.plan;
     await env.PB_KV.put(`account:${account.id}`, JSON.stringify(next));
+    // Jatah RPM direset sekali per downgrade — user Free melihat jatah segar.
+    if (!alreadyReset) {
+      await resetRpmUsage(env, account.id);
+    }
     return next;
   }
   const tier = normalizeTier(account.tier);
@@ -2509,6 +2537,8 @@ async function handleAdmin(request, env, pathname) {
         delete account.plan;
         account.tier = 'free';
         account.dailyRequestLimit = 0;
+        // Jatah RPM direset — user kembali ke Free dengan counter 0.
+        await resetRpmUsage(env, id);
       } else if (typeof body.planTier === 'string' &&
                  PLAN_TIERS.includes(normalizeTier(body.planTier)) &&
                  normalizeTier(body.planTier) !== 'none') {

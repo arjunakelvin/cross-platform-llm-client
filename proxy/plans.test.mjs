@@ -492,6 +492,123 @@ test('RPM kembali ke tier free saat plan kedaluwarsa / dihapus admin', async () 
   assert.equal(bodyClear.limit, 15, 'clear plan → RPM free 15');
 });
 
+test('RPM counter direset saat plan VIP kedaluwarsa / dihapus admin', async () => {
+  const { store, env } = makeEnv();
+  seedAccount(store);
+
+  // Set VIP 30 hari.
+  const set = await setPlan(env, { planAction: 'set', planTier: 'vip', planDays: 30 });
+  assert.equal(set.status, 200);
+
+  // Catat pemakaian RPM seolah user sudah memakai jatah.
+  store.set('rpm:u1', JSON.stringify({
+    period: new Date().toISOString().slice(0, 10),
+    models: { 'model-a': 12, 'model-b': 7 },
+  }));
+
+  // Paksa expired → RPM direset (tier free + counter 0).
+  const acc = JSON.parse(store.get('account:u1'));
+  acc.plan.expiresAt = Date.now() - 1000;
+  store.set('account:u1', JSON.stringify(acc));
+  const expired = await call(env, '/api/auth/request-quota', {
+    headers: { Authorization: `Bearer ${SESSION}` },
+  });
+  const expiredBody = await expired.json();
+  assert.equal(expiredBody.tier, 'free');
+  assert.equal(expiredBody.limit, 15);
+  assert.deepEqual(expiredBody.models, {}, 'counter direset saat kedaluwarsa');
+  assert.equal(store.has('rpm:u1'), false, 'KV rpm dihapus saat kedaluwarsa');
+
+  // Admin set VIP lagi + pakai RPM, lalu clear (hapus plan) → direset lagi.
+  await setPlan(env, { planAction: 'set', planTier: 'vip', planDays: 30 });
+  store.set('rpm:u1', JSON.stringify({
+    period: new Date().toISOString().slice(0, 10),
+    models: { 'model-a': 9 },
+  }));
+  const clear = await setPlan(env, { planAction: 'clear' });
+  assert.equal(clear.status, 200);
+  assert.equal(store.has('rpm:u1'), false, 'KV rpm dihapus saat clear');
+  const afterClear = await call(env, '/api/auth/request-quota', {
+    headers: { Authorization: `Bearer ${SESSION}` },
+  });
+  const bodyClear = await afterClear.json();
+  assert.equal(bodyClear.tier, 'free');
+  assert.deepEqual(bodyClear.models, {}, 'counter direset saat clear');
+});
+
+test('upgrade VIP → PRO: saat PRO habis, kembali ke FREE (bukan VIP)', async () => {
+  const { store, env } = makeEnv();
+  seedAccount(store);
+
+  // Beli VIP dulu.
+  const vip = await setPlan(env, { planAction: 'set', planTier: 'vip', planDays: 30 });
+  assert.equal(vip.status, 200);
+  // Upgrade ke PRO (paket diganti jadi PRO mulai sekarang).
+  const pro = await setPlan(env, { planAction: 'set', planTier: 'pro', planDays: 30 });
+  assert.equal(pro.status, 200);
+  const account = JSON.parse(store.get('account:u1'));
+  assert.equal(account.plan.tier, 'pro', 'upgrade: plan aktif jadi PRO');
+
+  // Paksa PRO kedaluwarsa → kembali ke FREE (bukan VIP).
+  account.plan.expiresAt = Date.now() - 1000;
+  store.set('account:u1', JSON.stringify(account));
+  const quota = await call(env, '/api/auth/request-quota', {
+    headers: { Authorization: `Bearer ${SESSION}` },
+  });
+  const body = await quota.json();
+  assert.equal(body.tier, 'free', 'habis PRO → free, bukan VIP');
+  assert.equal(body.limit, 15);
+});
+
+test('RPM reset hanya sekali per downgrade (marker per plan)', async () => {
+  const { store, env } = makeEnv();
+  seedAccount(store);
+
+  // Set VIP #1 → expired → reset terpicu dan marker tersimpan.
+  await setPlan(env, { planAction: 'set', planTier: 'vip', planDays: 30 });
+  store.set('rpm:u1', JSON.stringify({
+    period: new Date().toISOString().slice(0, 10),
+    models: { 'model-a': 5 },
+  }));
+  let acc = JSON.parse(store.get('account:u1'));
+  acc.plan.expiresAt = Date.now() - 1000;
+  store.set('account:u1', JSON.stringify(acc));
+  await call(env, '/api/auth/request-quota', {
+    headers: { Authorization: `Bearer ${SESSION}` },
+  });
+  acc = JSON.parse(store.get('account:u1'));
+  const marker = acc.rpmResetMarker;
+  assert.ok(marker, 'marker reset tersimpan');
+  assert.equal(store.has('rpm:u1'), false, 'reset pertama diarahkan');
+
+  // Set usage baru; kedaluwarsa/baca lagi tidak boleh mereset ulang.
+  store.set('rpm:u1', JSON.stringify({
+    period: new Date().toISOString().slice(0, 10),
+    models: { 'model-a': 3 },
+  }));
+  await call(env, '/api/auth/request-quota', {
+    headers: { Authorization: `Bearer ${SESSION}` },
+  });
+  assert.ok(store.has('rpm:u1'), 'tanpa downgrade baru: counter tidak direset');
+
+  // Upgrade ke PRO #2 → expired → reset terpicu lagi (marker baru).
+  await setPlan(env, { planAction: 'set', planTier: 'pro', planDays: 30 });
+  store.set('rpm:u1', JSON.stringify({
+    period: new Date().toISOString().slice(0, 10),
+    models: { 'model-a': 8 },
+  }));
+  acc = JSON.parse(store.get('account:u1'));
+  acc.plan.expiresAt = Date.now() - 1000;
+  store.set('account:u1', JSON.stringify(acc));
+  await call(env, '/api/auth/request-quota', {
+    headers: { Authorization: `Bearer ${SESSION}` },
+  });
+  acc = JSON.parse(store.get('account:u1'));
+  assert.ok(acc.rpmResetMarker && acc.rpmResetMarker !== marker,
+    'downgrade baru → marker & reset baru');
+  assert.equal(store.has('rpm:u1'), false, 'counter direset saat downgrade kedua');
+});
+
 test('method pembayaran selain shopeepay/gopay ditolak', async () => {
   const { store, env } = makeEnv();
   seedAccount(store);
