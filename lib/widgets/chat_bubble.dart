@@ -4,10 +4,12 @@ import 'package:flutter_markdown/flutter_markdown.dart';
 import 'package:google_fonts/google_fonts.dart';
 import '../models/chat_message.dart';
 import '../services/pdf_exporter.dart';
+import '../services/svg_extract.dart';
 import '../utils/thought_parser.dart';
 import '../utils/chat_links.dart';
 import 'attachment_preview.dart';
 import 'chat_video_card.dart';
+import 'svg_card.dart';
 import 'image_viewer.dart';
 import 'thought_disclosure.dart';
 import '../core/haptics.dart';
@@ -175,7 +177,7 @@ class ChatBubble extends StatelessWidget {
               durationSeconds: message.thoughtDurationSeconds,
               styleSheet: _thoughtMarkdownStyle(context),
             ),
-          if (answerContent.isNotEmpty)
+          if (answerContent.isNotEmpty) ...[
             MarkdownBody(
               data: answerContent,
               selectable: true,
@@ -187,6 +189,13 @@ class ChatBubble extends StatelessWidget {
                 'math': MathInlineBuilder(),
               },
             ),
+            // Model teks yang menulis SVG: render jadi ilustrasi di chat.
+            Builder(builder: (_) {
+              final svg = extractSvg(answerContent);
+              if (svg == null) return const SizedBox.shrink();
+              return SvgCard(svgCode: svg, isDark: isDark);
+            }),
+          ],
           if (message.fileType == 'pdf' && message.fileName != null) ...[
             const SizedBox(height: 10),
             _PdfDocumentCard(

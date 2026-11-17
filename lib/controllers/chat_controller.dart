@@ -35,6 +35,7 @@ import '../services/model_capability.dart';
 import '../services/pdf_exporter.dart';
 import '../services/pdf_intent.dart';
 import '../services/media_intent.dart';
+import '../services/svg_extract.dart';
 import '../utils/chat_links.dart';
 import '../utils/thought_parser.dart';
 
@@ -1178,6 +1179,31 @@ class ChatController extends GetxController {
               '[Buka Model List]($modelListLink).';
         } else {
           finalResponse = _pdfChatNotice(pdfFileName, rawResponse);
+        }
+      }
+
+      // Permintaan gambar ke model yang TIDAK bisa generate gambar:
+      // tampilkan catatan + arahan ke Model List (mirip alur PDF).
+      // Kalau modelnya menulis SVG, SVG dirender jadi ilustrasi di chat.
+      if (!pdfRequested &&
+          wantsImage(effectiveText) &&
+          !(_activeModelCapability?.canGenerateImage ?? false) &&
+          !rawResponse.startsWith('[IMAGE_BASE64]') &&
+          !rawResponse.startsWith('[VIDEO]') &&
+          !rawResponse.startsWith('ERROR:') &&
+          rawResponse.trim().isNotEmpty) {
+        if (extractSvg(rawResponse) != null) {
+          finalResponse =
+              '$finalResponse\n\n---\n🖼️ Model ini tidak bisa generate gambar AI, '
+              'ilustrasi di atas dirender dari SVG yang ditulis model. Untuk '
+              'gambar AI, pilih model gambar di Model List: '
+              '[Buka Model List]($modelListLink)';
+        } else {
+          finalResponse =
+              '$finalResponse\n\n---\nℹ️ Model ini tidak bisa generate gambar '
+              '(raster/PNG/JPG) — tidak ada model gambar yang dimuat. '
+              'Untuk gambar AI, pilih model yang mendukung di Model List: '
+              '[Buka Model List]($modelListLink)';
         }
       }
 
