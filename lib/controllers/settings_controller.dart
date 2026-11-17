@@ -1008,10 +1008,11 @@ class SettingsController extends GetxController {
   Future<void> ensureApiKeyStatusLoaded() async {
     if (_apiKeyStatusLoaded) return;
     _apiKeyStatusLoaded = true;
+    // Statistik pemakaian dimuat lewat microtask supaya tidak mengubah
+    // observable saat build (GetX menolak setState selama build).
+    unawaited(Future<void>.microtask(loadUsageStats));
     if (!isLoggedInForApiKey) return;
     await refreshUserApiKeyStatus();
-    // Statistik pemakaian dimuat sekali supaya chart di Settings siap.
-    unawaited(loadUsageStats());
   }
 
   /// Cek apakah akun ini sudah punya API key aktif (prefix saja).
@@ -1157,7 +1158,7 @@ class SettingsController extends GetxController {
       }
       if (modelsRes.statusCode != 200) {
         return 'Gateway error ${modelsRes.statusCode}: '
-            '${_shortBody(modelsRes.body)}';
+            '${_errorMessageFrom(modelsRes.body)}';
       }
       final decoded = jsonDecode(modelsRes.body);
       final rawList = decoded is Map && decoded['data'] is List
@@ -1186,7 +1187,7 @@ class SettingsController extends GetxController {
           .timeout(const Duration(seconds: 90));
       if (chatRes.statusCode != 200) {
         return 'Model OK (${ids.length}), tetapi chat gagal '
-            '(${chatRes.statusCode}): ${_shortBody(chatRes.body)}';
+            '(${chatRes.statusCode}): ${_errorMessageFrom(chatRes.body)}';
       }
       final chatData = jsonDecode(chatRes.body);
       final reply = chatData is Map &&
@@ -1211,6 +1212,26 @@ class SettingsController extends GetxController {
   static String _shortBody(String body) {
     final text = body.trim();
     return text.length > 200 ? '${text.substring(0, 200)}…' : text;
+  }
+
+  /// Ambil pesan `error` dari body JSON worker supaya pesan 503/429 terbaca
+  /// jelas, bukan dump JSON mentah.
+  static String _errorMessageFrom(String body) {
+    try {
+      final data = jsonDecode(body);
+      if (data is Map) {
+        final error = data['error'];
+        if (error is Map) {
+          return (error['message'] ?? error['code'] ?? error).toString();
+        }
+        if (error != null && error.toString().isNotEmpty) {
+          return error.toString();
+        }
+      }
+    } catch (_) {
+      // Bukan JSON — pakai badan mentah di bawah.
+    }
+    return _shortBody(body);
   }
 
   /// Muat chart + log pemakaian AI akun (`GET /api/auth/usage`).
