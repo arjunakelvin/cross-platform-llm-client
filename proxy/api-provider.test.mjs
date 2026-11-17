@@ -1470,3 +1470,151 @@ test('config publik mengirim flag rpmEnabled ke aplikasi (provider + server mode
   assert.equal(providerModel.rpmEnabled, false, 'flag rpmEnabled provider ikut');
   assert.equal(serverModel.rpmEnabled, false, 'flag rpmEnabled server ikut');
 });
+
+test('Auto-deteksi kemampuan dari metadata provider (output_modalities)', async () => {
+  const { env } = makeEnv();
+  const restore = mockFetch(async (url) => {
+    assert.match(String(url), /\/models$/);
+    return new Response(JSON.stringify({
+      data: [
+        {
+          id: 'openai/sora-2',
+          context_length: 128000,
+          max_completion_tokens: 16384,
+          architecture: { input_modalities: ['text'], output_modalities: ['video'] },
+        },
+      ],
+    }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+  });
+  try {
+    const res = await call(env, '/api/admin/api-providers', {
+      method: 'POST',
+      headers: { 'X-Admin-Key': ADMIN_KEY, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: 'Video Provider',
+        baseUrl: 'https://api.example.com/v1',
+        apiKey: 'sk-test',
+        format: 'openai',
+        models: [{
+          name: 'Sora 2',
+          modelId: 'openai/sora-2',
+          contextSize: 0,
+          maxOutput: 0,
+          limitsAuto: true,
+        }],
+      }),
+    });
+    const body = await res.json();
+    assert.equal(res.status, 200);
+    assert.deepEqual(body.provider.models[0].capabilities, ['video'],
+      'kemampuan dari output_modalities provider');
+    assert.equal(body.provider.models[0].capabilitiesAuto, true);
+  } finally {
+    restore();
+  }
+});
+
+test('Auto-deteksi kemampuan dari nama model (tanpa metadata)', async () => {
+  const { env } = makeEnv();
+  const restore = mockFetch(async () => {
+    throw new Error('provider offline');
+  });
+  try {
+    const res = await call(env, '/api/admin/api-providers', {
+      method: 'POST',
+      headers: { 'X-Admin-Key': ADMIN_KEY, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: 'Image Provider',
+        baseUrl: 'https://api.example.com/v1',
+        apiKey: 'sk-test',
+        format: 'openai',
+        models: [{
+          name: 'Recraft V4',
+          modelId: 'recraft-v4-1-flash-v2-free',
+          contextSize: 0,
+          maxOutput: 0,
+          limitsAuto: true,
+        }],
+      }),
+    });
+    const body = await res.json();
+    assert.equal(res.status, 200);
+    assert.deepEqual(body.provider.models[0].capabilities, ['image'],
+      'kemampuan recraft terdeteksi dari nama');
+  } finally {
+    restore();
+  }
+});
+
+test('Kemampuan yang diset admin tidak ditimpa auto-deteksi', async () => {
+  const { env } = makeEnv();
+  const restore = mockFetch(async (url) => {
+    assert.match(String(url), /\/models$/);
+    return new Response(JSON.stringify({
+      data: [{
+        id: 'some-model',
+        context_length: 128000,
+        max_completion_tokens: 16384,
+        architecture: { output_modalities: ['video'] },
+      }],
+    }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+  });
+  try {
+    const res = await call(env, '/api/admin/api-providers', {
+      method: 'POST',
+      headers: { 'X-Admin-Key': ADMIN_KEY, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: 'Manual Caps',
+        baseUrl: 'https://api.example.com/v1',
+        apiKey: 'sk-test',
+        format: 'openai',
+        models: [{
+          name: 'Model Tools',
+          modelId: 'some-model',
+          contextSize: 0,
+          maxOutput: 0,
+          limitsAuto: true,
+          capabilities: ['tools'],
+        }],
+      }),
+    });
+    const body = await res.json();
+    assert.equal(res.status, 200);
+    assert.deepEqual(body.provider.models[0].capabilities, ['tools'],
+      'kemampuan manual admin dipertahankan');
+    assert.equal(body.provider.models[0].capabilitiesAuto, false);
+  } finally {
+    restore();
+  }
+});
+
+test('Hydrogen terdeteksi teks + gambar + video', async () => {
+  const { env } = makeEnv();
+  const restore = mockFetch(async () => {
+    throw new Error('metadata unavailable');
+  });
+  try {
+    const res = await call(env, '/api/admin/api-providers', {
+      method: 'POST',
+      headers: { 'X-Admin-Key': ADMIN_KEY, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: 'Gemini',
+        baseUrl: 'https://generativelanguage.googleapis.com/v1beta',
+        apiKey: 'AIza-test',
+        format: 'google',
+        models: [{
+          name: 'Gemini 4 Hydrogen',
+          modelId: 'gemini-4-hydrogen',
+          contextSize: 1048576,
+          maxOutput: 65536,
+          limitsAuto: true,
+        }],
+      }),
+    });
+    const body = await res.json();
+    assert.equal(res.status, 200);
+    assert.deepEqual(body.provider.models[0].capabilities, ['text', 'image', 'video']);
+  } finally {
+    restore();
+  }
+});

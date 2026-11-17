@@ -10,6 +10,7 @@ import '../controllers/settings_controller.dart';
 import '../core/ui.dart';
 import '../models/ai_model.dart';
 import '../services/dashboard_config_service.dart';
+import '../services/model_capability.dart';
 import '../services/discord_service.dart';
 import '../services/download_service.dart';
 import '../services/inference_service.dart';
@@ -617,6 +618,7 @@ class ModelView extends GetView<ModelController> {
                   .toLowerCase();
           if (!haystack.contains(query)) return false;
         }
+        final profile = _capabilityOf(model);
         switch (filter) {
           case 'free':
             return model.tierAccess.contains('free');
@@ -627,14 +629,19 @@ class ModelView extends GetView<ModelController> {
           case 'api':
             return model.provider == 'external';
           case 'text':
+            return profile.canWriteText;
           case 'image':
+            return profile.canGenerateImage;
           case 'vision':
+            return profile.inputs.contains(ModelOutputKind.image);
           case 'file':
           case 'pdf':
           case 'tools':
-          case 'audio':
-          case 'video':
             return model.capabilities.contains(filter);
+          case 'audio':
+            return profile.canGenerateAudio;
+          case 'video':
+            return profile.canGenerateVideo;
           default:
             return true;
         }
@@ -808,7 +815,7 @@ class ModelView extends GetView<ModelController> {
     });
   }
 
-  /// Label singkat kemampuan model (diatur admin: text, image, vision, ...).
+  /// Label kemampuan deteksi otomatis (metadata provider → dashboard → nama).
   static String capabilityLabel(String cap) => switch (cap) {
         'text' => 'Teks',
         'image' => 'Gambar',
@@ -820,6 +827,16 @@ class ModelView extends GetView<ModelController> {
         'video' => 'Video',
         _ => cap.isEmpty ? '' : cap[0].toUpperCase() + cap.substring(1),
       };
+
+  /// Profil kemampuan model (deteksi otomatis; tidak bergantung pada admin
+  /// mencentang kemampuan di dashboard).
+  static ModelCapabilityProfile _capabilityOf(AdminModelInfo model) =>
+      detectModelCapability(
+        id: model.modelId,
+        name: model.displayName,
+        runtime: model.runtime,
+        capabilities: model.capabilities,
+      );
 
   /// Teks sisa RPM untuk satu model (counter gateway per akun, per model).
   static String _quotaLabel(RequestQuota? quota, String modelId) {
@@ -944,7 +961,13 @@ class ModelView extends GetView<ModelController> {
                       if (!model.rpmEnabled) AppTag('Bebas RPM', color: t.accent),
                       if (model.provider == 'external') AppTag('API'),
                       if (meta.isNotEmpty) AppTag(meta),
-                      for (final cap in model.capabilities.take(4))
+                      AppTag(_capabilityOf(model).outputLabel,
+                          color: t.accent),
+                      for (final cap in model.capabilities
+                          .where((c) =>
+                              !const {'text', 'image', 'audio', 'video'}
+                                  .contains(c.toLowerCase()))
+                          .take(4))
                         AppTag(capabilityLabel(cap)),
                     ],
                   ),

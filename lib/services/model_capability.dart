@@ -193,10 +193,9 @@ ModelCapabilityProfile detectModelCapability({
 ModelOutputKind? _mediaKindFromName(String haystack) {
   const video = [
     'sora',
-    'veo-2',
-    'veo-3',
-    'veo3',
+    'veo',
     'kling',
+    'klingai',
     'seedance',
     'hailuo',
     'minimax-video',
@@ -208,6 +207,12 @@ ModelOutputKind? _mediaKindFromName(String haystack) {
     'mochi-video',
     'wan-t2v',
     'wan2.1-t2v',
+    'wan2.2-t2v',
+    'ltxv',
+    'ltx-video',
+    'vidu',
+    'gen-3',
+    'gen3',
   ];
   const audio = [
     'suno',

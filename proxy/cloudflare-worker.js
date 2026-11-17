@@ -1216,8 +1216,12 @@ function cleanProviderModel(raw, index, defaults) {
       Number(source.dailyRequestLimit ?? defaults.dailyRequestLimit ?? 0) || 0)),
     // Kuota RPM bisa dimatikan per model di dashboard. Default: aktif.
     rpmEnabled: source.rpmEnabled === undefined ? true : !!source.rpmEnabled,
-    // Kemampuan model (dipakai sebagai filter di aplikasi).
+    // Kemampuan model (dipakai sebagai filter di aplikasi). Isi otomatis
+    // dari metadata/nama provider kalau masih bawaan ['text'].
     capabilities: sanitizeCapabilities(source.capabilities),
+    capabilitiesAuto: source.capabilitiesAuto === undefined
+      ? undefined
+      : !!source.capabilitiesAuto,
     // Tanggal ditambahkan; dipertahankan dari entri lama oleh cleanApiProvider.
     createdAt: Number(source.createdAt) || 0,
     pricing: cleanPricing(source.pricing, defaults.pricing),
@@ -1302,9 +1306,31 @@ function cleanApiProvider(body, existing) {
         previous.get(String(model.modelId).toLowerCase());
       model.createdAt = (old && Number(old.createdAt)) || Date.now();
     }
+    // Kalau kemampuan model diubah admin (vs isian tersimpan), tandai manual
+    // supaya auto-deteksi tidak menimpanya. Model baru: ikuti bawaan —
+    // ['text'] (atau kosong) dianggap belum diset, lainnya dianggap pilihan
+    // admin.
+    for (const model of models) {
+      const old = previous.get(String(model.key).toLowerCase()) ||
+        previous.get(String(model.modelId).toLowerCase());
+      const raw = Array.isArray(model.capabilities) ? model.capabilities : [];
+      const isDefaultText =
+        raw.length === 0 || (raw.length === 1 && raw[0] === 'text');
+      if (!old || !Array.isArray(old.capabilities)) {
+        model.capabilitiesAuto = isDefaultText;
+        continue;
+      }
+      const a = [...old.capabilities].map((v) => String(v).toLowerCase()).sort().join('|');
+      const b = raw.map((v) => String(v).toLowerCase()).sort().join('|');
+      model.capabilitiesAuto =
+        (a === b) ? (old.capabilitiesAuto !== false) : false;
+    }
   } else {
     for (const model of models) {
       if (!(Number(model.createdAt) > 0)) model.createdAt = Date.now();
+      const raw = Array.isArray(model.capabilities) ? model.capabilities : [];
+      model.capabilitiesAuto =
+        raw.length === 0 || (raw.length === 1 && raw[0] === 'text');
     }
   }
 
@@ -1517,12 +1543,58 @@ function providerMetadataUrls(provider) {
   return urls;
 }
 
+function providerMetadataModalitiesItem(item) {
+  if (!item || typeof item !== 'object') return null;
+  const id = String(
+    item.id || item.name || item.model || item.modelId || '').trim();
+  if (!id) return null;
+  const arch = (item.architecture && typeof item.architecture === 'object')
+    ? item.architecture
+    : {};
+  const candidates = [
+    item.modalities,
+    item.modality,
+    item.output_modalities,
+    item.outputModalities,
+    arch.output_modalities,
+    arch.outputModalities,
+    arch.modalities,
+    arch.modality,
+  ];
+  for (const raw of candidates) {
+    if (Array.isArray(raw)) {
+      const clean = [...new Set(raw
+        .map((v) => String(v || '').trim().toLowerCase())
+        .filter((v) => ['text', 'image', 'audio', 'video'].includes(v)))];
+      if (clean.length) return { id, outputModalities: clean };
+      continue;
+    }
+    // Bentuk "text+image -> image" (gaya OpenRouter).
+    const arrow = String(raw || '').toLowerCase().split('->');
+    if (arrow.length === 2) {
+      const clean = [...new Set(arrow[1]
+        .split(/[+\s/]+/)
+        .map((v) => v.trim())
+        .filter((v) => ['text', 'image', 'audio', 'video'].includes(v)))];
+      if (clean.length) return { id, outputModalities: clean };
+    }
+  }
+  return null;
+}
+
 function providerModelsMetadataMap(payload) {
   const map = new Map();
   for (const item of providerMetadataItems(payload)) {
     const entry = providerMetadataLimitItem(item);
-    if (!entry) continue;
-    map.set(entry.id.toLowerCase(), entry);
+    const mods = providerMetadataModalitiesItem(item);
+    if (!entry && !mods) continue;
+    const id = (entry && entry.id) || mods.id;
+    map.set(id.toLowerCase(), {
+      id,
+      contextSize: entry ? entry.contextSize : 0,
+      maxOutput: entry ? entry.maxOutput : 0,
+      outputModalities: mods ? mods.outputModalities : [],
+    });
   }
   return map;
 }
@@ -1552,6 +1624,33 @@ async function fetchProviderModelMetadata(provider) {
   return new Map();
 }
 
+/// Isi otomatis kemampuan model (teks/gambar/audio/video) dari metadata
+/// provider + deteksi nama model. Admin tidak perlu mencentang manual:
+/// nilai bawaan ['text'] (atau flag capabilitiesAuto) ditimpa deteksi;
+/// kemampuan yang diset eksplisit oleh admin dipertahankan.
+function detectProviderModelCapabilities(model, outputModalities) {
+  if (Array.isArray(outputModalities) && outputModalities.length) {
+    const clean = [...new Set(outputModalities
+      .map((v) => String(v || '').trim().toLowerCase())
+      .filter((v) => KNOWN_CAPABILITIES.includes(v)))];
+    if (clean.length) return clean;
+  }
+  const haystack =
+    `${model && model.modelId || ''} ${model && model.backendModelId || ''} ` +
+    `${model && model.name || ''}`.toLowerCase();
+  if (/hydrogen/.test(haystack)) return ['text', 'image', 'video'];
+  if (/(sora|veo|kling|klingai|seedance|hailuo|minimax-video|runway|luma[- ]ray|pika|hunyuan-video|cogvideo|mochi[- ]video|wan\d|ltxv|ltx-video|vidu|gen-3|gen3)/.test(haystack)) {
+    return ['video'];
+  }
+  if (/(flux|stable[- ]diffusion|sdxl|dall-?e|dalle|gpt-image|imagen|seedream|seededit|recraft|ideogram|midjourney|kolors|hunyuan-image|qwen-image|grok.*image|luma-photon)/.test(haystack)) {
+    return ['image'];
+  }
+  if (/(whisper|tts-1|gpt-4o-mini-tts|suno|elevenlabs|musicgen|stable-audio|speech-02)/.test(haystack)) {
+    return ['audio'];
+  }
+  return ['text'];
+}
+
 /// Isi otomatis context/max output untuk model yang `limitsAuto` aktif.
 /// Metadata provider > katalog model > nilai lama (placeholder UI).
 async function enrichApiProviderLimits(provider) {
@@ -1574,6 +1673,18 @@ async function enrichApiProviderLimits(provider) {
     provider.contextSize = provider.models[0].contextSize;
     provider.maxOutput = provider.models[0].maxOutput;
   }
+  // Kemampuan model otomatis: dari output_modalities provider (kalau ada)
+  // atau deteksi nama model. Hanya saat admin tidak mengubah manual
+  // (capabilitiesAuto); kemampuan yang diset admin dipertahankan.
+  provider.models = (provider.models || []).map((model) => {
+    if (!model || !model.modelId) return model;
+    const found = metadata.get(String(model.modelId).toLowerCase()) || {};
+    const detected = detectProviderModelCapabilities(
+      model, found.outputModalities || []);
+    if (!detected.length) return model;
+    if (model.capabilitiesAuto === false) return model; // diset admin
+    return { ...model, capabilities: detected, capabilitiesAuto: true };
+  });
   return provider;
 }
 
