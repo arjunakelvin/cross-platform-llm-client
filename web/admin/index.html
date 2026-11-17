@@ -1515,14 +1515,19 @@ function renderPlanRows(plans) {
     const hint = tr.querySelector('.sale-stock');
     if (hint && p) {
       const saleActive = !!p.saleActive;
+      const isSpecial = p.saleType === 'special';
       const unlimited = Number(p.saleStock || 0) <= 0;
       const left = p.saleStockLeft == null ? 0 : Number(p.saleStockLeft);
       const sold = Number(p.saleStockSold) || 0;
-      hint.textContent = saleActive
-        ? (unlimited ? 'tak terbatas' : `sisa ${left} (terjual ${sold})`)
-        : 'sale nonaktif';
-      hint.style.color =
-        saleActive && !unlimited && left <= 0 ? 'var(--red)' : 'var(--muted)';
+      hint.textContent = isSpecial
+        ? 'Spesial Item: tanpa stok'
+        : (saleActive
+            ? (unlimited ? 'tak terbatas' : `sisa ${left} (terjual ${sold})`)
+            : 'sale nonaktif');
+      hint.style.color = isSpecial
+        ? 'var(--accent)'
+        : (saleActive && !unlimited && left <= 0
+            ? 'var(--red)' : 'var(--muted)');
     }
   });
 }
