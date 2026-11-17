@@ -26,6 +26,7 @@ class AdminModelInfo {
     this.provider = '',
     this.capabilities = const ['text'],
     this.rpmEnabled = true,
+    this.addedAt,
   });
 
   final String modelId;
@@ -54,6 +55,10 @@ class AdminModelInfo {
   /// `false` = model bebas RPM; pemakaiannya dibayar lewat wallet
   /// (token untuk model FREE, kredit untuk model VIP/PRO berharga).
   final bool rpmEnabled;
+
+  /// Tanggal model ditambahkan ke dashboard (null untuk data lama yang
+  /// belum punya `createdAt`).
+  final DateTime? addedAt;
 
   /// Nama model asli di server inference. Berbeda dari [modelId] kalau dua
   /// VPS punya model dengan nama sama (dashboard memberi prefix server).
@@ -716,6 +721,7 @@ class DashboardConfigService extends GetxService {
           rpmEnabled: item['rpmEnabled'] == null
               ? true
               : item['rpmEnabled'] == true,
+          addedAt: _dateFromMillis(item['createdAt']),
         ));
       }
     }
@@ -779,4 +785,17 @@ class DashboardConfigService extends GetxService {
   }
 
   static int _int(Object? value) => value is num ? value.toInt() : 0;
+
+  /// Timestamp milidetik (atau ISO string) → DateTime lokal.
+  static DateTime? _dateFromMillis(Object? value) {
+    if (value is num) {
+      final millis = value.toInt();
+      if (millis <= 0) return null;
+      return DateTime.fromMillisecondsSinceEpoch(millis).toLocal();
+    }
+    final text = value?.toString().trim() ?? '';
+    if (text.isEmpty) return null;
+    final parsed = DateTime.tryParse(text);
+    return parsed?.toLocal();
+  }
 }

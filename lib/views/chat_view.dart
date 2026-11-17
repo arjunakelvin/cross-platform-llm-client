@@ -20,6 +20,7 @@ import '../services/discord_service.dart';
 import '../widgets/account_info_sheet.dart';
 import '../utils/thought_parser.dart';
 import '../utils/math_syntax.dart';
+import '../utils/chat_links.dart';
 import '../widgets/math_builder.dart';
 import '../widgets/code_block.dart';
 import '../widgets/attachment_preview.dart';
@@ -549,10 +550,12 @@ class ChatView extends GetView<ChatController> {
             Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
               Expanded(
                   child: MarkdownBody(
-                      data: answer,
+                      data: unwrapUrlCode(answer),
                       selectable: true,
                       styleSheet: _streamMd(context, isDark),
                       extensionSet: piercingExtensionSet,
+                      onTapLink: (text, href, title) =>
+                          openChatLink(context, href),
                       builders: {
                     'pre': CodeBlockBuilder(
                         Theme.of(context).brightness == Brightness.dark),

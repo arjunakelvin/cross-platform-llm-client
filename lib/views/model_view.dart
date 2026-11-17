@@ -851,6 +851,15 @@ class ModelView extends GetView<ModelController> {
     return '${d.inSeconds}d';
   }
 
+  /// Tanggal penambahan model, format ringkas bahasa Indonesia.
+  static String _addedDateLabel(DateTime date) {
+    const months = [
+      'Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun',
+      'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des',
+    ];
+    return '${date.day} ${months[date.month - 1]} ${date.year}';
+  }
+
   /// Angka dengan pemisah ribuan, contoh: 32,768.
   static String _fmtThousands(int value) {
     final s = value.toString();
@@ -955,6 +964,24 @@ class ModelView extends GetView<ModelController> {
                       style: t.small.copyWith(color: t.muted),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
+                    ),
+                  ],
+                  if (model.addedAt != null) ...[
+                    const SizedBox(height: 2),
+                    Row(
+                      children: [
+                        Icon(Icons.event_available_rounded,
+                            size: 13, color: t.muted),
+                        const SizedBox(width: 4),
+                        Expanded(
+                          child: Text(
+                            'Ditambahkan ${_addedDateLabel(model.addedAt!)}',
+                            style: t.small.copyWith(color: t.muted),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                      ],
                     ),
                   ],
                   // Model bebas RPM tidak menampilkan sisa RPM sama sekali:

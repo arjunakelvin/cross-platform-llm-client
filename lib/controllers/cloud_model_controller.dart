@@ -132,6 +132,11 @@ class CloudModelController extends GetxController {
   final searchByProvider = <String, String>{}.obs;
   final freeFirstByProvider = <String, bool>{}.obs;
   final modelTagsByProvider = <String, Map<String, List<String>>>{}.obs;
+  /// Modality keluaran/masukan dari provider (OpenRouter
+  /// `architecture.output_modalities` / `input_modalities`).
+  final outputModalitiesByProvider =
+      <String, Map<String, List<String>>>{}.obs;
+  final inputModalitiesByProvider = <String, Map<String, List<String>>>{}.obs;
   final customProviderError = ''.obs;
 
   final customNameController = TextEditingController();
@@ -297,6 +302,24 @@ class CloudModelController extends GetxController {
   bool isFreeModel(String provider, String modelId) {
     return modelTagsFor(provider, modelId).contains('FREE') ||
         modelId.toLowerCase().contains(':free');
+  }
+
+  /// Output modality model (mis. `text`, `image`, `audio`, `video`).
+  List<String> outputModalitiesFor(String provider, String modelId) {
+    final normalized =
+        provider == 'google' ? modelId.replaceFirst('models/', '') : modelId;
+    return outputModalitiesByProvider[provider]?[normalized] ??
+        outputModalitiesByProvider[provider]?[modelId] ??
+        const <String>[];
+  }
+
+  /// Input modality model (mis. `text`, `image`, `audio`).
+  List<String> inputModalitiesFor(String provider, String modelId) {
+    final normalized =
+        provider == 'google' ? modelId.replaceFirst('models/', '') : modelId;
+    return inputModalitiesByProvider[provider]?[normalized] ??
+        inputModalitiesByProvider[provider]?[modelId] ??
+        const <String>[];
   }
 
   int freeModelCountFor(String provider) {
@@ -597,6 +620,9 @@ class CloudModelController extends GetxController {
       final ids = _parseModelIds(provider, response.body);
       modelsByProvider[provider] = ids;
       modelTagsByProvider[provider] = _parseModelTags(provider, response.body);
+      final modalities = _parseModalities(provider, response.body);
+      outputModalitiesByProvider[provider] = modalities.$1;
+      inputModalitiesByProvider[provider] = modalities.$2;
       // Provider "local": kalau model aktif tidak ada di daftar server
       // (mis. sisa model provider lain), pakai model pertama dari server.
       if (provider == 'local' && ids.isNotEmpty) {
@@ -757,12 +783,59 @@ class CloudModelController extends GetxController {
       final pricing = model['pricing'];
       final isFreeId = id.toLowerCase().contains(':free');
       final isFreePrice = pricing is Map && _isZeroOpenRouterPricing(pricing);
-      if (isFreeId || isFreePrice) {
-        tags[id] = const ['FREE'];
-      }
+      // Kemampuan dari metadata OpenRouter — supaya model text-to-image
+      // (FLUX, DALL·E, dsb) langsung diberi label Gambar/Video/Audio.
+      final architecture =
+          model['architecture'] is Map ? model['architecture'] as Map : const {};
+      final outs = _stringList(architecture['output_modalities']);
+      final ins = _stringList(architecture['input_modalities']);
+      final modelTags = <String>[];
+      if (isFreeId || isFreePrice) modelTags.add('FREE');
+      if (outs.contains('image')) modelTags.add('Image');
+      if (outs.contains('video')) modelTags.add('Video');
+      if (outs.contains('audio')) modelTags.add('Audio');
+      if (ins.contains('image') || ins.contains('video')) modelTags.add('Vision');
+      if (modelTags.isNotEmpty) tags[id] = modelTags;
     }
 
     return tags;
+  }
+
+  /// Ambil daftar modality dari metadata provider (khusus OpenRouter).
+  (Map<String, List<String>>, Map<String, List<String>>) _parseModalities(
+      String provider, String body) {
+    if (provider != 'openrouter') {
+      return (const {}, const {});
+    }
+    final outputs = <String, List<String>>{};
+    final inputs = <String, List<String>>{};
+    try {
+      final data = jsonDecode(body);
+      final raw = data['data'] as List? ?? [];
+      for (final model in raw) {
+        if (model is! Map) continue;
+        final id = model['id']?.toString();
+        if (id == null || id.isEmpty) continue;
+        final architecture = model['architecture'] is Map
+            ? model['architecture'] as Map
+            : const {};
+        final out = _stringList(architecture['output_modalities']);
+        final inp = _stringList(architecture['input_modalities']);
+        if (out.isNotEmpty) outputs[id] = out;
+        if (inp.isNotEmpty) inputs[id] = inp;
+      }
+    } catch (_) {
+      // Metadata rusak — biarkan kosong, deteksi nama model tetap jalan.
+    }
+    return (outputs, inputs);
+  }
+
+  List<String> _stringList(Object? value) {
+    if (value is! List) return const [];
+    return value
+        .map((item) => item.toString().trim().toLowerCase())
+        .where((item) => item.isNotEmpty)
+        .toList();
   }
 
   bool _isZeroOpenRouterPricing(Map pricing) {

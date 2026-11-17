@@ -817,6 +817,246 @@ async function recordModelUsage(env, modelId, sample = {}) {
   }
 }
 
+// ── Log & statistik pemakaian per akun ───────────────────────────────────
+// Disimpan satu dokumen per akun supaya Settings bisa menampilkan chart
+// request/token/kredit + log error terakhir tanpa membaca banyak kunci KV.
+const ACCOUNT_USAGE_PREFIX = 'account_usage:';
+const ACCOUNT_USAGE_MAX_EVENTS = 60;
+const ACCOUNT_USAGE_MAX_DAYS = 30;
+const ACCOUNT_USAGE_MAX_MODELS = 30;
+
+function emptyAccountUsage() {
+  return { days: {}, models: {}, events: [], updatedAt: 0 };
+}
+
+function usageDayKey(at) {
+  return new Date(Number(at) || Date.now()).toISOString().slice(0, 10);
+}
+
+function roundCredits(value) {
+  return Math.round((Number(value) || 0) * 1e8) / 1e8;
+}
+
+/// Catat satu request (sukses maupun gagal) milik akun.
+/// `sample`: { modelId, modelName, promptTokens, completionTokens, credits,
+///             status, ok, error, mode, stream, durationMs, at }
+async function recordAccountUsage(env, account, sample = {}) {
+  const accountId = account && account.id;
+  if (!accountId) return;
+  try {
+    const key = `${ACCOUNT_USAGE_PREFIX}${accountId}`;
+    const data = (await getJson(env.PB_KV, key, null)) || emptyAccountUsage();
+    const at = Number(sample.at) || Date.now();
+    const error = sample.ok === false || sample.error
+      ? String(sample.error || 'Request gagal.').slice(0, 400)
+      : '';
+    const ok = error === '';
+    const modelId = String(sample.modelId || '').trim();
+    const modelName = String(sample.modelName || modelId);
+    const promptTokens = Math.max(0, Number(sample.promptTokens) || 0);
+    const completionTokens = Math.max(0, Number(sample.completionTokens) || 0);
+    const credits = Math.max(0, Number(sample.credits) || 0);
+
+    const days = (data.days && typeof data.days === 'object') ? data.days : {};
+    const day = days[usageDayKey(at)] ||
+      { requests: 0, promptTokens: 0, completionTokens: 0, credits: 0, errors: 0 };
+    day.requests = (Number(day.requests) || 0) + 1;
+    day.promptTokens = (Number(day.promptTokens) || 0) + promptTokens;
+    day.completionTokens = (Number(day.completionTokens) || 0) + completionTokens;
+    day.credits = roundCredits((Number(day.credits) || 0) + credits);
+    if (!ok) day.errors = (Number(day.errors) || 0) + 1;
+    days[usageDayKey(at)] = day;
+    const dayKeys = Object.keys(days).sort();
+    while (dayKeys.length > ACCOUNT_USAGE_MAX_DAYS) delete days[dayKeys.shift()];
+    data.days = days;
+
+    if (modelId) {
+      const models = (data.models && typeof data.models === 'object')
+        ? data.models
+        : {};
+      const entry = models[modelId] || {
+        name: modelName,
+        requests: 0,
+        promptTokens: 0,
+        completionTokens: 0,
+        credits: 0,
+        errors: 0,
+        lastUsedAt: 0,
+      };
+      entry.name = modelName || entry.name || modelId;
+      entry.requests = (Number(entry.requests) || 0) + 1;
+      entry.promptTokens = (Number(entry.promptTokens) || 0) + promptTokens;
+      entry.completionTokens =
+        (Number(entry.completionTokens) || 0) + completionTokens;
+      entry.credits = roundCredits((Number(entry.credits) || 0) + credits);
+      if (!ok) entry.errors = (Number(entry.errors) || 0) + 1;
+      entry.lastUsedAt = at;
+      models[modelId] = entry;
+      // Simpan model yang paling baru dipakai saja (batasi ukuran KV).
+      const ids = Object.keys(models).sort((a, b) =>
+        (Number(models[b].lastUsedAt) || 0) -
+        (Number(models[a].lastUsedAt) || 0));
+      for (const old of ids.slice(ACCOUNT_USAGE_MAX_MODELS)) {
+        delete models[old];
+      }
+      data.models = models;
+    }
+
+    const events = Array.isArray(data.events) ? data.events : [];
+    events.unshift({
+      at,
+      modelId,
+      modelName,
+      ok,
+      status: Number(sample.status) || (ok ? 200 : 500),
+      mode: String(sample.mode || ''),
+      stream: sample.stream === true,
+      promptTokens,
+      completionTokens,
+      credits: roundCredits(credits),
+      error,
+      durationMs: Math.max(0, Math.floor(Number(sample.durationMs) || 0)),
+    });
+    data.events = events.slice(0, ACCOUNT_USAGE_MAX_EVENTS);
+    data.updatedAt = at;
+    await env.PB_KV.put(key, JSON.stringify(data));
+  } catch (_) {
+    // Log tidak boleh menggagalkan request.
+  }
+}
+
+/// Ringkasan pemakaian akun untuk chart & log di Settings aplikasi.
+async function accountUsageSummary(env, account) {
+  const accountId = account && account.id;
+  const data = (accountId
+    ? await getJson(env.PB_KV, `${ACCOUNT_USAGE_PREFIX}${accountId}`, null)
+    : null) || emptyAccountUsage();
+  const days = (data.days && typeof data.days === 'object') ? data.days : {};
+
+  // 14 hari terakhir (UTC) — selalu berisi 14 titik supaya grafik stabil.
+  const series = [];
+  const now = new Date();
+  for (let i = 13; i >= 0; i--) {
+    const date = new Date(Date.UTC(
+      now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() - i));
+    const key = date.toISOString().slice(0, 10);
+    const bucket = days[key] || {};
+    const promptTokens = Number(bucket.promptTokens) || 0;
+    const completionTokens = Number(bucket.completionTokens) || 0;
+    series.push({
+      date: key,
+      requests: Number(bucket.requests) || 0,
+      promptTokens,
+      completionTokens,
+      tokens: promptTokens + completionTokens,
+      credits: roundCredits(bucket.credits),
+      errors: Number(bucket.errors) || 0,
+    });
+  }
+
+  const modelsRaw = (data.models && typeof data.models === 'object')
+    ? data.models
+    : {};
+  const models = Object.entries(modelsRaw)
+    .map(([modelId, entry]) => ({
+      modelId,
+      name: String((entry && entry.name) || modelId),
+      requests: Number(entry && entry.requests) || 0,
+      promptTokens: Number(entry && entry.promptTokens) || 0,
+      completionTokens: Number(entry && entry.completionTokens) || 0,
+      tokens: (Number(entry && entry.promptTokens) || 0) +
+        (Number(entry && entry.completionTokens) || 0),
+      credits: roundCredits(entry && entry.credits),
+      errors: Number(entry && entry.errors) || 0,
+      lastUsedAt: Number(entry && entry.lastUsedAt) || 0,
+    }))
+    .sort((a, b) => b.requests - a.requests)
+    .slice(0, 12);
+
+  // Total sepanjang data yang masih disimpan (maks 30 hari).
+  const totals = {
+    requests: 0,
+    promptTokens: 0,
+    completionTokens: 0,
+    tokens: 0,
+    credits: 0,
+    errors: 0,
+  };
+  for (const bucket of Object.values(days)) {
+    if (!bucket || typeof bucket !== 'object') continue;
+    const promptTokens = Number(bucket.promptTokens) || 0;
+    const completionTokens = Number(bucket.completionTokens) || 0;
+    totals.requests += Number(bucket.requests) || 0;
+    totals.promptTokens += promptTokens;
+    totals.completionTokens += completionTokens;
+    totals.tokens += promptTokens + completionTokens;
+    totals.credits = roundCredits(totals.credits + (Number(bucket.credits) || 0));
+    totals.errors += Number(bucket.errors) || 0;
+  }
+
+  const events = Array.isArray(data.events) ? data.events : [];
+  return {
+    days: series,
+    models,
+    events: events.slice(0, ACCOUNT_USAGE_MAX_EVENTS),
+    totals,
+    account: {
+      tier: String((account && account.tier) || 'free'),
+      tokenBalance: Number(account && account.tokenBalance) || 0,
+      tokenUsed: Number(account && account.tokenUsed) || 0,
+      creditBalance: Number(account && account.creditBalance) || 0,
+      creditUsed: Number(account && account.creditUsed) || 0,
+    },
+    updatedAt: Number(data.updatedAt) || 0,
+  };
+}
+
+/// Pesan error upstream yang bisa dibaca user (bukan dump JSON mentah).
+function upstreamErrorMessage(data, fallback = '') {
+  if (!data) return String(fallback || '').slice(0, 300);
+  if (typeof data === 'string') return data.slice(0, 300);
+  const error = data.error;
+  if (typeof error === 'string') return error.slice(0, 300);
+  if (error && typeof error === 'object' && error.message) {
+    return String(error.message).slice(0, 300);
+  }
+  if (Array.isArray(data.errors) && data.errors.length) {
+    const first = data.errors[0];
+    return String(
+      (first && first.message) || first || 'Provider mengembalikan error.',
+    ).slice(0, 300);
+  }
+  if (typeof data.message === 'string') return data.message.slice(0, 300);
+  return String(fallback || '').slice(0, 300);
+}
+
+/// Terjemahkan status upstream menjadi pesan yang bisa ditindaklanjuti.
+/// Dulu 503 dari penyedia diteruskan mentah sehingga user hanya melihat
+/// "Worker error 503" tanpa tahu harus berbuat apa.
+function upstreamStatusMessage(status, modelName, detail = '') {
+  const suffix = detail ? ` Detail: ${detail}` : '';
+  if (status === 503) {
+    return `Layanan model "${modelName}" sedang tidak tersedia (503 dari ` +
+      `penyedia). Coba lagi beberapa saat atau pilih model lain.${suffix}`;
+  }
+  if (status === 429) {
+    return `Kuota model "${modelName}" di penyedia sedang penuh (429). ` +
+      `Coba lagi nanti atau pilih model lain.${suffix}`;
+  }
+  if (status === 401 || status === 403) {
+    return `Akses model "${modelName}" ditolak penyedia (${status}). ` +
+      `Minta admin memeriksa API key provider.${suffix}`;
+  }
+  if (status === 404) {
+    return `Model "${modelName}" tidak ditemukan di penyedia (404). ` +
+      `Minta admin memperbarui nama model.${suffix}`;
+  }
+  if (status === 413) {
+    return `Pesan terlalu panjang untuk model "${modelName}" (413).${suffix}`;
+  }
+  return `Penyedia model "${modelName}" mengembalikan error ${status}.${suffix}`;
+}
+
 /// Riwayat cache 24 jam terakhir untuk satu model: hit/miss per jam + rasio.
 /// Model yang belum pernah dipakai tetap mengembalikan 24 bucket kosong supaya
 /// grafik di aplikasi punya bentuk yang stabil.
@@ -978,6 +1218,8 @@ function cleanProviderModel(raw, index, defaults) {
     rpmEnabled: source.rpmEnabled === undefined ? true : !!source.rpmEnabled,
     // Kemampuan model (dipakai sebagai filter di aplikasi).
     capabilities: sanitizeCapabilities(source.capabilities),
+    // Tanggal ditambahkan; dipertahankan dari entri lama oleh cleanApiProvider.
+    createdAt: Number(source.createdAt) || 0,
     pricing: cleanPricing(source.pricing, defaults.pricing),
     enabled: source.enabled === undefined ? true : !!source.enabled,
   };
@@ -1043,6 +1285,28 @@ function cleanApiProvider(body, existing) {
     model.key = key;
     models.push(model);
   });
+
+  // Pertahankan tanggal penambahan model lama (createdAt) saat admin
+  // menyimpan ulang provider dari dashboard.
+  const previousModels = Array.isArray(base.models) ? base.models : [];
+  if (previousModels.length) {
+    const previous = new Map();
+    for (const old of previousModels) {
+      if (!old || !old.modelId) continue;
+      if (old.key) previous.set(String(old.key).toLowerCase(), old);
+      previous.set(String(old.modelId).toLowerCase(), old);
+    }
+    for (const model of models) {
+      if (Number(model.createdAt) > 0) continue;
+      const old = previous.get(String(model.key).toLowerCase()) ||
+        previous.get(String(model.modelId).toLowerCase());
+      model.createdAt = (old && Number(old.createdAt)) || Date.now();
+    }
+  } else {
+    for (const model of models) {
+      if (!(Number(model.createdAt) > 0)) model.createdAt = Date.now();
+    }
+  }
 
   return {
     id,
@@ -1992,7 +2256,9 @@ function apiProviderModelEntry(provider, model, total) {
     dailyRequestLimit: Number(model.dailyRequestLimit) || 0,
     provider: 'external',
     capabilities: sanitizeCapabilities(model.capabilities),
-    // Aplikasi menyembunyikan baris "Sisa RPM" untuk model ini — kuotanya
+    // Tanggal model ditambahkan ke provider (diisi server saat disimpan).
+    createdAt: Number(model.createdAt) || 0,
+    // Aplikasi menyembunyikan baris "Sisa RPM" untuk model ini - kuotanya
     // dihitung lewat wallet (token untuk FREE, kredit untuk VIP/PRO berharga).
     rpmEnabled: model.rpmEnabled === false ? false : true,
   };
@@ -2438,6 +2704,8 @@ async function handleAuth(request, env, pathname) {
             maxOutput: Number(m.maxOutput) || 0,
             pricing: m.pricing || {},
             capabilities: sanitizeCapabilities(m.capabilities),
+            // Tanggal model ditambahkan — ditampilkan di daftar model app.
+            createdAt: Number(m.createdAt) || 0,
             // Aplikasi tidak menampilkan sisa RPM untuk model yang bebas RPM.
             rpmEnabled: m.rpmEnabled === false ? false : true,
           };
@@ -2631,6 +2899,22 @@ async function handleAuth(request, env, pathname) {
       // Secret inference TIDAK dikirim ke user. Aplikasi memakai API key
       // milik user lewat gateway; gateway yang menambahkan secret backend.
     });
+  }
+
+  // GET /api/auth/usage — chart & log pemakaian akun (Settings aplikasi).
+  if (pathname === '/api/auth/usage' && request.method === 'GET') {
+    const auth = await accountFromBearer(env, request);
+    if (!auth.account) {
+      return jsonResponse(request, auth.status || 401, {
+        error: auth.error || 'Login required to read usage.',
+        ...(auth.deleteAt ? { deleteAt: auth.deleteAt } : {}),
+      });
+    }
+    if (auth.account.status === 'banned') {
+      return jsonResponse(request, 403, { error: 'This account is banned.' });
+    }
+    return jsonResponse(
+      request, 200, await accountUsageSummary(env, auth.account));
   }
 
   if (pathname === '/api/auth/logout' && request.method === 'POST') {
@@ -4219,6 +4503,27 @@ async function hashApiKey(key) {
   return hashArray.map(b => b.toString(16).padStart(2, '0')).join('');
 }
 
+// Batas API key aktif per akun (dibuat dari web/Settings).
+const MAX_USER_API_KEYS = 3;
+
+/// Semua API key milik akun (aktif maupun yang menunggu dihapus).
+async function accountApiKeys(env, accountId) {
+  const keys = [];
+  const list = await env.PB_KV.list({ prefix: 'apikey:' });
+  for (const k of list.keys) {
+    const keyData = await getJson(env.PB_KV, k.name, null);
+    if (!keyData || keyData.accountId !== accountId) continue;
+    keys.push({
+      name: k.name,
+      prefix: keyData.prefix || 'pb_...',
+      createdAt: Number(keyData.createdAt) || 0,
+      deleteAt: Number(keyData.deleteAt) || 0,
+    });
+  }
+  keys.sort((a, b) => a.createdAt - b.createdAt);
+  return keys;
+}
+
 async function handleApiKey(request, env, pathname) {
   const session = await sessionAccount(env, request);
   if (!session) {
@@ -4229,6 +4534,16 @@ async function handleApiKey(request, env, pathname) {
 
   // POST /api/auth/api-key — generate new API key
   if (pathname === '/api/auth/api-key' && request.method === 'POST') {
+    const keys = await accountApiKeys(env, accountId);
+    const active = keys.filter((k) => !k.deleteAt);
+    if (active.length >= MAX_USER_API_KEYS) {
+      return jsonResponse(request, 429, {
+        error: `Batas maksimal ${MAX_USER_API_KEYS} API key aktif. ` +
+          'Hapus salah satu key lama terlebih dahulu.',
+        limit: MAX_USER_API_KEYS,
+        count: active.length,
+      });
+    }
     const rawKey = `pb_${crypto.randomUUID().replace(/-/g, '')}`;
     const keyHash = await hashApiKey(rawKey);
     const now = Date.now();
@@ -4256,20 +4571,23 @@ async function handleApiKey(request, env, pathname) {
     return jsonResponse(request, 200, { ok: true, apiKey: rawKey, prefix: rawKey.slice(0, 8) });
   }
 
-  // GET /api/auth/api-key — check if user has active key (masked)
+  // GET /api/auth/api-key — daftar key aktif (masked) + batas pembuatan.
   if (pathname === '/api/auth/api-key' && request.method === 'GET') {
-    const list = await env.PB_KV.list({ prefix: 'apikey:' });
-    for (const k of list.keys) {
-      const keyData = await getJson(env.PB_KV, k.name, null);
-      if (keyData && keyData.accountId === accountId && !keyData.deleteAt) {
-        return jsonResponse(request, 200, {
-          hasKey: true,
-          prefix: keyData.prefix || 'pb_...',
-          createdAt: keyData.createdAt,
-        });
-      }
-    }
-    return jsonResponse(request, 200, { hasKey: false });
+    const keys = await accountApiKeys(env, accountId);
+    const active = keys.filter((k) => !k.deleteAt);
+    const newest = active.length ? active[active.length - 1] : null;
+    return jsonResponse(request, 200, {
+      hasKey: active.length > 0,
+      prefix: newest ? newest.prefix : 'pb_...',
+      createdAt: newest ? newest.createdAt : 0,
+      count: active.length,
+      limit: MAX_USER_API_KEYS,
+      remaining: Math.max(0, MAX_USER_API_KEYS - active.length),
+      keys: active.map((k) => ({
+        prefix: k.prefix,
+        createdAt: k.createdAt,
+      })),
+    });
   }
 
   // DELETE /api/auth/api-key — mark for deletion (3-day cooldown)
@@ -4861,8 +5179,20 @@ async function handleGateway(request, env, pathname) {
         const resetLabel = period.days === 7
           ? '7 hari'
           : 'hari ini';
+        const message = `RPM ${rpmLimit} untuk model "${rpmModelId}" sudah ` +
+          `habis. Coba lagi setelah ${resetLabel} (pada ` +
+          `${resetDate.toISOString()}).`;
+        await recordAccountUsage(env, account, {
+          modelId,
+          modelName: modelConfig.name || modelId,
+          status: 429,
+          ok: false,
+          error: message,
+          mode: '',
+          stream: body.stream === true,
+        });
         return jsonResponse(request, 429, {
-          error: `RPM ${rpmLimit} untuk model "${rpmModelId}" sudah habis. Coba lagi setelah ${resetLabel} (pada ${resetDate.toISOString()}).`,
+          error: message,
           quota: 'rpm',
           model: rpmModelId,
           limit: rpmLimit,
@@ -4900,9 +5230,19 @@ async function handleGateway(request, env, pathname) {
       const estimatedCost = inputPerReq + outputPerReq;
       const creditBalance = Number(account.creditBalance) || 0;
       if (creditBalance <= 0 || creditBalance < estimatedCost) {
+        const message = 'Kredit tidak cukup untuk model ini. Isi saldo kredit ' +
+          'atau pakai model gratis (harga $0).';
+        await recordAccountUsage(env, account, {
+          modelId,
+          modelName: modelConfig.name || modelId,
+          status: 402,
+          ok: false,
+          error: message,
+          mode: 'credit',
+          stream: body.stream === true,
+        });
         return jsonResponse(request, 402, {
-          error: 'Kredit tidak cukup untuk model ini. Isi saldo kredit atau ' +
-            'pakai model gratis (harga $0).',
+          error: message,
           required: estimatedCost,
           balance: creditBalance,
           billing: 'credit',
@@ -4917,8 +5257,18 @@ async function handleGateway(request, env, pathname) {
       }
       if ((Number(account.tokenBalance) || 0) -
         (Number(account.tokenUsed) || 0) <= 0) {
+        const message = 'Token quota exhausted. Please refill or upgrade.';
+        await recordAccountUsage(env, account, {
+          modelId,
+          modelName: modelConfig.name || modelId,
+          status: 402,
+          ok: false,
+          error: message,
+          mode: 'token',
+          stream: body.stream === true,
+        });
         return jsonResponse(request, 402, {
-          error: 'Token quota exhausted. Please refill or upgrade.',
+          error: message,
           tokenRemaining: Math.max(
             0,
             (Number(account.tokenBalance) || 0) -
@@ -4934,7 +5284,23 @@ async function handleGateway(request, env, pathname) {
       : (modelConfig.apiUrl || modelConfig.serverUrl ||
         (serverConfig && serverConfig.baseUrl) || '');
     if (!backendUrl) {
-      return jsonResponse(request, 503, { error: 'Backend server URL not configured for this model.' });
+      const message = `Model "${modelConfig.name || modelId}" belum punya URL ` +
+        'backend di dashboard. Minta admin mengisi Base URL provider / ' +
+        'menghubungkan server.';
+      await recordAccountUsage(env, account, {
+        modelId,
+        modelName: modelConfig.name || modelId,
+        status: 503,
+        ok: false,
+        error: message,
+        mode: useCredits ? 'credit' : 'token',
+        stream: body.stream === true,
+      });
+      return jsonResponse(request, 503, {
+        error: message,
+        code: 'backend_url_missing',
+        model: modelId,
+      });
     }
 
     const base = backendUrl.replace(/\/+$/, '');
@@ -4981,6 +5347,7 @@ async function handleGateway(request, env, pathname) {
     }
 
     let upstream;
+    const startedAt = Date.now();
     try {
       const upstreamBody = providerConfig
         ? apiProviderBody(
@@ -5017,7 +5384,55 @@ async function handleGateway(request, env, pathname) {
         body: JSON.stringify(upstreamBody),
       });
     } catch (error) {
-      return jsonResponse(request, 502, { error: `Backend request failed: ${error}` });
+      const message = `Tidak bisa menghubungi backend model ` +
+        `"${modelConfig.name || modelId}": ${String(error.message || error)}`;
+      await recordAccountUsage(env, account, {
+        modelId,
+        modelName: modelConfig.name || modelId,
+        status: 502,
+        ok: false,
+        error: message,
+        mode: useCredits ? 'credit' : 'token',
+        stream: body.stream === true,
+        durationMs: Date.now() - startedAt,
+      });
+      return jsonResponse(request, 502, {
+        error: message,
+        code: 'backend_unreachable',
+        model: modelId,
+      });
+    }
+
+    // Upstream menolak: jangan teruskan status mentah (dulu user melihat
+    // "503 Worker error" tanpa penjelasan). Pesan diterjemahkan + dicatat ke
+    // log akun supaya admin/user bisa menelusuri model yang bermasalah.
+    if (!upstream.ok) {
+      const upstreamText = await upstream.text().catch(() => '');
+      let upstreamData = null;
+      try {
+        upstreamData = JSON.parse(upstreamText);
+      } catch (_) {
+        upstreamData = null;
+      }
+      const detail = upstreamErrorMessage(upstreamData, upstreamText);
+      const message = upstreamStatusMessage(
+        upstream.status, modelConfig.name || modelId, detail);
+      await recordAccountUsage(env, account, {
+        modelId,
+        modelName: modelConfig.name || modelId,
+        status: upstream.status,
+        ok: false,
+        error: message,
+        mode: useCredits ? 'credit' : 'token',
+        stream: body.stream === true,
+        durationMs: Date.now() - startedAt,
+      });
+      return jsonResponse(request, upstream.status, {
+        error: message,
+        code: 'upstream_error',
+        upstreamStatus: upstream.status,
+        model: modelId,
+      });
     }
 
     // Streaming (SSE) dinormalisasi ke format OpenAI. Backend llama-server
@@ -5116,6 +5531,19 @@ async function handleGateway(request, env, pathname) {
           } catch (_) {
             // Jangan gagalkan stream hanya karena pencatatan kuota.
           }
+          // Log pemakaian akun untuk chart & riwayat di Settings.
+          await recordAccountUsage(env, account, {
+            modelId,
+            modelName: modelConfig.name || modelId,
+            promptTokens,
+            completionTokens,
+            credits,
+            status: upstream.status || 200,
+            ok: true,
+            mode: useCredits ? 'credit' : 'token',
+            stream: true,
+            durationMs: Date.now() - startedAt,
+          });
           // Header tidak bisa dikirim setelah stream mulai, jadi usage
           // dikirim sebagai satu event SSE terakhir supaya aplikasi bisa
           // langsung menurunkan saldo token/kredit di UI.
@@ -5181,18 +5609,36 @@ async function handleGateway(request, env, pathname) {
         const firstError = Array.isArray(responseData.errors)
           ? responseData.errors[0]
           : null;
-        return jsonResponse(request, 502, {
-          error: firstError?.message ||
-            'Provider API mengembalikan error.',
+        const message = firstError?.message ||
+          'Provider API mengembalikan error.';
+        await recordAccountUsage(env, account, {
+          modelId,
+          modelName: modelConfig.name || modelId,
+          status: 502,
+          ok: false,
+          error: message,
+          mode: useCredits ? 'credit' : 'token',
+          stream: body.stream === true,
+          durationMs: Date.now() - startedAt,
         });
+        return jsonResponse(request, 502, { error: message });
       }
       if (responseData.error) {
         const providerError = responseData.error;
-        return jsonResponse(request, 502, {
-          error: (providerError && providerError.message) ||
-            (typeof providerError === 'string' ? providerError
-              : 'Provider API mengembalikan error.'),
+        const message = (providerError && providerError.message) ||
+          (typeof providerError === 'string' ? providerError
+            : 'Provider API mengembalikan error.');
+        await recordAccountUsage(env, account, {
+          modelId,
+          modelName: modelConfig.name || modelId,
+          status: 502,
+          ok: false,
+          error: message,
+          mode: useCredits ? 'credit' : 'token',
+          stream: body.stream === true,
+          durationMs: Date.now() - startedAt,
         });
+        return jsonResponse(request, 502, { error: message });
       }
       responseData = normalizeProviderChatResponse(
         responseData, modelId, estimatePromptTokens(body.messages));
@@ -5230,6 +5676,20 @@ async function handleGateway(request, env, pathname) {
       ? Math.max(0, (Number(account.creditBalance) || 0) -
         (Number(charged.creditBalance) || 0))
       : 0;
+
+    // Catat pemakaian akun (chart Settings + log model/token/kredit).
+    await recordAccountUsage(env, account, {
+      modelId,
+      modelName: modelConfig.name || modelId,
+      promptTokens,
+      completionTokens,
+      credits: creditsUsed,
+      status: upstream.status || 200,
+      ok: true,
+      mode: useCredits ? 'credit' : 'token',
+      stream: false,
+      durationMs: Date.now() - startedAt,
+    });
 
     return new Response(JSON.stringify(responseData), {
       status: upstream.status,

@@ -105,6 +105,15 @@ class SettingsView extends GetView<SettingsController> {
                     : 'Belum dibuat',
                 builder: (ctx) => _buildApiKeyGroup(ctx),
               ),
+              _navRow(
+                context,
+                icon: Icons.insights_rounded,
+                title: 'Pemakaian AI',
+                value: controller.usageStats.value == null
+                    ? 'Lihat chart'
+                    : '${controller.usageStats.value!.totals.requests} request',
+                builder: (ctx) => _buildUsageGroup(ctx),
+              ),
               AppRow(
                 icon: Icons.dns_outlined,
                 title: 'AI server (Local AI)',
@@ -158,8 +167,8 @@ class SettingsView extends GetView<SettingsController> {
               try {
                 final decoded = jsonDecode(raw);
                 socials = decoded is Map
-                    ? decoded.map((k, v) =>
-                        MapEntry(k.toString(), v.toString()))
+                    ? decoded
+                        .map((k, v) => MapEntry(k.toString(), v.toString()))
                     : <String, String>{};
               } catch (_) {
                 socials = const {};
@@ -184,10 +193,30 @@ class SettingsView extends GetView<SettingsController> {
   // ─── Media sosial (link diatur dari dashboard admin) ───────────────
 
   static const _socialDefs = <(String, String, String, Color)>[
-    ('discord', 'Discord', 'assets/icons/social/discord.svg', Color(0xFF5865F2)),
-    ('instagram', 'Instagram', 'assets/icons/social/instagram.svg', Color(0xFFE1306C)),
-    ('whatsapp', 'WhatsApp', 'assets/icons/social/whatsapp.svg', Color(0xFF25D366)),
-    ('telegram', 'Telegram', 'assets/icons/social/telegram.svg', Color(0xFF229ED9)),
+    (
+      'discord',
+      'Discord',
+      'assets/icons/social/discord.svg',
+      Color(0xFF5865F2)
+    ),
+    (
+      'instagram',
+      'Instagram',
+      'assets/icons/social/instagram.svg',
+      Color(0xFFE1306C)
+    ),
+    (
+      'whatsapp',
+      'WhatsApp',
+      'assets/icons/social/whatsapp.svg',
+      Color(0xFF25D366)
+    ),
+    (
+      'telegram',
+      'Telegram',
+      'assets/icons/social/telegram.svg',
+      Color(0xFF229ED9)
+    ),
   ];
 
   Future<void> _openExternal(String url) async {
@@ -201,8 +230,7 @@ class SettingsView extends GetView<SettingsController> {
   }
 
   /// Grup media sosial di About. Link & logo tampil sesuai brand.
-  Widget _buildSocialGroup(
-      BuildContext context, Map<String, String> socials) {
+  Widget _buildSocialGroup(BuildContext context, Map<String, String> socials) {
     return AppGroup(
       dividerIndent: 60,
       children: [
@@ -589,6 +617,13 @@ class SettingsView extends GetView<SettingsController> {
                 'admin lewat gateway.',
                 style: t.small.copyWith(color: t.muted),
               ),
+            const SizedBox(height: 10),
+            Text(
+              'API key aktif: ${controller.apiKeyCount.value} dari '
+              '${controller.apiKeyLimit.value} (maksimal '
+              '${controller.apiKeyLimit.value} per akun).',
+              style: t.small.copyWith(color: t.muted),
+            ),
             const SizedBox(height: 14),
             Wrap(
               spacing: 8,
@@ -680,6 +715,267 @@ class SettingsView extends GetView<SettingsController> {
         ),
       ),
     ]);
+  }
+
+  /// Halaman "Pemakaian AI": chart request/token per hari, model paling
+  /// sering dipakai, dan log request terakhir (termasuk error).
+  Widget _buildUsageGroup(BuildContext context) {
+    final t = AppTokens.of(context);
+    final stats = controller.usageStats.value;
+
+    if (stats == null) {
+      final loading = controller.usageLoading.value;
+      final error = controller.usageError.value;
+      return AppGroup(children: [
+        Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (loading) ...[
+                Row(children: [
+                  const SizedBox(
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  ),
+                  const SizedBox(width: 10),
+                  Text('Memuat pemakaian…', style: t.body),
+                ]),
+              ] else ...[
+                Text(
+                  error.isEmpty
+                      ? 'Belum ada pemakaian tercatat untuk akun ini.'
+                      : error,
+                  style: t.small,
+                ),
+                const SizedBox(height: 12),
+                PillButton(
+                  label: 'Muat ulang',
+                  icon: Icons.refresh_rounded,
+                  onPressed: () => controller.loadUsageStats(force: true),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ]);
+    }
+
+    final totals = stats.totals;
+    final requests = stats.days.map((d) => d.requests).toList();
+    final tokens = stats.days.map((d) => d.tokens).toList();
+    final errors = stats.days.map((d) => d.errors).toList();
+    final maxRequests = requests.fold<int>(0, (a, b) => b > a ? b : a);
+    final maxTokens = tokens.fold<int>(0, (a, b) => b > a ? b : a);
+    final labels = stats.days.map((d) => _fmtDay(d.date)).toList();
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        // Ringkasan total.
+        AppGroup(children: [
+          Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(children: [
+                  Expanded(
+                      child: _usageMetric(context, 'Request',
+                          _fmtThousands(totals.requests), t.accent)),
+                  Expanded(
+                      child: _usageMetric(context, 'Token',
+                          _fmtThousands(totals.tokens), t.green)),
+                ]),
+                const SizedBox(height: 14),
+                Row(children: [
+                  Expanded(
+                      child: _usageMetric(context, 'Kredit',
+                          _fmtCredits(totals.credits), t.orange)),
+                  Expanded(
+                      child: _usageMetric(
+                          context,
+                          'Error',
+                          _fmtThousands(totals.errors),
+                          totals.errors > 0 ? t.red : t.muted)),
+                ]),
+                const SizedBox(height: 12),
+                Row(children: [
+                  Text(
+                    'Prompt ${_fmtThousands(totals.promptTokens)} · '
+                    'Output ${_fmtThousands(totals.completionTokens)} token',
+                    style: t.small.copyWith(color: t.muted),
+                  ),
+                  const Spacer(),
+                  PillButton(
+                    label: 'Muat ulang',
+                    icon: Icons.refresh_rounded,
+                    onPressed: controller.usageLoading.value
+                        ? null
+                        : () => controller.loadUsageStats(force: true),
+                  ),
+                ]),
+              ],
+            ),
+          ),
+        ]),
+        const SectionHeader('14 hari terakhir',
+            padding: EdgeInsets.fromLTRB(4, 8, 4, 8)),
+        AppGroup(children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(children: [
+                  Text('Request per hari', style: t.bodyStrong),
+                  const Spacer(),
+                  Text('maks ${_fmtThousands(maxRequests)}',
+                      style: t.small.copyWith(color: t.muted)),
+                ]),
+                const SizedBox(height: 10),
+                _UsageBars(
+                  values: requests,
+                  labels: labels,
+                  maxValue: maxRequests,
+                  color: t.accent,
+                  legend: 'request',
+                ),
+                const SizedBox(height: 18),
+                Row(children: [
+                  Text('Token per hari', style: t.bodyStrong),
+                  const Spacer(),
+                  Text('maks ${_fmtThousands(maxTokens)}',
+                      style: t.small.copyWith(color: t.muted)),
+                ]),
+                const SizedBox(height: 10),
+                _UsageBars(
+                  values: tokens,
+                  labels: labels,
+                  maxValue: maxTokens,
+                  color: t.green,
+                  legend: 'token',
+                ),
+                if (errors.any((e) => e > 0)) ...[
+                  const SizedBox(height: 14),
+                  Text(
+                    'Hari dengan error: '
+                    '${[
+                      for (var i = 0; i < errors.length; i++)
+                        if (errors[i] > 0) '${labels[i]} (${errors[i]})',
+                    ].join(', ')}',
+                    style: t.small.copyWith(color: t.orange),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ]),
+        const SectionHeader('Model paling dipakai',
+            padding: EdgeInsets.fromLTRB(4, 8, 4, 8)),
+        AppGroup(
+          dividerIndent: 16,
+          children: [
+            if (stats.models.isEmpty)
+              Padding(
+                padding: const EdgeInsets.all(16),
+                child: Text('Belum ada model yang dipakai.',
+                    style: t.small.copyWith(color: t.muted)),
+              )
+            else
+              for (final model in stats.models)
+                AppRow(
+                  icon: Icons.smart_toy_outlined,
+                  title: model.name,
+                  subtitle: '${_fmtThousands(model.requests)} request · '
+                      '${_fmtThousands(model.tokens)} token · '
+                      '${_fmtCredits(model.credits)} kredit'
+                      '${model.errors > 0 ? ' · ${model.errors} error' : ''}',
+                  trailing: model.errors > 0
+                      ? AppTag('${model.errors} err', color: t.red)
+                      : null,
+                ),
+          ],
+        ),
+        const SectionHeader('Log terakhir',
+            padding: EdgeInsets.fromLTRB(4, 8, 4, 8)),
+        AppGroup(
+          dividerIndent: 16,
+          children: [
+            if (stats.events.isEmpty)
+              Padding(
+                padding: const EdgeInsets.all(16),
+                child: Text('Belum ada request tercatat.',
+                    style: t.small.copyWith(color: t.muted)),
+              )
+            else
+              for (final event in stats.events.take(30))
+                AppRow(
+                  icon: event.ok
+                      ? Icons.check_circle_outline_rounded
+                      : Icons.error_outline_rounded,
+                  title: event.modelName,
+                  subtitle: [
+                    _fmtTime(event.time),
+                    if (event.tokens > 0)
+                      '${_fmtThousands(event.promptTokens)}+'
+                          '${_fmtThousands(event.completionTokens)} token',
+                    if (event.credits > 0)
+                      '${_fmtCredits(event.credits)} kredit',
+                    if (!event.ok)
+                      'status ${event.status}${event.error.isEmpty ? '' : ' · ${event.error}'}',
+                  ].join(' · '),
+                ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 4),
+          child: Text(
+            'Log disimpan maksimal 60 request terakhir dan 30 hari terakhir. '
+            'Pemakaian dihitung dari gateway (semua perangkat).',
+            style: t.small.copyWith(color: t.muted),
+          ),
+        ),
+        const SizedBox(height: 12),
+      ],
+    );
+  }
+
+  Widget _usageMetric(
+      BuildContext context, String label, String value, Color color) {
+    final t = AppTokens.of(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(label, style: t.small.copyWith(color: t.muted)),
+        const SizedBox(height: 2),
+        Text(
+          value,
+          style: t.bodyStrong.copyWith(
+            fontSize: 20,
+            color: color,
+            fontFeatures: _tabular,
+          ),
+        ),
+      ],
+    );
+  }
+
+  static String _fmtDay(DateTime date) =>
+      '${date.day.toString().padLeft(2, '0')}/'
+      '${date.month.toString().padLeft(2, '0')}';
+
+  static String _fmtTime(DateTime time) =>
+      '${_fmtDay(time)} ${time.hour.toString().padLeft(2, '0')}:'
+      '${time.minute.toString().padLeft(2, '0')}';
+
+  static String _fmtCredits(double value) {
+    if (value == 0) return '0';
+    if (value.abs() < 0.0001) return value.toStringAsExponential(2);
+    final text = value.toStringAsFixed(4);
+    return text.replaceFirst(RegExp(r'\.?0+$'), '');
   }
 
   Widget _buildUpdatesRow(BuildContext context) {
@@ -997,4 +1293,87 @@ class _SettingsPage extends StatelessWidget {
         keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
         children: [const SizedBox(height: 8), builder(context)],
       );
+}
+
+/// Grafik batang sederhana untuk pemakaian harian (request/token).
+///
+/// Sengaja tanpa paket chart tambahan supaya ringan dan tetap konsisten
+/// dengan tema aplikasi (warna dari [AppTokens]).
+class _UsageBars extends StatelessWidget {
+  const _UsageBars({
+    required this.values,
+    required this.labels,
+    required this.maxValue,
+    required this.color,
+    required this.legend,
+  });
+
+  final List<int> values;
+  final List<String> labels;
+  final int maxValue;
+  final Color color;
+  final String legend;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = AppTokens.of(context);
+    if (values.isEmpty) {
+      return Container(
+        height: 70,
+        decoration: BoxDecoration(
+          color: t.fill,
+          borderRadius: BorderRadius.circular(6),
+        ),
+      );
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        SizedBox(
+          height: 70,
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              for (var i = 0; i < values.length; i++)
+                Expanded(
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 2),
+                    child: Tooltip(
+                      message: '${labels[i]} · ${values[i]} $legend',
+                      child: Align(
+                        alignment: Alignment.bottomCenter,
+                        child: FractionallySizedBox(
+                          heightFactor: _factor(values[i]),
+                          child: Container(
+                            decoration: BoxDecoration(
+                              color: values[i] == 0 ? t.hairline : color,
+                              borderRadius: BorderRadius.circular(3),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 6),
+        Row(children: [
+          Text(labels.first, style: t.small.copyWith(color: t.muted)),
+          const Spacer(),
+          Text(labels[labels.length ~/ 2],
+              style: t.small.copyWith(color: t.muted)),
+          const Spacer(),
+          Text(labels.last, style: t.small.copyWith(color: t.muted)),
+        ]),
+      ],
+    );
+  }
+
+  /// Batang hari kosong tetap terlihat tipis supaya grafik tidak "hilang".
+  double _factor(int value) {
+    if (value <= 0 || maxValue <= 0) return 0.04;
+    return (0.08 + (value / maxValue) * 0.92).clamp(0.04, 1.0);
+  }
 }

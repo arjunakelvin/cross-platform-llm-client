@@ -13,8 +13,10 @@ import 'package:speech_to_text/speech_to_text.dart' as stt;
 import 'package:uuid/uuid.dart';
 import 'package:gal/gal.dart';
 import '../controllers/settings_controller.dart';
+import '../controllers/cloud_model_controller.dart';
 import '../core/constants.dart';
 import '../core/ui.dart';
+import '../models/ai_model.dart';
 import '../models/chat_message.dart';
 import '../models/chat_session.dart';
 import '../services/discord_service.dart';
@@ -29,6 +31,10 @@ import '../services/local_image_service.dart';
 import '../services/app_log_service.dart';
 import '../services/image_generation_notification_service.dart';
 import '../services/document_extractor_service.dart';
+import '../services/model_capability.dart';
+import '../services/pdf_exporter.dart';
+import '../services/pdf_intent.dart';
+import '../utils/chat_links.dart';
 import '../utils/thought_parser.dart';
 
 const int _visionImageMaxSide = 768;
@@ -723,6 +729,46 @@ class ChatController extends GetxController {
       if (idx >= 0) sessions[idx] = updated;
     }
 
+    // Permintaan dokumen PDF: pastikan model aktif bisa menulis teks.
+    // Model text-to-image / audio / video tidak bisa menyusun isi dokumen,
+    // jadi beri tahu user + tautan ke Model List (bukan mengirim prompt ke
+    // model gambar yang akan menghasilkan gambar acak).
+    final pdfRequested = PdfIntent.detect(visibleText);
+    if (pdfRequested) {
+      final profile = _activeModelCapability;
+      if (profile != null && profile.isMediaOnly) {
+        final modelLabel =
+            profile.modelName.isEmpty ? 'Model ini' : '**${profile.modelName}**';
+        final notice = ChatMessage(
+          id: _uuid.v4(),
+          chatId: currentSessionId.value,
+          role: 'assistant',
+          content:
+              '$modelLabel ${profile.unsupportedDocumentReason}, jadi belum '
+              'bisa menyusun isi dokumen PDF.\n\n'
+              'Pilih model teks terlebih dahulu, lalu kirim ulang permintaanmu.\n\n'
+              '[Buka Model List →]($modelListLink)',
+        );
+        messages.add(notice);
+        _hive.saveMessage(notice.id, notice.toMap());
+        isLoading.value = false;
+        isStreaming.value = false;
+        _scrollToBottom(force: true);
+        showToast(
+          'Model tidak mendukung PDF',
+          'Model ini hanya menghasilkan media. Pilih model teks untuk membuat dokumen.',
+          tone: ToastTone.warning,
+        );
+        return;
+      }
+    }
+
+    // Instruction khusus supaya model menulis isi dokumen, bukan menolak
+    // karena merasa tidak bisa membuat berkas (aplikasi yang membuat PDF).
+    final systemPromptForSend = pdfRequested
+        ? '${_effectiveSystemPrompt}\n\n${PdfIntent.systemInstruction}'
+        : _effectiveSystemPrompt;
+
     // Check token/credit depletion before generating
     if (kIsWeb) {
       final settings = Get.find<SettingsController>();
@@ -923,7 +969,7 @@ class ChatController extends GetxController {
 
           rawResponse = await inference.generate(
             prompt: effectiveText,
-            systemPrompt: _effectiveSystemPrompt,
+            systemPrompt: systemPromptForSend,
             conversationHistory: history,
             source: 'chat',
             imagePath: imagePath,
@@ -942,7 +988,7 @@ class ChatController extends GetxController {
       } else {
         final cloud = Get.find<CloudService>();
         final apiMessages = <Map<String, dynamic>>[
-          {'role': 'system', 'content': _effectiveSystemPrompt},
+          {'role': 'system', 'content': systemPromptForSend},
           ...cloudHistory,
         ];
         rawResponse = await cloud.sendMessage(
@@ -1060,11 +1106,31 @@ class ChatController extends GetxController {
       }
 
       // Display response directly (no command processing)
+      // Permintaan PDF: aplikasi yang membuat berkas dari jawaban model.
+      // Kalau model menolak ("tidak bisa membuat file"), isinya tetap
+      // dijadikan PDF + catatan agar user tidak buntu.
+      var finalResponse = rawResponse;
+      String? pdfFileName;
+      if (pdfRequested &&
+          !rawResponse.startsWith('[IMAGE_BASE64]') &&
+          !rawResponse.startsWith('ERROR:') &&
+          rawResponse.trim().isNotEmpty) {
+        pdfFileName = pdfFilenameFor(rawResponse);
+        if (PdfIntent.looksLikeRefusal(rawResponse)) {
+          finalResponse =
+              'ℹ️ Model ini belum menyusun isi dokumen, jadi PDF dibuat dari '
+              'balasannya. Untuk hasil terbaik, pilih model teks lain: '
+              '[Buka Model List]($modelListLink).\n\n$rawResponse';
+        }
+      }
+
       final aiMsg = ChatMessage(
         id: _uuid.v4(),
         chatId: currentSessionId.value,
         role: 'assistant',
-        content: rawResponse,
+        content: finalResponse,
+        fileName: pdfFileName,
+        fileType: pdfFileName == null ? null : 'pdf',
         imageBase64: outImageBase64,
         tokensPerSec: tps,
         thoughtDurationSeconds: thoughtDurationSeconds,
@@ -1072,6 +1138,11 @@ class ChatController extends GetxController {
       );
       messages.add(aiMsg);
       _hive.saveMessage(aiMsg.id, aiMsg.toMap());
+      if (pdfFileName != null && kIsWeb) {
+        // Web: berkas langsung terunduh agar user tidak perlu tap lagi.
+        // Perangkat lain: tombol "Unduh" di kartu PDF membuka share sheet.
+        unawaited(_autoDeliverPdf(rawResponse, pdfFileName));
+      }
       imageGenStartTime.value = null;
 
       // Token quota + request log for the local AI server.
@@ -1180,6 +1251,13 @@ class ChatController extends GetxController {
     Get.find<CloudService>().cancel();
   }
 
+  /// Unduh PDF otomatis (web) tanpa mengganggu alur chat.
+  Future<void> _autoDeliverPdf(String answer, String filename) async {
+    try {
+      await downloadAssistantAsPdf(answer, filename: filename);
+    } catch (_) {}
+  }
+
   void _saveAssistantMessage({
     required String content,
     String? imageBase64,
@@ -1253,6 +1331,74 @@ class ChatController extends GetxController {
 
   /// Context window model aktif dari dashboard admin (0 = tidak diketahui,
   /// berarti pengecekan context dilewati).
+  /// Kemampuan model aktif: dipakai untuk menolak permintaan PDF pada model
+  /// yang hanya menghasilkan gambar/audio/video (deteksi otomatis).
+  ModelCapabilityProfile? get _activeModelCapability {
+    if (!Get.isRegistered<SettingsController>()) return null;
+    final settings = Get.find<SettingsController>();
+
+    // Model native di perangkat (bukan lewat gateway).
+    if (settings.inferenceMode.value == 'local' && !settings.localAiViaGateway) {
+      if (Get.isRegistered<LocalImageService>() &&
+          Get.find<LocalImageService>().isModelLoaded.value) {
+        return detectModelCapability(
+          name: Get.find<LocalImageService>().loadedModelName.value,
+          runtime: AiModel.runtimeSd,
+        );
+      }
+      final name = Get.find<InferenceService>().loadedModelName.value;
+      if (name.isNotEmpty) {
+        return detectModelCapability(
+          id: name,
+          name: name,
+          runtime: AiModel.runtimeLlama,
+        );
+      }
+      return null;
+    }
+
+    // Model dari dashboard admin (lewat gateway).
+    if (Get.isRegistered<DashboardConfigService>()) {
+      final config = Get.find<DashboardConfigService>();
+      final wanted = <String>{
+        settings.localCloudModel.value.trim(),
+        settings.selectedCloudModelName.trim(),
+      }..removeWhere((value) => value.isEmpty);
+      for (final model in config.models) {
+        if (wanted.contains(model.modelId) ||
+            wanted.contains(model.name) ||
+            (model.backendModelId.isNotEmpty &&
+                wanted.contains(model.backendModelId))) {
+          return detectModelCapability(
+            id: model.modelId,
+            name: model.displayName,
+            runtime: model.runtime,
+            capabilities: model.capabilities,
+          );
+        }
+      }
+    }
+
+    // Provider API milik user (OpenRouter dll): modality dari provider.
+    if (Get.isRegistered<CloudModelController>() &&
+        settings.inferenceMode.value == 'cloud' &&
+        settings.cloudProvider.value != 'local') {
+      final cloud = Get.find<CloudModelController>();
+      final provider = settings.cloudProvider.value;
+      final id = cloud.activeModelFor(provider);
+      if (id.isNotEmpty) {
+        return detectModelCapability(
+          id: id,
+          name: cloud.displayNameForModel(provider, id),
+          capabilities: cloud.modelTagsFor(provider, id),
+          outputModalities: cloud.outputModalitiesFor(provider, id),
+          inputModalities: cloud.inputModalitiesFor(provider, id),
+        );
+      }
+    }
+    return null;
+  }
+
   int get _activeModelContextSize {
     if (!Get.isRegistered<DashboardConfigService>()) return 0;
     final config = Get.find<DashboardConfigService>();

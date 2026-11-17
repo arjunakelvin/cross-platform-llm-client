@@ -19,13 +19,24 @@ String documentTitle(String text) {
   return firstLine.isEmpty ? 'Dokumen AI' : firstLine;
 }
 
+/// Nama berkas PDF dari isi jawaban AI (sudah disanitasi).
+String pdfFilenameFor(String answer) =>
+    '${_filenameSafe(documentTitle(answer))}.pdf';
+
+/// Buat PDF dari teks (biasanya jawaban AI), lalu unduh/bagikan.
+///
+/// Di web berkas langsung terunduh; di perangkat lain muncul lembar
+/// berbagi/simpan. Dipakai tombol "Unduh PDF" dan kiriman otomatis.
+Future<void> downloadAssistantAsPdf(String answer, {String? filename}) async {
+  if (answer.trim().isEmpty) return;
+  final bytes = await _toPdfBytes(answer);
+  await saveAndOpenPdf(filename ?? pdfFilenameFor(answer), bytes);
+}
+
 /// Buat PDF dari teks (biasanya jawaban AI), lalu tawarkan unduh.
 Future<bool> shareAssistantAsPdf(String answer) async {
   if (answer.trim().isEmpty) return false;
-  final safeTitle = documentTitle(answer);
-  final bytes = await _toPdfBytes(answer);
-  final filename = '${_filenameSafe(safeTitle)}.pdf';
-  await saveAndOpenPdf(filename, bytes);
+  await downloadAssistantAsPdf(answer);
   return true;
 }
 

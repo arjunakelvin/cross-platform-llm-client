@@ -5,6 +5,7 @@ import 'package:google_fonts/google_fonts.dart';
 import '../models/chat_message.dart';
 import '../services/pdf_exporter.dart';
 import '../utils/thought_parser.dart';
+import '../utils/chat_links.dart';
 import 'attachment_preview.dart';
 import 'image_viewer.dart';
 import 'thought_disclosure.dart';
@@ -29,8 +30,8 @@ class ChatBubble extends StatelessWidget {
     }
 
     final visibleContent = message.fileName == null
-        ? message.content
-        : message.content.split('\n\nAttached file:').first;
+        ? unwrapUrlCode(message.content)
+        : unwrapUrlCode(message.content.split('\n\nAttached file:').first);
 
     if (isUser) return _buildUser(context, isDark, visibleContent);
 
@@ -144,12 +145,20 @@ class ChatBubble extends StatelessWidget {
               selectable: true,
               styleSheet: answerStyle(context),
               extensionSet: piercingExtensionSet,
+              onTapLink: (text, href, title) => openChatLink(context, href),
               builders: {
                 'pre': CodeBlockBuilder(isDark),
                 'math': MathInlineBuilder(),
               },
             ),
-          if (message.fileName != null) ...[
+          if (message.fileType == 'pdf' && message.fileName != null) ...[
+            const SizedBox(height: 10),
+            _PdfDocumentCard(
+              fileName: message.fileName!,
+              answer: message.content,
+            ),
+          ],
+          if (message.fileName != null && message.fileType != 'pdf') ...[
             const SizedBox(height: 10),
             AttachmentPreview(
               fileName: message.fileName!,
@@ -199,6 +208,12 @@ class ChatBubble extends StatelessWidget {
 
     return MarkdownStyleSheet.fromTheme(Theme.of(context)).copyWith(
       p: base,
+      a: base.copyWith(
+        color: Theme.of(context).colorScheme.primary,
+        decoration: TextDecoration.underline,
+        decorationColor:
+            Theme.of(context).colorScheme.primary.withValues(alpha: 0.5),
+      ),
       strong: base.copyWith(fontWeight: FontWeight.w600),
       em: base.copyWith(fontStyle: FontStyle.italic),
       listBullet: base,
@@ -236,6 +251,10 @@ class ChatBubble extends StatelessWidget {
 
     return MarkdownStyleSheet.fromTheme(Theme.of(context)).copyWith(
       p: base,
+      a: base.copyWith(
+        color: Theme.of(context).colorScheme.primary,
+        decoration: TextDecoration.underline,
+      ),
       strong: base.copyWith(fontWeight: FontWeight.w600),
       em: base.copyWith(fontStyle: FontStyle.italic),
       listBullet: base,
@@ -405,6 +424,111 @@ class _PdfButtonState extends State<_PdfButton> {
             color: widget.color,
           ),
         ),
+      ),
+    );
+  }
+}
+
+/// Kartu dokumen PDF untuk jawaban AI yang otomatis dijadikan berkas.
+class _PdfDocumentCard extends StatefulWidget {
+  final String fileName;
+  final String answer;
+  const _PdfDocumentCard({required this.fileName, required this.answer});
+
+  @override
+  State<_PdfDocumentCard> createState() => _PdfDocumentCardState();
+}
+
+class _PdfDocumentCardState extends State<_PdfDocumentCard> {
+  bool _saving = false;
+
+  Future<void> _download() async {
+    if (_saving) return;
+    setState(() => _saving = true);
+    try {
+      await downloadAssistantAsPdf(widget.answer, filename: widget.fileName);
+      Haptics.lightImpact();
+    } catch (_) {
+      // Abaikan — kartu tetap bisa ditekan ulang.
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final accent = theme.colorScheme.primary;
+    final muted = theme.hintColor;
+    return ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 360),
+      child: Container(
+        padding: const EdgeInsets.fromLTRB(10, 8, 8, 8),
+        decoration: BoxDecoration(
+          color: accent.withValues(alpha: 0.07),
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: accent.withValues(alpha: 0.28)),
+        ),
+        child: Row(children: [
+          Container(
+            width: 38,
+            height: 38,
+            decoration: BoxDecoration(
+              color: const Color(0xFFE5484D).withValues(alpha: 0.12),
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: const Icon(Icons.picture_as_pdf_rounded,
+                color: Color(0xFFE5484D), size: 21),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  widget.fileName,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: GoogleFonts.inter(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                    color: theme.colorScheme.onSurface,
+                  ),
+                ),
+                const SizedBox(height: 1),
+                Text(
+                  _saving
+                      ? 'Menyiapkan berkas PDF…'
+                      : 'Dokumen PDF · siap diunduh',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: GoogleFonts.inter(fontSize: 11.5, color: muted),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 6),
+          TextButton(
+            onPressed: _saving ? null : _download,
+            style: TextButton.styleFrom(
+              foregroundColor: accent,
+              padding: const EdgeInsets.symmetric(horizontal: 10),
+              minimumSize: const Size(0, 34),
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            ),
+            child: _saving
+                ? const SizedBox(
+                    width: 14,
+                    height: 14,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : const Row(children: [
+                    Icon(Icons.download_rounded, size: 16),
+                    SizedBox(width: 4),
+                    Text('Unduh'),
+                  ]),
+          ),
+        ]),
       ),
     );
   }

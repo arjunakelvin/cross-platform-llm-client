@@ -8,6 +8,7 @@ import 'package:package_info_plus/package_info_plus.dart';
 import '../core/constants.dart';
 import '../core/haptics.dart';
 import '../core/ui.dart';
+import '../models/usage_stats.dart';
 import '../services/hive_service.dart';
 import '../services/app_log_service.dart';
 import '../services/dashboard_config_service.dart';
@@ -56,6 +57,7 @@ class SettingsController extends GetxController {
   final maxTokens = 4096.obs;
   final contextSize = 2048.obs;
   final tokenBalance = AppConstants.defaultTokenBalance.obs;
+
   /// Token terpakai (server + on-device).
   final tokenUsed = 0.obs;
 
@@ -90,6 +92,14 @@ class SettingsController extends GetxController {
   final userApiKeyPrefix = ''.obs;
   final apiKeyBusy = false.obs;
   final apiKeyTestResult = ''.obs;
+  // Batas API key aktif per akun (mengikuti worker: maksimal 3).
+  final apiKeyCount = 0.obs;
+  final apiKeyLimit = 3.obs;
+  // Chart & log pemakaian AI milik user (Settings).
+  final usageStats = Rxn<UsageStats>();
+  final usageLoading = false.obs;
+  final usageError = ''.obs;
+  bool _usageLoaded = false;
   bool _apiKeyStatusLoaded = false;
   final liteRtPerformanceMode = AppConstants.defaultLiteRtPerformanceMode.obs;
 
@@ -255,9 +265,8 @@ class SettingsController extends GetxController {
     tokenBalance.value = _hive.getSetting<int>(AppConstants.keyTokenBalance,
             defaultValue: AppConstants.defaultTokenBalance) ??
         AppConstants.defaultTokenBalance;
-    tokenUsed.value = _hive.getSetting<int>(AppConstants.keyTokenUsed,
-            defaultValue: 0) ??
-        0;
+    tokenUsed.value =
+        _hive.getSetting<int>(AppConstants.keyTokenUsed, defaultValue: 0) ?? 0;
     localTokenUsed.value = _hive.getSetting<int>(AppConstants.keyLocalTokenUsed,
             defaultValue: 0) ??
         0;
@@ -583,8 +592,7 @@ class SettingsController extends GetxController {
         AppConstants.keyCustomCloudBaseUrl, customCloudBaseUrl.value);
     await _hive.setSetting(
         AppConstants.keyCustomCloudProxyUrl, customCloudProxyUrl.value);
-    await _secure.write(
-        AppConstants.keyCustomCloudKey, customCloudKey.value);
+    await _secure.write(AppConstants.keyCustomCloudKey, customCloudKey.value);
     await _hive.setSetting(
         AppConstants.keyCustomCloudModel, customCloudModel.value);
     await _saveCustomCloudProfiles();
@@ -653,8 +661,7 @@ class SettingsController extends GetxController {
         AppConstants.keyCustomCloudBaseUrl, customCloudBaseUrl.value);
     await _hive.setSetting(
         AppConstants.keyCustomCloudProxyUrl, customCloudProxyUrl.value);
-    await _secure.write(
-        AppConstants.keyCustomCloudKey, customCloudKey.value);
+    await _secure.write(AppConstants.keyCustomCloudKey, customCloudKey.value);
     await _hive.setSetting(
         AppConstants.keyCustomCloudModel, customCloudModel.value);
     await _hive.setSetting(AppConstants.keyCustomCloudProfileIndex, index);
@@ -718,7 +725,8 @@ class SettingsController extends GetxController {
   /// sekarang tidak lagi memakai periode waktu.
   Future<void> setTokenResetDays(int days) async {
     tokenResetDays.value = days < 1 ? 1 : days;
-    await _hive.setSetting(AppConstants.keyTokenResetDays, tokenResetDays.value);
+    await _hive.setSetting(
+        AppConstants.keyTokenResetDays, tokenResetDays.value);
   }
 
   int get maxTokenBalance {
@@ -748,8 +756,8 @@ class SettingsController extends GetxController {
   /// saja sesinya belum dimuat ke memori saat app start).
   bool get _hasStoredSession =>
       (_hive.getSetting<Map>(AppConstants.keyDiscordSessionUser,
-              defaultValue: const {}) ??
-          const {})
+                  defaultValue: const {}) ??
+              const {})
           .isNotEmpty;
 
   /// Keeps the device quota in line with the account state.
@@ -762,9 +770,8 @@ class SettingsController extends GetxController {
   /// gateway), ditambah pemakaian on-device yang hanya diketahui di perangkat
   /// ini. Jadi "12.0k terpakai" di server tetap tampil terpakai di app.
   void syncTokenQuotaWithAuth({bool justLoggedIn = false}) {
-    final ds = Get.isRegistered<DiscordService>()
-        ? Get.find<DiscordService>()
-        : null;
+    final ds =
+        Get.isRegistered<DiscordService>() ? Get.find<DiscordService>() : null;
     final acc = ds?.sessionAccount.value;
     // Sesi tersimpan di perangkat = sudah login, walau baris akun belum
     // sempat dimuat (mis. config server arrive lebih dulu).
@@ -830,7 +837,8 @@ class SettingsController extends GetxController {
         _serverTokenUsed + localTokenUsed.value + _pendingGatewayTokens;
     tokenUsed.value = total;
     tokenBalance.value = (max - total).clamp(0, max);
-    await _hive.setSetting(AppConstants.keyLocalTokenUsed, localTokenUsed.value);
+    await _hive.setSetting(
+        AppConstants.keyLocalTokenUsed, localTokenUsed.value);
     await _hive.setSetting(AppConstants.keyTokenUsed, tokenUsed.value);
     await _hive.setSetting(AppConstants.keyTokenBalance, tokenBalance.value);
     unawaited(_checkTokenReset());
@@ -856,11 +864,9 @@ class SettingsController extends GetxController {
     // dilakukan saat MENAMPILKAN angka (lihat lib/core/format.dart).
     final totalCreditsUsed = _serverCreditUsed + _pendingGatewayCredits;
     creditUsed.value = double.parse(totalCreditsUsed.toStringAsFixed(8));
-    final totalCreditsBalance =
-        (_serverCreditBalance - _pendingGatewayCredits)
-            .clamp(0, double.infinity);
-    creditBalance.value =
-        double.parse(totalCreditsBalance.toStringAsFixed(8));
+    final totalCreditsBalance = (_serverCreditBalance - _pendingGatewayCredits)
+        .clamp(0, double.infinity);
+    creditBalance.value = double.parse(totalCreditsBalance.toStringAsFixed(8));
     if (tokenQuotaExhausted) unawaited(_checkTokenReset());
   }
 
@@ -869,9 +875,8 @@ class SettingsController extends GetxController {
     tokenLastReset.value = now;
     await _hive.setSetting(AppConstants.keyTokenLastReset, now);
 
-    final ds = Get.isRegistered<DiscordService>()
-        ? Get.find<DiscordService>()
-        : null;
+    final ds =
+        Get.isRegistered<DiscordService>() ? Get.find<DiscordService>() : null;
     final loggedIn = ds != null && (ds.isLoggedIn || _hasStoredSession);
 
     // User login: server yang mereset `tokenUsed` (kuota tidak pernah
@@ -901,12 +906,8 @@ class SettingsController extends GetxController {
   /// Drives the usage progress bar in the UI.
   double get tokenUsageRatio {
     final max = maxTokenBalance;
-    final used = tokenUsed.value
-        .clamp(0, max)
-        .toInt();
-    final raw = max > 0
-        ? used / max
-        : 0.0;
+    final used = tokenUsed.value.clamp(0, max).toInt();
+    final raw = max > 0 ? used / max : 0.0;
     return raw.clamp(0.0, 1.0);
   }
 
@@ -917,11 +918,12 @@ class SettingsController extends GetxController {
   /// Kuota token di-reset otomatis saat habis — bukan berdasarkan waktu.
   String get tokenResetLabel => 'Reset otomatis saat kuota habis';
 
-
   Future<void> setLocalServerUrl(String url) async {
     final normalized = url.trim();
-    localServerUrl.value = normalized.isEmpty ? AppConstants.defaultLocalServerUrl : normalized;
-    await _hive.setSetting(AppConstants.keyLocalServerUrl, localServerUrl.value);
+    localServerUrl.value =
+        normalized.isEmpty ? AppConstants.defaultLocalServerUrl : normalized;
+    await _hive.setSetting(
+        AppConstants.keyLocalServerUrl, localServerUrl.value);
   }
 
   /// Admin-managed API key for the Local AI server. Stored encrypted — never
@@ -964,10 +966,9 @@ class SettingsController extends GetxController {
     return '$apiOrigin/api/gateway/v1';
   }
 
-  String get _sessionTokenForApiKey =>
-      Get.isRegistered<DiscordService>()
-          ? Get.find<DiscordService>().sessionToken
-          : '';
+  String get _sessionTokenForApiKey => Get.isRegistered<DiscordService>()
+      ? Get.find<DiscordService>().sessionToken
+      : '';
 
   /// Nama tampilan model AI server yang dipilih (mis. "Qwen2.5 Coder 1.5B").
   ///
@@ -1009,6 +1010,8 @@ class SettingsController extends GetxController {
     _apiKeyStatusLoaded = true;
     if (!isLoggedInForApiKey) return;
     await refreshUserApiKeyStatus();
+    // Statistik pemakaian dimuat sekali supaya chart di Settings siap.
+    unawaited(loadUsageStats());
   }
 
   /// Cek apakah akun ini sudah punya API key aktif (prefix saja).
@@ -1030,12 +1033,16 @@ class SettingsController extends GetxController {
       }
       final data = jsonDecode(res.body);
       if (data is! Map) return 'Respons server tidak valid.';
+      apiKeyLimit.value =
+          (data['limit'] is num) ? (data['limit'] as num).toInt() : 3;
       if (data['hasKey'] == true) {
-        userApiKeyPrefix.value =
-            (data['prefix'] ?? 'pb_...').toString();
+        apiKeyCount.value =
+            (data['count'] is num) ? (data['count'] as num).toInt() : 1;
+        userApiKeyPrefix.value = (data['prefix'] ?? 'pb_...').toString();
         await _hive.setSetting(
             AppConstants.keyUserApiKeyPrefix, userApiKeyPrefix.value);
       } else {
+        apiKeyCount.value = 0;
         userApiKeyPrefix.value = '';
         userApiKey.value = '';
         await _secure.write(AppConstants.keyUserApiKey, '');
@@ -1060,7 +1067,20 @@ class SettingsController extends GetxController {
         headers: {'Authorization': 'Bearer $token'},
       ).timeout(const Duration(seconds: 20));
       if (res.statusCode != 200) {
-        return 'Gagal membuat API key (${res.statusCode}): ${res.body}';
+        String message = '';
+        try {
+          final data = jsonDecode(res.body);
+          if (data is Map) message = (data['error'] ?? '').toString();
+        } catch (_) {
+          // Bukan JSON — pakai badan mentah di bawah.
+        }
+        if (message.isEmpty) message = _shortBody(res.body);
+        if (res.statusCode == 429) {
+          return message.isNotEmpty
+              ? message
+              : 'Batas maksimal 3 API key aktif. Hapus salah satu dulu.';
+        }
+        return 'Gagal membuat API key (${res.statusCode}): $message';
       }
       final data = jsonDecode(res.body);
       final key = data is Map ? (data['apiKey'] ?? '').toString() : '';
@@ -1068,6 +1088,7 @@ class SettingsController extends GetxController {
       if (key.isEmpty) return 'Server tidak mengembalikan API key.';
       userApiKey.value = key;
       userApiKeyPrefix.value = prefix;
+      apiKeyCount.value += 1;
       await _secure.write(AppConstants.keyUserApiKey, key);
       await _hive.setSetting(AppConstants.keyUserApiKeyPrefix, prefix);
       return null;
@@ -1093,6 +1114,7 @@ class SettingsController extends GetxController {
       }
       userApiKey.value = '';
       userApiKeyPrefix.value = '';
+      if (apiKeyCount.value > 0) apiKeyCount.value -= 1;
       await _secure.write(AppConstants.keyUserApiKey, '');
       await _hive.setSetting(AppConstants.keyUserApiKeyPrefix, '');
       apiKeyTestResult.value = '';
@@ -1138,8 +1160,9 @@ class SettingsController extends GetxController {
             '${_shortBody(modelsRes.body)}';
       }
       final decoded = jsonDecode(modelsRes.body);
-      final rawList =
-          decoded is Map && decoded['data'] is List ? decoded['data'] as List : const [];
+      final rawList = decoded is Map && decoded['data'] is List
+          ? decoded['data'] as List
+          : const [];
       final ids = rawList
           .map((e) => e is Map ? (e['id'] ?? '').toString() : '')
           .where((e) => e.isNotEmpty)
@@ -1188,6 +1211,56 @@ class SettingsController extends GetxController {
   static String _shortBody(String body) {
     final text = body.trim();
     return text.length > 200 ? '${text.substring(0, 200)}…' : text;
+  }
+
+  /// Muat chart + log pemakaian AI akun (`GET /api/auth/usage`).
+  ///
+  /// Memakai session login; kalau belum login tetapi ada API key, key itu
+  /// yang dipakai supaya statistik tetap bisa dilihat.
+  Future<void> loadUsageStats({bool force = false}) async {
+    if (usageLoading.value) return;
+    if (_usageLoaded && !force) return;
+    final session = _sessionTokenForApiKey;
+    final key = _secure.read(AppConstants.keyUserApiKey).trim();
+    final token = session.isNotEmpty ? session : key;
+    if (token.isEmpty) {
+      usageError.value = 'Login Discord atau buat API key dulu untuk melihat '
+          'pemakaian.';
+      return;
+    }
+    usageLoading.value = true;
+    usageError.value = '';
+    try {
+      final res = await http.get(
+        Uri.parse('$apiOrigin/api/auth/usage'),
+        headers: {'Authorization': 'Bearer $token'},
+      ).timeout(const Duration(seconds: 25));
+      if (res.statusCode == 401) {
+        usageError.value = 'Sesi login kedaluwarsa. Login ulang lewat Discord.';
+        return;
+      }
+      if (res.statusCode == 403) {
+        usageError.value = 'Akun ini dibanned sehingga statistik tidak bisa '
+            'dibuka.';
+        return;
+      }
+      if (res.statusCode != 200) {
+        usageError.value =
+            'Gagal memuat pemakaian (${res.statusCode}): ${_shortBody(res.body)}';
+        return;
+      }
+      final data = jsonDecode(res.body);
+      if (data is! Map) {
+        usageError.value = 'Respons pemakaian tidak valid.';
+        return;
+      }
+      usageStats.value = UsageStats.fromJson(data);
+      _usageLoaded = true;
+    } catch (e) {
+      usageError.value = 'Tidak bisa menghubungi server: $e';
+    } finally {
+      usageLoading.value = false;
+    }
   }
 
   /// Pulls the AI server address and secret from the admin dashboard.

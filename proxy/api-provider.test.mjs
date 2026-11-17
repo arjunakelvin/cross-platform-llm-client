@@ -276,6 +276,59 @@ test('config aplikasi memuat model provider tanpa API key', async () => {
   assert.equal(JSON.stringify(model).includes('cfut_secret'), false);
 });
 
+test('createdAt model provider diisi saat simpan dan dipertahankan saat edit',
+  async () => {
+    const { store, env } = makeEnv();
+    const restore = mockFetch(async () => new Response('{}', { status: 200 }));
+    try {
+      const payload = {
+        name: 'Tanggal Provider',
+        baseUrl: 'https://api.example.com/v1',
+        apiKey: 'sk-test',
+        format: 'openai',
+        models: [{
+          name: 'Model Satu',
+          modelId: 'model-satu',
+          contextSize: 16000,
+          maxOutput: 2048,
+          limitsAuto: false,
+        }],
+      };
+      const first = await call(env, '/api/admin/api-providers', {
+        method: 'POST',
+        headers: { 'X-Admin-Key': ADMIN_KEY, 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      assert.equal(first.status, 200);
+      const firstModel = (await first.json()).provider.models[0];
+      assert.ok(firstModel.createdAt > 0, 'createdAt terisi saat model ditambah');
+
+      // Simpan ulang tanpa createdAt: tanggal lama tidak boleh hilang.
+      const second = await call(env, '/api/admin/api-providers', {
+        method: 'POST',
+        headers: { 'X-Admin-Key': ADMIN_KEY, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          ...payload,
+          id: (await (await call(env, '/api/admin/api-providers', {
+            headers: { 'X-Admin-Key': ADMIN_KEY },
+          })).json()).providers[0].id,
+        }),
+      });
+      assert.equal(second.status, 200);
+      const secondModel = (await second.json()).provider.models[0];
+      assert.equal(secondModel.createdAt, firstModel.createdAt);
+
+      // Config publik mengirim createdAt supaya app bisa menampilkan tanggal.
+      const config = await (await call(env, '/api/auth/config')).json();
+      const publicModel = config.models.find(
+        (m) => String(m.backendModelId) === 'model-satu');
+      assert.ok(publicModel, 'model tampil di config');
+      assert.equal(publicModel.createdAt, firstModel.createdAt);
+    } finally {
+      restore();
+    }
+  });
+
 test('gateway memproksi ke Cloudflare dan mengubah respons ke format OpenAI', async () => {
   const { store, env } = makeEnv();
   seedAccount(store);
