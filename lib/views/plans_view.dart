@@ -34,7 +34,13 @@ class PlansView extends StatefulWidget {
 
 /// Warna emas untuk kartu **Limited Sale**.
 const _goldDeep = Color(0xFF8A6D1F);
-const _goldFill = Color(0x33D4A017); // tint emas transparan
+// Kartu LIMITED SALE: kuning emas lembut — senada dengan header emas,
+// tidak nabrak (bukan putih polos, teks tetap gelap dan terbaca).
+const _goldCardTop = Color(0xFFFFF7D6);
+const _goldCardBottom = Color(0xFFFFE79A);
+// Kartu SUPER SALE: item spesial biru muda — enak dilihat, tidak gelap.
+const _blueCardTop = Color(0xFFE3EEFF);
+const _blueCardBottom = Color(0xFFCDE0FE);
 
 class _PlansViewState extends State<PlansView> {
   late Future<List<PlanInfo>?> _plansFuture;
@@ -220,14 +226,25 @@ class _PlansViewState extends State<PlansView> {
         children: [
           Container(
             decoration: BoxDecoration(
-              color: superSale
-                  ? saleBlueFill
-                  : (plan.isLimitedSale ? _goldFill : baseT.fill),
+              color: plan.isLimitedSale && !superSale ? null : baseT.fill,
+              gradient: superSale
+                  ? const LinearGradient(
+                      begin: Alignment.topLeft,
+                      end: Alignment.bottomRight,
+                      colors: [_blueCardTop, _blueCardBottom],
+                    )
+                  : plan.isLimitedSale
+                      ? const LinearGradient(
+                          begin: Alignment.topLeft,
+                          end: Alignment.bottomRight,
+                          colors: [_goldCardTop, _goldCardBottom],
+                        )
+                      : null,
               border: plan.isLimitedSale
                   ? Border.all(
                       color: superSale
-                          ? saleBlueDeep.withValues(alpha: 0.65)
-                          : _goldDeep.withValues(alpha: 0.65),
+                          ? saleBlueDeep.withValues(alpha: 0.7)
+                          : const Color(0xFFB8860B).withValues(alpha: 0.9),
                       width: 1.5,
                     )
                   : null,
@@ -235,13 +252,22 @@ class _PlansViewState extends State<PlansView> {
               boxShadow: superSale
                   ? [
                       BoxShadow(
-                        color: saleBlueDeep.withValues(alpha: 0.22),
-                        blurRadius: 18,
-                        spreadRadius: 0.2,
-                        offset: const Offset(0, 6),
+                        color: saleBlueDeep.withValues(alpha: 0.28),
+                        blurRadius: 20,
+                        spreadRadius: 0.4,
+                        offset: const Offset(0, 7),
                       ),
                     ]
-                  : null,
+                  : plan.isLimitedSale
+                      ? [
+                          BoxShadow(
+                            color: const Color(0xFFD4A017).withValues(alpha: 0.35),
+                            blurRadius: 18,
+                            spreadRadius: 0.4,
+                            offset: const Offset(0, 6),
+                          ),
+                        ]
+                      : null,
             ),
           ),
           if (superSale)
@@ -468,7 +494,7 @@ class _PlansViewState extends State<PlansView> {
     final foreground = superSale ? Colors.white : Colors.black87;
     final gradient = superSale
         ? const LinearGradient(
-            colors: [Color(0xFF5AA0FF), Color(0xFF0E3C86)],
+            colors: [Color(0xFF60A5FA), Color(0xFF1D4ED8)],
           )
         : const LinearGradient(
             colors: [Color(0xFFFFDE73), Color(0xFFE3A92B)],
