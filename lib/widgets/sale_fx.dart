@@ -5,20 +5,18 @@
 //    melayang di atas logo tombol nav Subscribe. Muncul hanya saat Limited
 //    Sale sedang aktif.
 // 2. [ShimmerSweep]  — sapuan cahaya diagonal di header kartu Limited Sale.
-// 3. [SuperSaleFireworks] — kembang api berjalan di belakang kartu Super Sale
-//    (biru, "Super Sale" = Limited Sale dengan nama event mengandung "super").
+// 3. [SpecialItemFireworks] — kembang api berjalan di belakang kartu
+//    Spesial Item (biru, tanpa diskon/durasi).
 
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 
-/// Palet biru untuk kartu Super Sale (kartu tetap TERANG; hanya aksen &
+/// Palet biru untuk kartu Spesial Item (kartu tetap TERANG; hanya aksen &
 /// header yang biru).
-const Color saleBlue = Color(0xFF60A5FA);
 const Color saleBlueDeep = Color(0xFF3B82F6);
 const Color saleBlueOnBlue = Color(0xFF2563EB); // teks/harga di atas tint biru
-const Color saleBlueFill = Color(0x1F3B82F6);   // tint biru transparan
 
 /// Badge "SALE" kuning keemasan dengan ikon jam — melayang di atas logo
 /// tombol nav Subscribe. Berdenyut halus supaya menarik perhatian.
@@ -197,15 +195,15 @@ class _ShimmerSweepState extends State<ShimmerSweep>
   }
 }
 
-/// Kembang api berjalan di belakang kartu Super Sale.
+/// Kembang api berjalan di belakang kartu Spesial Item.
 ///
 /// Render-nya murah: roket kecil dari bawah yang meledak jadi percikan
 /// terang. Warna dipilih supaya kontras di atas gradien navy.
-class SuperSaleFireworks extends StatefulWidget {
-  const SuperSaleFireworks({super.key});
+class SpecialItemFireworks extends StatefulWidget {
+  const SpecialItemFireworks({super.key});
 
   @override
-  State<SuperSaleFireworks> createState() => _SuperSaleFireworksState();
+  State<SpecialItemFireworks> createState() => _SpecialItemFireworksState();
 }
 
 class _Rocket {
@@ -240,7 +238,7 @@ class _Spark {
   double get t => (life / maxLife).clamp(0.0, 1.0);
 }
 
-class _SuperSaleFireworksState extends State<SuperSaleFireworks>
+class _SpecialItemFireworksState extends State<SpecialItemFireworks>
     with SingleTickerProviderStateMixin {
   // Warna jenuh yang terbaca di atas kartu terang (tint biru muda) —
   // putih/magenta muda terlalu pudar di latar terang.

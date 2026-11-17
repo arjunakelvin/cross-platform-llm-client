@@ -27,6 +27,7 @@ class PlanInfo {
     required this.description,
     this.rpm = 0,
     this.discountPercent = 0,
+    this.saleType = '',
     this.saleEvent = '',
     this.saleUntil = 0,
     this.saleActive = false,
@@ -49,6 +50,9 @@ class PlanInfo {
   final int rpm; // RPM untuk tier membership (dari konfigurasi dashboard); 0 = bukan membership
   // Diskon / limited sale event (dari gateway):
   final int discountPercent; // 0–99; 0 = tanpa diskon
+  /// Tipe promo dari dashboard: `''` (tidak ada), `'limited'` (Limited Sale)
+  /// atau `'special'` (Spesial Item).
+  final String saleType;
   final String saleEvent; // nama event terbatas, mis. "Harbolnas 11.11"
   final int saleUntil; // epoch ms batas akhir event; 0 = berlaku terus
   final bool saleActive; // gateway menghitung aktif/tidaknya
@@ -64,15 +68,19 @@ class PlanInfo {
   int get payablePriceIdr =>
       saleActive && finalPriceIdr > 0 ? finalPriceIdr : priceIdr;
 
-  /// Sale terbatas dengan batas waktu / nama event (untuk tampilan emas).
-  bool get isLimitedSale => saleActive && discountPercent > 0 &&
+  /// Sale terbatas dengan diskon % + batas waktu / nama event (kartu emas).
+  bool get isLimitedSale =>
+      saleActive &&
+      saleType != 'special' &&
+      discountPercent > 0 &&
       (saleEvent.isNotEmpty || saleUntil > 0);
 
-  /// Super Sale = Limited Sale yang nama event-nya mengandung "super"
-  /// (mis. "Super Sale 12.12"). Aturannya sama (diskon, stok, countdown),
-  /// hanya gaya tampilan yang berbeda: biru + kembang api.
-  bool get isSuperSale => isLimitedSale &&
-      saleEvent.trim().toLowerCase().contains('super');
+  /// **Spesial Item**: harga yang tertera sudah harga promo — tanpa kolom
+  /// diskon & tanpa durasi (kartu biru + kembang api).
+  bool get isSpecialItem => saleActive && saleType == 'special';
+
+  /// Minimal satu jenis promo tampil di kartu (dipakai badge nav).
+  bool get hasSale => isLimitedSale || isSpecialItem;
 
   /// Sisa stok limited sale — hanya saat sale aktif & stok terbatas.
   int? get limitedStockLeft =>
@@ -95,6 +103,7 @@ class PlanInfo {
         description: (map['description'] ?? '').toString(),
         rpm: toInt(map['rpm']),
         discountPercent: toInt(map['discountPercent']),
+        saleType: (map['saleType'] ?? '').toString().toLowerCase(),
         saleEvent: (map['saleEvent'] ?? '').toString(),
         saleUntil: toInt(map['saleUntil']),
         saleActive: map['saleActive'] == true,
@@ -198,14 +207,14 @@ class PlansService extends GetxService {
   /// `true` kalau minimal ada satu paket yang sedang sale (Limited Sale atau
   /// Super Sale) di gateway — dipakai badge "SALE" di tombol nav Subscribe.
   /// Badge baru muncul kalau sale sedang aktif; kalau tidak, tetap bersih.
-  final RxBool anyLimitedSaleActive = false.obs;
+  final RxBool anySaleActive = false.obs;
 
   /// Daftar paket yang tersedia (hanya yang aktif).
   Future<List<PlanInfo>?> fetchPlans() async {
     final data = await _getJson('/api/gateway/plans');
     final list = data?['data'];
     if (list is! List) {
-      anyLimitedSaleActive.value = false;
+      anySaleActive.value = false;
       return null;
     }
     final plans = list
@@ -213,7 +222,7 @@ class PlansService extends GetxService {
         .map((e) => PlanInfo.fromMap(Map<String, dynamic>.from(e)))
         .where((p) => p.id.isNotEmpty)
         .toList();
-    anyLimitedSaleActive.value = plans.any((p) => p.isLimitedSale);
+    anySaleActive.value = plans.any((p) => p.hasSale);
     return plans;
   }
 

@@ -677,6 +677,117 @@ function setPlan(env, body) {
   });
 }
 
+test('Spesial Item: harga tertera dipakai apa adanya, tanpa diskon/durasi/stok',
+  async () => {
+    const { store, env } = makeEnv();
+    seedAccount(store);
+    seedWallet(store);
+    const put = await call(env, '/api/admin/plans', {
+      method: 'POST',
+      headers: { 'X-Admin-Key': ADMIN_KEY, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        plans: [
+          { id: 'p-special-1', kind: 'credit', name: 'Special Deal',
+            priceIdr: 45000, credits: 1, tokenBonus: 0, tier: 'none',
+            dailyReqLimit: 0, saleType: 'special', discountPercent: 0,
+            saleEvent: '', saleUntil: 0, saleStock: 0, active: true, sort: 1 },
+        ],
+      }),
+    });
+    assert.equal(put.status, 200);
+
+    // Admin GET menyimpan tipe & tidak menandai stok.
+    const admin = await call(env, '/api/admin/plans', {
+      headers: { 'X-Admin-Key': ADMIN_KEY },
+    });
+    const adminPlan = (await admin.json()).plans[0];
+    assert.equal(adminPlan.saleType, 'special');
+    assert.equal(adminPlan.saleActive, true);
+    assert.equal(adminPlan.saleStockLeft, null);
+
+    // Publik: tipe special, harga = harga tertera, tanpa diskon/durasi.
+    const list = await call(env, '/api/gateway/plans', {
+      headers: authHeader(),
+    });
+    const plan = (await list.json()).data.find((p) => p.id === 'p-special-1');
+    assert.equal(plan.saleType, 'special');
+    assert.equal(plan.saleActive, true);
+    assert.equal(plan.discountPercent, 0);
+    assert.equal(plan.saleUntil, 0);
+    assert.equal(plan.priceIdr, 45000);
+    assert.equal(plan.finalPriceIdr, 45000);
+    assert.equal(plan.saleStock, 0);
+
+    // Bisa dibeli berkali-kali: bukan Limited Sale (tanpa batas 2x).
+    for (let i = 0; i < 3; i++) {
+      const order = await call(env, '/api/gateway/plans/order', {
+        method: 'POST', headers: jsonHeader(),
+        body: JSON.stringify({ planId: 'p-special-1', method: 'shopeepay' }),
+      });
+      assert.equal(order.status, 200, `order #${i + 1} lolos`);
+      const body = await order.json();
+      assert.equal(body.order.priceIdr, 45000, 'harga tetap (tanpa diskon)');
+    }
+    assert.equal(store.has('plan_user_sale_limit'), false,
+      'tanpa kuota 2x per user');
+    assert.equal(store.has('plan_stock'), false, 'tanpa stok sale');
+  });
+
+test('Spesial Item: kolom diskon diabaikan walau terisi', async () => {
+  const { store, env } = makeEnv();
+  seedAccount(store);
+  seedWallet(store);
+  store.set('plans', JSON.stringify([
+    { id: 'p-special-d', kind: 'credit', name: 'Special Diskon Sisa',
+      priceIdr: 60000, credits: 1, tokenBonus: 0, tier: 'none',
+      dailyReqLimit: 0, saleType: 'special', discountPercent: 40,
+      saleEvent: '', saleUntil: Date.now() + 86400000, saleStock: 5,
+      active: true, sort: 1 },
+  ]));
+  const list = await call(env, '/api/gateway/plans', { headers: authHeader() });
+  const plan = (await list.json()).data.find((p) => p.id === 'p-special-d');
+  assert.equal(plan.saleType, 'special');
+  assert.equal(plan.discountPercent, 0, 'diskon tidak dipakai');
+  assert.equal(plan.saleUntil, 0, 'tanpa durasi');
+  assert.equal(plan.saleStock, 0, 'tanpa stok sale');
+
+  const order = await call(env, '/api/gateway/plans/order', {
+    method: 'POST', headers: jsonHeader(),
+    body: JSON.stringify({ planId: 'p-special-d', method: 'shopeepay' }),
+  });
+  assert.equal(order.status, 200);
+  assert.equal((await order.json()).order.priceIdr, 60000,
+    'user bayar harga tertera, bukan harga diskon');
+});
+
+test('Limited Sale: saleType tersimpan & tampil sebagai limited', async () => {
+  const { store, env } = makeEnv();
+  seedAccount(store);
+  seedWallet(store);
+  const put = await call(env, '/api/admin/plans', {
+    method: 'POST',
+    headers: { 'X-Admin-Key': ADMIN_KEY, 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      plans: [
+        { id: 'p-limited-1', kind: 'credit', name: 'Limited Deal',
+          priceIdr: 50000, credits: 1, tokenBonus: 0, tier: 'none',
+          dailyReqLimit: 0, saleType: 'limited', discountPercent: 20,
+          saleEvent: 'Harbolnas', saleUntil: Date.now() + 86400000,
+          saleStock: 10, active: true, sort: 1 },
+      ],
+    }),
+  });
+  assert.equal(put.status, 200);
+  const list = await call(env, '/api/gateway/plans', { headers: authHeader() });
+  const plan = (await list.json()).data.find((p) => p.id === 'p-limited-1');
+  assert.equal(plan.saleType, 'limited');
+  assert.equal(plan.saleActive, true);
+  assert.equal(plan.discountPercent, 20);
+  assert.ok(plan.saleUntil > 0, 'punya durasi');
+  assert.equal(plan.saleStock, 10, 'punya stok');
+  assert.equal(plan.saleStockLeft, 10);
+});
+
 test('admin set plan VIP 30 hari, perpanjang, lalu hapus plan', async () => {
   const { store, env } = makeEnv();
   seedAccount(store);

@@ -135,6 +135,10 @@ const DEFAULT_WALLETS = [
 
 /// Hitung harga paket setelah diskon/terbatas sale event.
 ///
+/// `saleType`: `limited` (diskon % + event + batas waktu + stok) atau
+/// `special` (Spesial Item: harga di kolom "Harga" dipakai apa adanya —
+/// tanpa diskon, tanpa durasi, tanpa batas pembelian).
+///
 /// `discountPercent`: 0–99 (diskon permanen). `saleEvent`: nama event
 /// terbatas (mis. "Harbolnas 11.11"). `saleUntil`: batas akhir event (epoch
 /// ms); kalau lewat, diskon diabaikan. 0 = diskon selalu berlaku.
@@ -145,12 +149,30 @@ function saleState(plan, nowMs) {
     Math.floor(Number((plan && plan.discountPercent) || 0))));
   const until = Number((plan && plan.saleUntil) || 0);
   const event = String((plan && plan.saleEvent) || '').trim().slice(0, 80);
+  const saleType = String((plan && plan.saleType) || '').trim().toLowerCase();
+  // Spesial Item: bukan diskon — harga yang tertera di dashboard langsung
+  // dipakai user, tidak ada hitung mundur / durasi, tidak ada stok sale.
+  if (saleType === 'special') {
+    return {
+      active: priceIdr > 0,
+      special: true,
+      saleType: 'special',
+      discountPercent: 0,
+      saleEvent: event,
+      saleUntil: 0,
+      originalPriceIdr: priceIdr,
+      finalPriceIdr: priceIdr,
+      priceIdr,
+    };
+  }
   const active = pct > 0 && (!until || now < until);
   const finalPriceIdr = active
     ? Math.max(0, Math.floor(priceIdr * (100 - pct) / 100))
     : priceIdr;
   return {
     active,
+    special: false,
+    saleType: active ? 'limited' : '',
     discountPercent: pct,
     saleEvent: event,
     saleUntil: until,
@@ -179,12 +201,17 @@ function cleanPlan(input, fallbackId) {
   const saleUntil = Math.max(0, Math.floor(Number(src.saleUntil) || 0));
   // Stok Limited Sale (0 = tak terbatas). Berlaku hanya saat sale aktif.
   const saleStock = Math.max(0, Math.floor(Number(src.saleStock) || 0));
+  // Tipe sale: '' (tidak ada) / 'limited' / 'special' (Spesial Item).
+  const saleTypeRaw = String(src.saleType || '').trim().toLowerCase();
+  const saleType = saleTypeRaw === 'special' || saleTypeRaw === 'limited'
+    ? saleTypeRaw : '';
   return {
     id,
     kind: PLAN_KINDS.includes(kind) ? kind : 'credit',
     name,
     priceIdr: Math.max(0, Math.floor(Number(src.priceIdr) || 0)),
     discountPercent,
+    saleType,
     saleEvent,
     saleUntil,
     saleStock,
@@ -2886,9 +2913,11 @@ async function handleAdmin(request, env, pathname) {
       const stockMap = await getPlanStockMap(env);
       const plansWithStock = plans.map((plan) => {
         const sale = saleState(plan);
-        const stock = saleStockInfo(plan, stockMap, sale.active);
+        // Stok hanya untuk Limited Sale (Spesial Item tak punya durasi/stok).
+        const stock = saleStockInfo(plan, stockMap, sale.active && !sale.special);
         return {
           ...plan,
+          saleType: plan.saleType || (sale.active ? 'limited' : ''),
           saleActive: sale.active,
           saleStockSold: stock ? stock.sold : 0,
           saleStockLeft: stock ? stock.left : null,
@@ -4467,12 +4496,13 @@ async function handleGateway(request, env, pathname) {
           ? effectiveRpmLimit(String(p.tier), config.rpm || {}) : 0;
         const sale = saleState(p);
         // Sisa stok Limited Sale (hanya saat sale aktif & stok terbatas).
-        const stock = saleStockInfo(p, stockMap, sale.active);
+        const stock = saleStockInfo(p, stockMap, sale.active && !sale.special);
         return {
           id: p.id,
           name: p.name,
           kind: p.kind,
           priceIdr: p.priceIdr,
+          saleType: sale.special ? 'special' : (sale.active ? 'limited' : ''),
           discountPercent: sale.discountPercent,
           saleEvent: sale.saleEvent,
           saleUntil: sale.saleUntil,
@@ -4548,8 +4578,10 @@ async function handleGateway(request, env, pathname) {
     // Limited Sale: tiap user maks 2x pembelian selama sale aktif +
     // stok global terbatas. Bucket dihitung per (planId|saleKey) jadi sale
     // baru dengan `saleUntil` baru → counter mulai dari nol.
+    // Batas pembelian per user & stok hanya untuk Limited Sale. Spesial Item
+    // tampil seperti promo tapi tanpa diskon/durasi/batas pembelian.
     let userSaleChecked = null;
-    if (sale.active) {
+    if (sale.active && !sale.special) {
       userSaleChecked = await consumePlanUserLimit(env, plan, account.id);
       if (userSaleChecked.exceeded) {
         return jsonResponse(request, 409, {
@@ -4588,10 +4620,11 @@ async function handleGateway(request, env, pathname) {
       planId: plan.id,
       planName: plan.name,
       kind: plan.kind,
-      saleStockKey: sale.active ? saleStockKeyOf(plan) : '',
+      saleStockKey: sale.active && !sale.special ? saleStockKeyOf(plan) : '',
       // Harga yang benar-benar dibayar (setelah diskon), dan harga aslinya.
       priceIdr: sale.finalPriceIdr,
       originalPriceIdr: sale.originalPriceIdr,
+      saleType: sale.special ? 'special' : (sale.active ? 'limited' : ''),
       discountPercent: sale.active ? sale.discountPercent : 0,
       saleEvent: sale.active ? sale.saleEvent : '',
       method,

@@ -148,7 +148,7 @@ class HomeView extends GetView<HomeController> {
                                 top: -9,
                                 child: Obx(() {
                                   final svc = Get.find<PlansService>();
-                                  if (!svc.anyLimitedSaleActive.value) {
+                                  if (!svc.anySaleActive.value) {
                                     return const SizedBox.shrink();
                                   }
                                   return const SaleNavBadge();

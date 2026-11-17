@@ -1,5 +1,5 @@
-// Test klasifikasi sale (Limited Sale vs Super Sale) di PlanInfo dan
-// smoke-test widget animasi sale (sale_fx.dart).
+// Test klasifikasi promo (Limited Sale vs Spesial Item) di PlanInfo dan
+// smoke-test widget animasi promo (sale_fx.dart).
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -8,15 +8,18 @@ import 'package:privatelm/widgets/sale_fx.dart';
 
 PlanInfo salePlan({
   bool saleActive = true,
+  String saleType = 'limited',
   int discountPercent = 20,
   String saleEvent = '',
   int saleUntil = 0,
+  int priceIdr = 50000,
+  int finalPriceIdr = 0,
 }) {
   return PlanInfo(
     id: 'p1',
     name: 'Paket Uji',
     kind: 'credit',
-    priceIdr: 50000,
+    priceIdr: priceIdr,
     credits: 10,
     tokenBonus: 0,
     tier: 'none',
@@ -24,42 +27,59 @@ PlanInfo salePlan({
     durationDays: 0,
     description: '',
     discountPercent: discountPercent,
+    saleType: saleType,
     saleEvent: saleEvent,
     saleUntil: saleUntil,
     saleActive: saleActive,
+    finalPriceIdr: finalPriceIdr,
   );
 }
 
 void main() {
   group('PlanInfo sale classification', () {
-    test('tanpa sale → bukan sale sama sekali', () {
-      expect(salePlan(saleActive: false).isLimitedSale, isFalse);
-      expect(salePlan(discountPercent: 0).isLimitedSale, isFalse);
+    test('tanpa sale → bukan promo sama sekali', () {
+      expect(salePlan(saleActive: false, saleType: '').isLimitedSale, isFalse);
+      expect(salePlan(saleActive: false, saleType: '').isSpecialItem, isFalse);
+      expect(salePlan(discountPercent: 0, saleType: 'limited').isLimitedSale,
+          isFalse);
     });
 
-    test('Limited Sale emas untuk event biasa', () {
+    test('Limited Sale emas untuk diskon + event/durasi', () {
       final p = salePlan(saleEvent: 'Harbolnas 11.11');
       expect(p.isLimitedSale, isTrue);
-      expect(p.isSuperSale, isFalse);
+      expect(p.isSpecialItem, isFalse);
+      expect(p.hasSale, isTrue);
     });
 
-    test('Super Sale untuk nama event mengandung "super"', () {
-      for (final name in const [
-        'Super Sale 12.12',
-        'SUPER SALE',
-        'super sale',
-        'Flash Super Sale 17.08',
-      ]) {
-        final p = salePlan(saleEvent: name);
-        expect(p.isLimitedSale, isTrue, reason: name);
-        expect(p.isSuperSale, isTrue, reason: name);
-      }
-    });
-
-    test('sale tanpa nama event tapi punya batas waktu → Limited Sale', () {
-      final p = salePlan(saleUntil: DateTime.now().millisecondsSinceEpoch + 86400000);
+    test('Limited Sale tanpa nama event tapi punya batas waktu', () {
+      final p = salePlan(
+          saleUntil: DateTime.now().millisecondsSinceEpoch + 86400000);
       expect(p.isLimitedSale, isTrue);
-      expect(p.isSuperSale, isFalse);
+      expect(p.isSpecialItem, isFalse);
+    });
+
+    test('Spesial Item: harga final, tanpa diskon & durasi', () {
+      final p = salePlan(
+        saleType: 'special',
+        discountPercent: 0,
+        saleEvent: '',
+        saleUntil: 0,
+        priceIdr: 45000,
+        finalPriceIdr: 45000,
+      );
+      expect(p.isSpecialItem, isTrue);
+      expect(p.hasSale, isTrue);
+      expect(p.isLimitedSale, isFalse, reason: 'tanpa diskon/durasi');
+      expect(p.payablePriceIdr, 45000, reason: 'harga tertera dipakai apa adanya');
+      expect(p.limitedStockLeft, isNull, reason: 'tanpa stok sale');
+      expect(p.isLimitedStockSoldOut, isFalse);
+    });
+
+    test('nama event mengandung "super" bukan penentu (pakai saleType)', () {
+      final p = salePlan(saleType: 'limited', saleEvent: 'Super Sale 12.12');
+      expect(p.isLimitedSale, isTrue,
+          reason: 'tipe limited tetap emas meski ada kata super');
+      expect(p.isSpecialItem, isFalse);
     });
   });
 
@@ -77,7 +97,7 @@ void main() {
       expect(find.byIcon(Icons.access_time_rounded), findsOneWidget);
     });
 
-    testWidgets('SuperSaleFireworks dan ShimmerSweep bisa dibangun',
+    testWidgets('SpecialItemFireworks dan ShimmerSweep bisa dibangun',
         (tester) async {
       await tester.pumpWidget(
         MaterialApp(
@@ -87,7 +107,7 @@ void main() {
                 SizedBox(
                   height: 180,
                   width: 320,
-                  child: const SuperSaleFireworks(),
+                  child: const SpecialItemFireworks(),
                 ),
                 const ShimmerSweep(
                   child: SizedBox(
@@ -101,10 +121,8 @@ void main() {
         ),
       );
       await tester.pump();
-      // Dua FrameBuilder berjalan tanpa error.
-      expect(find.byType(SuperSaleFireworks), findsOneWidget);
+      expect(find.byType(SpecialItemFireworks), findsOneWidget);
       expect(find.byType(ShimmerSweep), findsOneWidget);
-      // Locate the painter (internal) rudimentarily via CustomPaint.
       expect(find.byType(CustomPaint), findsWidgets);
     });
   });

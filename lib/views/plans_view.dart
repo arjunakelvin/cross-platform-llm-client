@@ -34,13 +34,13 @@ class PlansView extends StatefulWidget {
 
 /// Warna emas untuk kartu **Limited Sale**.
 const _goldDeep = Color(0xFF8A6D1F);
-// Kartu LIMITED SALE: kuning emas lembut — senada dengan header emas,
-// tidak nabrak (bukan putih polos, teks tetap gelap dan terbaca).
-const _goldCardTop = Color(0xFFFFF7D6);
-const _goldCardBottom = Color(0xFFFFE79A);
-// Kartu SUPER SALE: item spesial biru muda — enak dilihat, tidak gelap.
-const _blueCardTop = Color(0xFFE3EEFF);
-const _blueCardBottom = Color(0xFFCDE0FE);
+// Kerangka kartu sale memakai TINT transparan supaya mengikuti tema: di tema
+// terang jadi krem/biru muda, di tema gelap jadi emas/biru tua (seperti
+// referensi). Teks tetap warna tema, jadi kontras selalu aman.
+const _goldTint = Color(0x33D4A017); // emas ~20%
+const _goldBorder = Color(0xFFB8860B); // emas tua
+const _specialTint = Color(0x2E3B82F6); // biru ~18%
+const _specialBorder = saleBlueDeep;
 
 class _PlansViewState extends State<PlansView> {
   late Future<List<PlanInfo>?> _plansFuture;
@@ -188,9 +188,9 @@ class _PlansViewState extends State<PlansView> {
 
   Widget _planCard(BuildContext context, PlanInfo plan) {
     final baseT = AppTokens.of(context);
-    // Super Sale = Limited Sale dengan nama event mengandung "super"
-    // (mis. "Super Sale 12.12"). Gaya: navy + kembang api (bukan emas).
-    final superSale = plan.isSuperSale;
+    // Spesial Item: harga sudah final (tanpa diskon/durasi) → kartu biru.
+    final special = plan.isSpecialItem;
+    final sale = plan.isLimitedSale || special;
     final discordService =
         Get.isRegistered<DiscordService>() ? Get.find<DiscordService>() : null;
     final account = discordService?.sessionAccount.value;
@@ -216,65 +216,44 @@ class _PlansViewState extends State<PlansView> {
         'Berlaku ${plan.durationDays > 0 ? plan.durationDays : 30} hari',
       if (plan.rpm > 0) '${plan.rpm} RPM per model',
       if (plan.isLimitedSale) 'Maks 2x per user',
+      if (plan.isSpecialItem) 'Harga spesial',
       if (stockLeft != null) 'Stok terbatas $stockLeft',
     ];
-    // Latar, kembang api, dan konten dipisah: Super Sale menampilkan
-    // kembang api di atas gradien navy, di bawah konten.
+    // Latar (tint sale), kembang api, dan konten dipisah.
     return Padding(
       padding: const EdgeInsets.only(bottom: 10),
       child: Stack(
         children: [
           Container(
             decoration: BoxDecoration(
-              color: plan.isLimitedSale && !superSale ? null : baseT.fill,
-              gradient: superSale
-                  ? const LinearGradient(
-                      begin: Alignment.topLeft,
-                      end: Alignment.bottomRight,
-                      colors: [_blueCardTop, _blueCardBottom],
-                    )
-                  : plan.isLimitedSale
-                      ? const LinearGradient(
-                          begin: Alignment.topLeft,
-                          end: Alignment.bottomRight,
-                          colors: [_goldCardTop, _goldCardBottom],
-                        )
-                      : null,
-              border: plan.isLimitedSale
+              color: sale
+                  ? (special ? _specialTint : _goldTint)
+                  : baseT.fill,
+              border: sale
                   ? Border.all(
-                      color: superSale
-                          ? saleBlueDeep.withValues(alpha: 0.7)
-                          : const Color(0xFFB8860B).withValues(alpha: 0.9),
+                      color: special ? _specialBorder : _goldBorder,
                       width: 1.5,
                     )
                   : null,
               borderRadius: BorderRadius.circular(16),
-              boxShadow: superSale
+              boxShadow: sale
                   ? [
                       BoxShadow(
-                        color: saleBlueDeep.withValues(alpha: 0.28),
-                        blurRadius: 20,
-                        spreadRadius: 0.4,
-                        offset: const Offset(0, 7),
+                        color: (special ? saleBlueDeep : _goldBorder)
+                            .withValues(alpha: 0.18),
+                        blurRadius: 16,
+                        spreadRadius: 0.2,
+                        offset: const Offset(0, 5),
                       ),
                     ]
-                  : plan.isLimitedSale
-                      ? [
-                          BoxShadow(
-                            color: const Color(0xFFD4A017).withValues(alpha: 0.35),
-                            blurRadius: 18,
-                            spreadRadius: 0.4,
-                            offset: const Offset(0, 6),
-                          ),
-                        ]
-                      : null,
+                  : null,
             ),
           ),
-          if (superSale)
+          if (special)
             Positioned.fill(
               child: ClipRRect(
                 borderRadius: BorderRadius.circular(16),
-                child: const IgnorePointer(child: SuperSaleFireworks()),
+                child: const IgnorePointer(child: SpecialItemFireworks()),
               ),
             ),
           // Konten kartu — kartu tetap terang; hanya header & harga Sale
@@ -286,7 +265,7 @@ class _PlansViewState extends State<PlansView> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-            if (plan.isLimitedSale) ...[
+            if (plan.isLimitedSale || special) ...[
               _saleHeader(plan),
               const SizedBox(height: 8),
             ],
@@ -322,7 +301,7 @@ class _PlansViewState extends State<PlansView> {
             ],
             if (stockLeft != null) ...[
               _stockRow(context, plan, stockLeft,
-                  accent: superSale ? saleBlueOnBlue : _goldDeep),
+                  accent: special ? saleBlueOnBlue : _goldDeep),
               const SizedBox(height: 10),
             ],
             if (soldOut) ...[
@@ -479,20 +458,20 @@ class _PlansViewState extends State<PlansView> {
     return '${d.day} ${months[d.month - 1]} ${d.year} $hh:$mm';
   }
 
-  /// Baris event di atas kartu sale: nama event + hitung mundur + batas
-  /// waktu. Super Sale biru elektrik; Limited Sale emas (dengan sapuan
-  /// cahaya berjalan).
+  /// Baris label di atas kartu sale. **Spesial Item** biru elektrik tanpa
+  /// hitung mundur; **Limited Sale** emas dengan sapuan cahaya + hitung
+  /// mundur.
   Widget _saleHeader(PlanInfo plan) {
-    final superSale = plan.isSuperSale;
-    final label = superSale
+    final special = plan.isSpecialItem;
+    final label = special
         ? (plan.saleEvent.trim().isEmpty
-            ? 'SUPER SALE'
-            : 'SUPER SALE — ${plan.saleEvent.toUpperCase()}')
+            ? 'SPESIAL ITEM'
+            : 'SPESIAL ITEM — ${plan.saleEvent.toUpperCase()}')
         : (plan.saleEvent.trim().isEmpty
             ? 'LIMITED SALE'
             : 'LIMITED SALE — ${plan.saleEvent.toUpperCase()}');
-    final foreground = superSale ? Colors.white : Colors.black87;
-    final gradient = superSale
+    final foreground = special ? Colors.white : Colors.black87;
+    final gradient = special
         ? const LinearGradient(
             colors: [Color(0xFF60A5FA), Color(0xFF1D4ED8)],
           )
@@ -503,19 +482,19 @@ class _PlansViewState extends State<PlansView> {
       decoration: BoxDecoration(
         gradient: gradient,
         borderRadius: BorderRadius.circular(10),
-        boxShadow: superSale
+        boxShadow: special
             ? [
                 BoxShadow(
-                  color: const Color(0xFF3B82F6).withValues(alpha: 0.55),
-                  blurRadius: 14,
-                  spreadRadius: 0.4,
+                  color: const Color(0xFF3B82F6).withValues(alpha: 0.45),
+                  blurRadius: 12,
+                  spreadRadius: 0.3,
                 ),
               ]
             : null,
       ),
       padding: const EdgeInsets.fromLTRB(10, 6, 10, 6),
       child: Row(children: [
-        Icon(superSale ? Icons.celebration_rounded : Icons.local_offer_rounded,
+        Icon(special ? Icons.auto_awesome_rounded : Icons.local_offer_rounded,
             size: 15, color: foreground),
         const SizedBox(width: 6),
         Expanded(
@@ -528,14 +507,16 @@ class _PlansViewState extends State<PlansView> {
                 letterSpacing: 0.5),
           ),
         ),
-        Text(
-          _saleCountdown(plan.saleUntil),
-          style: GoogleFonts.inter(
-              fontSize: 10.5, fontWeight: FontWeight.w700, color: foreground),
-        ),
+        // Spesial Item tidak punya durasi → tanpa hitung mundur.
+        if (!special)
+          Text(
+            _saleCountdown(plan.saleUntil),
+            style: GoogleFonts.inter(
+                fontSize: 10.5, fontWeight: FontWeight.w700, color: foreground),
+          ),
       ]),
     );
-    if (superSale) return header;
+    if (special) return header;
     // Limited Sale: sapuan cahaya emas berjalan di atas header.
     return ShimmerSweep(
       borderRadius: BorderRadius.circular(10),
@@ -544,10 +525,10 @@ class _PlansViewState extends State<PlansView> {
   }
 
   /// Kolom harga: harga asli dicoret merah (kalau ada diskon), harga akhir
-  /// besar. Limited Sale emas; Super Sale biru terang (kartu navy).
+  /// besar. Limited Sale emas; Spesial Item biru (harga sudah final).
   Widget _priceBlock(PlanInfo plan, AppTokens t) {
     final discounted = plan.saleActive && plan.discountPercent > 0;
-    final color = plan.isSuperSale
+    final color = plan.isSpecialItem
         ? saleBlueOnBlue
         : plan.isLimitedSale
             ? _goldDeep
