@@ -737,8 +737,9 @@ class ChatController extends GetxController {
     if (pdfRequested) {
       final profile = _activeModelCapability;
       if (profile != null && profile.isMediaOnly) {
-        final modelLabel =
-            profile.modelName.isEmpty ? 'Model ini' : '**${profile.modelName}**';
+        final modelLabel = profile.modelName.isEmpty
+            ? 'Model ini'
+            : '**${profile.modelName}**';
         final notice = ChatMessage(
           id: _uuid.v4(),
           chatId: currentSessionId.value,
@@ -1070,8 +1071,7 @@ class ChatController extends GetxController {
           dailyLimitReached.value = true;
           // Ambil `resetAt` terbaru dari gateway.
           if (Get.isRegistered<DashboardConfigService>()) {
-            unawaited(Get.find<DashboardConfigService>()
-                .refreshRequestQuota());
+            unawaited(Get.find<DashboardConfigService>().refreshRequestQuota());
           }
           _startResetCountdown();
           isLoading.value = false;
@@ -1135,6 +1135,7 @@ class ChatController extends GetxController {
         tokensPerSec: tps,
         thoughtDurationSeconds: thoughtDurationSeconds,
         imageGenDurationMs: genDurationMs,
+        usedModel: chatModelDisplayName,
       );
       messages.add(aiMsg);
       _hive.saveMessage(aiMsg.id, aiMsg.toMap());
@@ -1231,6 +1232,7 @@ class ChatController extends GetxController {
       _saveAssistantMessage(
         content: partialResponse,
         tokensPerSec: tps > 0 ? tps : null,
+        usedModel: chatModelDisplayName,
       );
     }
     _generationSerial++;
@@ -1263,6 +1265,7 @@ class ChatController extends GetxController {
     String? imageBase64,
     double? tokensPerSec,
     int? thoughtDurationSeconds,
+    String? usedModel,
   }) {
     final aiMsg = ChatMessage(
       id: _uuid.v4(),
@@ -1272,6 +1275,7 @@ class ChatController extends GetxController {
       imageBase64: imageBase64,
       tokensPerSec: tokensPerSec,
       thoughtDurationSeconds: thoughtDurationSeconds,
+      usedModel: usedModel,
     );
     messages.add(aiMsg);
     _hive.saveMessage(aiMsg.id, aiMsg.toMap());
@@ -1331,6 +1335,36 @@ class ChatController extends GetxController {
 
   /// Context window model aktif dari dashboard admin (0 = tidak diketahui,
   /// berarti pengecekan context dilewati).
+  /// Nama model yang dipakai untuk jawaban terakhir — tampil di footer chat
+  /// (dekat tombol copy) supaya user tahu model mana yang menjawab, apalagi
+  /// setelah model di-switch mid-chat.
+  String get chatModelDisplayName {
+    try {
+      final settings = Get.find<SettingsController>();
+      if (settings.inferenceMode.value == 'local') {
+        final inference = Get.find<InferenceService>();
+        final local = Get.isRegistered<LocalImageService>()
+            ? Get.find<LocalImageService>()
+            : null;
+        final name = inference.loadedModelName.value.isNotEmpty
+            ? inference.loadedModelName.value
+            : (local?.loadedModelName.value ?? '');
+        return name;
+      }
+      final provider = settings.cloudProvider.value;
+      if (provider != 'local') {
+        final cloud = Get.find<CloudModelController>();
+        final id = cloud.activeModelFor(provider);
+        if (id.isNotEmpty) {
+          return cloud.displayNameForModel(provider, id);
+        }
+      }
+      return settings.selectedCloudModelName;
+    } catch (_) {
+      return '';
+    }
+  }
+
   /// Kemampuan model aktif: dipakai untuk menolak permintaan PDF pada model
   /// yang hanya menghasilkan gambar/audio/video (deteksi otomatis).
   ModelCapabilityProfile? get _activeModelCapability {
@@ -1338,7 +1372,8 @@ class ChatController extends GetxController {
     final settings = Get.find<SettingsController>();
 
     // Model native di perangkat (bukan lewat gateway).
-    if (settings.inferenceMode.value == 'local' && !settings.localAiViaGateway) {
+    if (settings.inferenceMode.value == 'local' &&
+        !settings.localAiViaGateway) {
       if (Get.isRegistered<LocalImageService>() &&
           Get.find<LocalImageService>().isModelLoaded.value) {
         return detectModelCapability(

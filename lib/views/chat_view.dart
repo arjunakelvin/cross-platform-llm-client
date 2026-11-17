@@ -575,6 +575,7 @@ class ChatView extends GetView<ChatController> {
               child: Align(
                 alignment: Alignment.centerLeft,
                 child: Text(
+                    '${controller.chatModelDisplayName} · '
                     '${inf.tokensPerSecond.value.toStringAsFixed(1)} tok/s',
                     style: GoogleFonts.inter(
                         fontSize: 12,
@@ -1180,9 +1181,7 @@ class ChatView extends GetView<ChatController> {
             const SizedBox(width: 8),
             Expanded(
               child: Text(
-                contextFull
-                    ? 'Context chat ini penuh'
-                    : 'Batas RPM tercapai',
+                contextFull ? 'Context chat ini penuh' : 'Batas RPM tercapai',
                 style: GoogleFonts.inter(
                   fontSize: 14,
                   fontWeight: FontWeight.w600,

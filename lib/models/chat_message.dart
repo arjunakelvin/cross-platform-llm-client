@@ -18,6 +18,7 @@ class ChatMessage {
   final double? tokensPerSec;
   final int? thoughtDurationSeconds;
   final int? imageGenDurationMs; // Time taken to generate image locally
+  final String? usedModel; // Model yang menjawab (untuk ditampilkan di footer)
   final DateTime timestamp;
 
   // Cache decoded bytes to prevent flickering on re-build
@@ -29,7 +30,6 @@ class ChatMessage {
   }
 
   ChatMessage({
-
     required this.id,
     required this.chatId,
     required this.role,
@@ -46,6 +46,7 @@ class ChatMessage {
     this.tokensPerSec,
     this.thoughtDurationSeconds,
     this.imageGenDurationMs,
+    this.usedModel,
     DateTime? timestamp,
   }) : timestamp = timestamp ?? DateTime.now();
 
@@ -66,6 +67,7 @@ class ChatMessage {
         'tokensPerSec': tokensPerSec,
         'thoughtDurationSeconds': thoughtDurationSeconds,
         'imageGenDurationMs': imageGenDurationMs,
+        'usedModel': usedModel,
         'timestamp': timestamp.toIso8601String(),
       };
 
@@ -93,6 +95,9 @@ class ChatMessage {
         imageGenDurationMs: map['imageGenDurationMs'] != null
             ? (map['imageGenDurationMs'] as num).toInt()
             : null,
+        usedModel: (map['usedModel'] ?? '').toString().isEmpty
+            ? null
+            : map['usedModel'].toString(),
         timestamp: DateTime.tryParse(map['timestamp'] ?? '') ?? DateTime.now(),
       );
 }

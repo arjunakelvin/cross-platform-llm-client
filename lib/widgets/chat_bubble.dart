@@ -113,7 +113,9 @@ class ChatBubble extends StatelessWidget {
   Widget _buildAssistant(BuildContext context, bool isDark,
       ThoughtParts thoughtParts, String answerContent) {
     final muted = Theme.of(context).hintColor;
+    final usedModel = message.usedModel?.trim() ?? '';
     final meta = <String>[
+      if (usedModel.isNotEmpty) '• $usedModel',
       if (message.tokensPerSec != null && message.tokensPerSec! > 0)
         '${message.tokensPerSec!.toStringAsFixed(1)} tok/s',
       if (message.imageGenDurationMs != null && message.imageGenDurationMs! > 0)
