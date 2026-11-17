@@ -1,8 +1,14 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_markdown/flutter_markdown.dart';
 import 'package:google_fonts/google_fonts.dart';
+
+/// Palet khas Gemini: kilau biru → ungu → merah muda.
+const _geminiBlue = Color(0xFF4285F4);
+const _geminiPurple = Color(0xFF9B72CB);
+const _geminiPink = Color(0xFFE2719B);
 
 class ThoughtDisclosure extends StatefulWidget {
   final String thought;
@@ -30,6 +36,7 @@ class _ThoughtDisclosureState extends State<ThoughtDisclosure>
   int _liveSeconds = 0;
   late AnimationController _animController;
   late Animation<double> _expandAnimation;
+  late AnimationController _shimmerController;
 
   @override
   void initState() {
@@ -38,13 +45,17 @@ class _ThoughtDisclosureState extends State<ThoughtDisclosure>
     _startedAt = DateTime.now();
     _animController = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 250),
+      duration: const Duration(milliseconds: 300),
       value: _expanded ? 1.0 : 0.0,
     );
     _expandAnimation = CurvedAnimation(
       parent: _animController,
       curve: Curves.easeOutCubic,
     );
+    _shimmerController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 2200),
+    )..repeat();
     _syncTimer();
   }
 
@@ -70,6 +81,7 @@ class _ThoughtDisclosureState extends State<ThoughtDisclosure>
   void dispose() {
     _timer?.cancel();
     _animController.dispose();
+    _shimmerController.dispose();
     super.dispose();
   }
 
@@ -96,59 +108,103 @@ class _ThoughtDisclosureState extends State<ThoughtDisclosure>
     }
   }
 
+  /// Label header bergaya Gemini: sparkle berkilau + teks shimmer.
+  Widget _shimmerLabel(BuildContext context) {
+    final seconds = widget.durationSeconds ?? _liveSeconds;
+    final label = widget.isThinking
+        ? (seconds > 0 ? 'Sedang berpikir… ${seconds}s' : 'Sedang berpikir…')
+        : (seconds > 0 ? 'Dipertimbangkan · ${seconds} dtk' : 'Dipertimbangkan');
+
+    final base = GoogleFonts.inter(
+      fontSize: 13,
+      fontWeight: FontWeight.w600,
+      letterSpacing: -0.1,
+      height: 1.2,
+    );
+
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        //Sparkle Gemini: berputar perlahan + denyut, dengan gradien.
+        AnimatedBuilder(
+          animation: _shimmerController,
+          builder: (context, child) {
+            final t = _shimmerController.value;
+            final angle = t * 2 * math.pi;
+            final pulse = 1 + 0.15 * math.sin(t * 2 * math.pi);
+            return Transform.rotate(
+              angle: widget.isThinking ? angle : 0.0,
+              child: Transform.scale(
+                scale: widget.isThinking ? pulse : 1.0,
+                child: ShaderMask(
+                  shaderCallback: (bounds) => const LinearGradient(
+                    colors: [_geminiBlue, _geminiPurple, _geminiPink],
+                  ).createShader(bounds),
+                  child: const Icon(
+                    Icons.auto_awesome_rounded,
+                    size: 15,
+                    color: Colors.white,
+                  ),
+                ),
+              ),
+            );
+          },
+        ),
+        const SizedBox(width: 7),
+        AnimatedBuilder(
+          animation: _shimmerController,
+          builder: (context, child) {
+            final t = _shimmerController.value;
+            final gradient = LinearGradient(
+              colors: widget.isThinking
+                  ? const [
+                      _geminiBlue,
+                      _geminiPurple,
+                      _geminiPink,
+                      _geminiBlue,
+                    ]
+                  : [
+                      Theme.of(context).hintColor.withValues(alpha: 0.75),
+                      Theme.of(context).hintColor.withValues(alpha: 0.75),
+                    ],
+              stops: widget.isThinking ? [0.0, 0.4, 0.6, 1.0] : [0.0, 1.0],
+              begin: Alignment(-1 + 2 * t, 0),
+              end: Alignment(0.35 + 2 * t, 0),
+            );
+            return ShaderMask(
+              shaderCallback: (bounds) => gradient.createShader(bounds),
+              child: Text(
+                label,
+                style: base.copyWith(color: Colors.white),
+              ),
+            );
+          },
+        ),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final muted = Theme.of(context).hintColor;
-    final accentColor =
-        isDark ? const Color(0xFF0A84FF) : const Color(0xFF007AFF);
 
-    // Inline disclosure: a quiet "Thought for 6s ›" line; expanded reasoning
-    // sits behind a thin left rule, like a quote.
     return Padding(
-      padding: const EdgeInsets.only(bottom: 8),
+      padding: const EdgeInsets.only(bottom: 10),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          // Header
+          // Header bergaya Gemini: sparkle + label shimmer + chevron.
           InkWell(
-            borderRadius: BorderRadius.circular(8),
+            borderRadius: BorderRadius.circular(10),
             onTap: _toggle,
             splashFactory: NoSplash.splashFactory,
             child: Padding(
-              padding: const EdgeInsets.symmetric(vertical: 6),
+              padding: const EdgeInsets.symmetric(vertical: 4),
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  if (widget.isThinking)
-                    Padding(
-                      padding: const EdgeInsets.only(right: 8),
-                      child: SizedBox(
-                        width: 12,
-                        height: 12,
-                        child: CircularProgressIndicator(
-                          strokeWidth: 1.5,
-                          color: accentColor,
-                        ),
-                      ),
-                    ),
-                  if (!widget.isThinking)
-                    Padding(
-                      padding: const EdgeInsets.only(right: 6),
-                      child: Icon(
-                        Icons.lightbulb_outline_rounded,
-                        size: 14,
-                        color: muted,
-                      ),
-                    ),
-                  Text(
-                    _label,
-                    style: GoogleFonts.inter(
-                      fontSize: 13,
-                      color: widget.isThinking ? accentColor : muted,
-                      fontWeight: FontWeight.w500,
-                    ),
-                  ),
+                  _shimmerLabel(context),
                   const SizedBox(width: 4),
                   AnimatedRotation(
                     turns: _expanded ? 0.25 : 0.0,
@@ -163,41 +219,51 @@ class _ThoughtDisclosureState extends State<ThoughtDisclosure>
               ),
             ),
           ),
-          // Content
+          // Konten: kartu membulat dengan aksen gradien di kiri.
           SizeTransition(
             sizeFactor: _expandAnimation,
-            // Top-start; `alignment:` needs a newer Flutter than 3.38.
             axisAlignment: -1.0,
             child: Container(
-              margin: const EdgeInsets.only(top: 2, bottom: 6, left: 2),
-              padding: const EdgeInsets.only(left: 12),
+              margin: const EdgeInsets.only(top: 6, bottom: 6),
+              padding: const EdgeInsets.only(
+                  left: 12, top: 12, right: 14, bottom: 12),
               decoration: BoxDecoration(
-                border: Border(
-                  left: BorderSide(
-                    color: isDark
-                        ? Colors.white.withValues(alpha: 0.14)
-                        : Colors.black.withValues(alpha: 0.12),
-                    width: 2,
-                  ),
-                ),
+                color: isDark
+                    ? Colors.white.withValues(alpha: 0.04)
+                    : Colors.black.withValues(alpha: 0.03),
+                borderRadius: BorderRadius.circular(14),
               ),
-              child: MarkdownBody(
-                data: widget.thought.trim(),
-                selectable: true,
-                styleSheet: widget.styleSheet,
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  // Aksen gradien khas Gemini di tepi kiri kartu.
+                  Container(
+                    width: 3,
+                    decoration: const BoxDecoration(
+                      borderRadius: BorderRadius.horizontal(
+                        right: Radius.circular(2),
+                      ),
+                      gradient: LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        colors: [_geminiBlue, _geminiPurple, _geminiPink],
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: MarkdownBody(
+                      data: widget.thought.trim(),
+                      selectable: true,
+                      styleSheet: widget.styleSheet,
+                    ),
+                  ),
+                ],
               ),
             ),
           ),
         ],
       ),
     );
-  }
-
-  String get _label {
-    final seconds = widget.durationSeconds ?? _liveSeconds;
-    if (widget.isThinking) {
-      return seconds > 0 ? 'Thinking for ${seconds}s…' : 'Thinking…';
-    }
-    return seconds > 0 ? 'Thought for ${seconds}s' : 'Thought';
   }
 }

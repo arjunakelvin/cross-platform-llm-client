@@ -34,6 +34,7 @@ import '../services/document_extractor_service.dart';
 import '../services/model_capability.dart';
 import '../services/pdf_exporter.dart';
 import '../services/pdf_intent.dart';
+import '../services/media_intent.dart';
 import '../utils/chat_links.dart';
 import '../utils/thought_parser.dart';
 
@@ -113,6 +114,12 @@ class ChatController extends GetxController {
   // Cloud image generation: tidak ada progres step, tampilkan indikator
   // indeterminate (shimmer) selama request berjalan.
   final imageGenIndeterminate = false.obs;
+  // Video generation (model yang bisa membuat video): tampilkan shimmer
+  // "Sedang membuat video…" selama request berjalan.
+  final videoGenPending = false.obs;
+  // Permintaan PDF (model menulis isi dokumen): tampilkan shimmer
+  // "Sedang membuat file…" selama jawaban di-generate.
+  final pdfGenPending = false.obs;
 
   // Speech-to-text
   final isListening = false.obs;
@@ -767,6 +774,9 @@ class ChatController extends GetxController {
       }
     }
 
+    // Indikator "Sedang membuat file…" selama jawaban PDF di-generate.
+    if (pdfRequested) pdfGenPending.value = true;
+
     // Instruction khusus supaya model menulis isi dokumen, bukan menolak
     // karena merasa tidak bisa membuat berkas (aplikasi yang membuat PDF).
     final systemPromptForSend = pdfRequested
@@ -900,6 +910,10 @@ class ChatController extends GetxController {
           imageGenStartTime.value = DateTime.now();
           imageGenDecoding.value = false;
           imageGenIndeterminate.value = false;
+      videoGenPending.value = false;
+      pdfGenPending.value = false;
+          videoGenPending.value = false;
+          pdfGenPending.value = false;
           await imageNotifications.start(
             modelName: localImage.loadedModelName.value,
             backend: backendLabel,
@@ -992,21 +1006,25 @@ class ChatController extends GetxController {
         }
       } else {
         final cloud = Get.find<CloudService>();
-        final settings = Get.find<SettingsController>();
-        // Model yang bisa membuat gambar (mis. gemini-2.5-flash-image, recraft):
-        // tampilkan indikator "Sedang generate image…" selama request berjalan.
+        // Model yang bisa membuat gambar/video (mis. gemini-2.5-flash-image,
+        // recraft, hydrogen): tampilkan indikator khusus HANYA saat user
+        // memang meminta gambar/video, bukan seketika untuk semua pesan
+        // (mis. "say hello" tidak memicu generate image).
         final capability = _activeModelCapability;
-        final lowerName =
-            '${settings.selectedCloudModelName} ${settings.localCloudModel.value}'
-                .toLowerCase();
-        final isCloudImageGen = (capability?.canGenerateImage ?? false) ||
-            lowerName.contains('image');
-        if (isCloudImageGen) {
+        final imageCapable = capability?.canGenerateImage ?? false;
+        final textCapable = capability?.canWriteText ?? true;
+        final videoCapable = capability?.canGenerateVideo ?? false;
+        final wantsImg = wantsImage(effectiveText);
+        final wantsVid = wantsVideo(effectiveText);
+        if (wantsImg && imageCapable) {
           imageGenStartTime.value = DateTime.now();
           imageGenTotal.value = 1;
           imageGenStep.value = 0;
           imageGenDecoding.value = false;
           imageGenIndeterminate.value = true;
+        }
+        if (wantsVid && videoCapable) {
+          videoGenPending.value = true;
         }
         final apiMessages = <Map<String, dynamic>>[
           {'role': 'system', 'content': systemPromptForSend},
@@ -1015,6 +1033,9 @@ class ChatController extends GetxController {
         rawResponse = await cloud.sendMessage(
           messages: apiMessages,
           imageBase64: imgBase64, // already encoded before clearImage()
+          imageCapable: imageCapable,
+          textCapable: textCapable,
+          wantsImage: wantsImg,
           onQueue: (status) {
             if (generationId != _generationSerial) return;
             // `position: 0` = request sudah mulai diproses → sembunyikan
@@ -1051,11 +1072,19 @@ class ChatController extends GetxController {
       imageGenTotal.value = 0;
       imageGenDecoding.value = false;
       imageGenIndeterminate.value = false;
+      videoGenPending.value = false;
+      pdfGenPending.value = false;
 
       String? outImageBase64;
       if (rawResponse.startsWith('[IMAGE_BASE64]')) {
         outImageBase64 = rawResponse.substring('[IMAGE_BASE64]'.length);
-        rawResponse = 'Here is your generated image:';
+        rawResponse = 'Ini gambar yang kamu minta:';
+      }
+
+      String? outVideoUrl;
+      if (rawResponse.startsWith('[VIDEO]')) {
+        outVideoUrl = rawResponse.substring('[VIDEO]'.length).trim();
+        rawResponse = 'Ini video yang kamu minta:';
       }
 
       // Calculate total generation time for image gen
@@ -1132,16 +1161,23 @@ class ChatController extends GetxController {
       // dijadikan PDF + catatan agar user tidak buntu.
       var finalResponse = rawResponse;
       String? pdfFileName;
+      String? pdfSource;
       if (pdfRequested &&
           !rawResponse.startsWith('[IMAGE_BASE64]') &&
+          !rawResponse.startsWith('[VIDEO]') &&
           !rawResponse.startsWith('ERROR:') &&
           rawResponse.trim().isNotEmpty) {
         pdfFileName = pdfFilenameFor(rawResponse);
+        // Seluruh isi dokumen hanya masuk ke berkas PDF — chat tidak
+        // menumpuk teks panjang; user cukup lihat ringkasan + kartu unduh.
+        pdfSource = rawResponse;
         if (PdfIntent.looksLikeRefusal(rawResponse)) {
           finalResponse =
               'ℹ️ Model ini belum menyusun isi dokumen, jadi PDF dibuat dari '
               'balasannya. Untuk hasil terbaik, pilih model teks lain: '
-              '[Buka Model List]($modelListLink).\n\n$rawResponse';
+              '[Buka Model List]($modelListLink).';
+        } else {
+          finalResponse = _pdfChatNotice(pdfFileName, rawResponse);
         }
       }
 
@@ -1153,6 +1189,8 @@ class ChatController extends GetxController {
         fileName: pdfFileName,
         fileType: pdfFileName == null ? null : 'pdf',
         imageBase64: outImageBase64,
+        videoBase64: outVideoUrl,
+        pdfSource: pdfSource,
         tokensPerSec: tps,
         thoughtDurationSeconds: thoughtDurationSeconds,
         imageGenDurationMs: genDurationMs,
@@ -1225,6 +1263,8 @@ class ChatController extends GetxController {
       imageGenTotal.value = 0;
       imageGenDecoding.value = false;
       imageGenIndeterminate.value = false;
+      videoGenPending.value = false;
+      pdfGenPending.value = false;
       if (imageGenStartTime.value != null) {
         await Get.find<ImageGenerationNotificationService>().failed();
       }
@@ -1283,9 +1323,28 @@ class ChatController extends GetxController {
     } catch (_) {}
   }
 
+  /// Balasan singkat untuk permintaan PDF: ringkas, tanpa menumpuk seluruh
+  /// isi dokumen di chat (isi lengkap hanya masuk ke berkas PDF).
+  String _pdfChatNotice(String filename, String answer) {
+    final headings = RegExp(r'^#{1,3}\s+(.+)$', multiLine: true)
+        .allMatches(answer)
+        .map((m) => m.group(1)!.trim())
+        .where((h) => h.isNotEmpty)
+        .take(6)
+        .toList();
+    final isi = headings.isEmpty
+        ? 'Dokumen disusun dari jawaban AI.'
+        : headings.map((h) => '• $h').join('\n');
+    return '📄 **$filename** sudah dibuat.\n\n'
+        '**Isi dokumen**\n'
+        '$isi\n\n'
+        'Ketuk **Unduh PDF** di bawah untuk menyimpan berkasnya.';
+  }
+
   void _saveAssistantMessage({
     required String content,
     String? imageBase64,
+    String? videoBase64,
     double? tokensPerSec,
     int? thoughtDurationSeconds,
     String? usedModel,
@@ -1296,6 +1355,7 @@ class ChatController extends GetxController {
       role: 'assistant',
       content: content,
       imageBase64: imageBase64,
+      videoBase64: videoBase64,
       tokensPerSec: tokensPerSec,
       thoughtDurationSeconds: thoughtDurationSeconds,
       usedModel: usedModel,

@@ -10,6 +10,7 @@ import 'discord_service.dart';
 import 'hive_service.dart';
 import 'app_log_service.dart';
 import 'secure_key_store.dart';
+import 'media_intent.dart' as media_intent;
 
 /// Data URL gambar untuk payload multimodal.
 ///
@@ -165,6 +166,49 @@ class CloudService extends GetxService {
 
   http.Client? _activeStreamClient;
 
+  // State request media yang diisi `sendMessage` (lihat [_pendingImageCapable]
+  // & [_pendingWantsImage]) — dipakai untuk memilah respons media vs teks.
+  bool _pendingImageCapable = false;
+  bool _pendingTextCapable = true;
+  bool _pendingWantsImage = false;
+
+  /// Teks user terakhir (untuk deteksi intent media di sisi penyedia).
+  static String _lastUserText(List<Map<String, dynamic>> messages) {
+    for (var i = messages.length - 1; i >= 0; i--) {
+      final msg = messages[i];
+      if (msg['role'] != 'user') continue;
+      final content = msg['content'];
+      if (content is String) return content;
+      if (content is List) {
+        return content
+            .whereType<Map>()
+            .where((p) => p['type'] == 'text')
+            .map((p) => '${p['text'] ?? ''}')
+            .join(' ');
+      }
+      return '';
+    }
+    return '';
+  }
+
+  /// Modalitas media untuk penyedia OpenAI-compatible / Google.
+  ///
+  /// Model image-capable dipaksa `text` untuk permintaan non-gambar supaya
+  /// tidak "menyela" dengan gambar yang tidak diminta (mis. "say hello").
+  /// Saat user MEMANG meminta gambar, tidak dikirim modalitas apa-apa —
+  /// model image-gen hampir selalu menghasilkan gambar secara default, dan
+  /// memaksa ['text','image'] justru membuat penyedia menolak request
+  /// (recraft: 404 "No endpoints found that support the requested output
+  /// modalities").
+  List<String>? get _mediaModalities {
+    // Hanya model campuran teks+gambar yang menerima `text`; model khusus
+    // gambar (mis. recraft) membiarkan perilaku default penyedia.
+    if (!_pendingImageCapable || _pendingWantsImage || !_pendingTextCapable) {
+      return null;
+    }
+    return const ['text'];
+  }
+
   // Thought tags understood by the chat UI's thought parser.
   static const _thinkOpen = '<' 'think' '>';
   static const _thinkClose = '<' '/' 'think' '>';
@@ -235,6 +279,12 @@ class CloudService extends GetxService {
   /// Send a message to the cloud API. Returns the response text.
   /// [messages] is a list of {role, content} maps forming the conversation.
   /// [imageBase64] is optional for multimodal requests.
+  /// [imageCapable] memberitahu apakah model aktif bisa menghasilkan gambar
+  /// (deteksi otomatis); dipakai untuk memilah media vs teks yang dikembalikan
+  /// penyedia, dan supaya gambar tidak dihasilkan di luar permintaan.
+  /// [textCapable] false untuk model khusus media (hanya gambar/video) —
+  /// modalitas teks tidak dipaksa untuk model tersebut.
+  /// [wantsImage] true kalau user memang meminta gambar/video dibuat.
   Future<String> sendMessage({
     required List<Map<String, dynamic>> messages,
     String? imageBase64,
@@ -242,7 +292,18 @@ class CloudService extends GetxService {
     int? maxTokens,
     void Function(String token)? onToken,
     void Function(QueueStatus status)? onQueue,
+    bool imageCapable = false,
+    bool textCapable = true,
+    bool? wantsImage,
   }) async {
+    // Potongan request untuk model yang bisa menghasilkan gambar:
+    // minta modalitas media hanya saat diminta; paksa teks saat tidak
+    // diminta (mencegah model image-gen selalu mengeluarkan gambar).
+    _pendingImageCapable = imageCapable;
+    _pendingTextCapable = textCapable;
+    _pendingWantsImage =
+        wantsImage ?? media_intent.wantsImage(_lastUserText(messages));
+
     // Pakai Max Output admin (per model) kalau user tidak override. Tanpa
     // ini, request gateway selalu memakai default AppConstants.defaultMaxTokens
     // (4096) walau model dashboard disetel lebih besar.
@@ -533,18 +594,21 @@ class CloudService extends GetxService {
   ) async {
     final apiMessages = _buildOpenAICompatibleMessages(messages, imageBase64);
 
+    final body = <String, dynamic>{
+      'model': _model,
+      'messages': apiMessages,
+      'temperature': temperature ?? AppConstants.defaultTemperature,
+      'max_tokens': maxTokens ?? AppConstants.defaultMaxTokens,
+    };
+    if (_mediaModalities != null) body['modalities'] = _mediaModalities;
+
     final response = await _post(
       Uri.parse(AppConstants.openaiEndpoint),
       headers: {
         'Authorization': 'Bearer $_apiKey',
         'Content-Type': 'application/json',
       },
-      body: jsonEncode({
-        'model': _model,
-        'messages': apiMessages,
-        'temperature': temperature ?? AppConstants.defaultTemperature,
-        'max_tokens': maxTokens ?? AppConstants.defaultMaxTokens,
-      }),
+      body: jsonEncode(body),
     );
 
     if (response.statusCode != 200) {
@@ -758,15 +822,16 @@ class CloudService extends GetxService {
     // messages (http's ClientException includes the full URI).
     final url = '${AppConstants.googleEndpoint}/$_model:generateContent';
 
-    // Model image generation (mis. gemini-2.5-flash-image) butuh
-    // `responseModalities: ['IMAGE']` supaya Gemini mengembalikan inlineData
-    // berupa gambar, bukan hanya teks.
+    // Model campuran teks+gambar hanya membuat gambar saat user meminta;
+    // dipaksa teks saat tidak diminta. Model khusus gambar tidak dipaksa.
     final generationConfig = <String, dynamic>{
       'temperature': temperature ?? AppConstants.defaultTemperature,
       'maxOutputTokens': maxTokens ?? AppConstants.defaultMaxTokens,
     };
-    if (_model.toLowerCase().contains('image')) {
-      generationConfig['responseModalities'] = ['IMAGE'];
+    if (_pendingImageCapable &&
+        !_pendingWantsImage &&
+        _pendingTextCapable) {
+      generationConfig['responseModalities'] = const ['TEXT'];
     }
 
     final body = <String, dynamic>{
@@ -1311,6 +1376,14 @@ class CloudService extends GetxService {
 
     apiMessages.addAll(_buildOpenAICompatibleMessages(messages, imageBase64));
 
+    final body = <String, dynamic>{
+      'model': modelOverride ?? _model,
+      'messages': apiMessages,
+      'temperature': temperature ?? AppConstants.defaultTemperature,
+      'max_tokens': maxTokens ?? AppConstants.defaultMaxTokens,
+    };
+    if (_mediaModalities != null) body['modalities'] = _mediaModalities;
+
     final response = await _post(
       Uri.parse(endpoint),
       headers: {
@@ -1318,12 +1391,7 @@ class CloudService extends GetxService {
         'Content-Type': 'application/json',
         ...extraHeaders,
       },
-      body: jsonEncode({
-        'model': modelOverride ?? _model,
-        'messages': apiMessages,
-        'temperature': temperature ?? AppConstants.defaultTemperature,
-        'max_tokens': maxTokens ?? AppConstants.defaultMaxTokens,
-      }),
+      body: jsonEncode(body),
     );
 
     if (response.statusCode != 200) {
@@ -1396,13 +1464,15 @@ class CloudService extends GetxService {
       'Accept': 'text/event-stream',
       ...extraHeaders,
     });
-    request.body = jsonEncode({
+    final streamBody = <String, dynamic>{
       'model': modelOverride ?? _model,
       'messages': _buildOpenAICompatibleMessages(messages, imageBase64),
       'temperature': temperature ?? AppConstants.defaultTemperature,
       'max_tokens': maxTokens ?? AppConstants.defaultMaxTokens,
       'stream': true,
-    });
+    };
+    if (_mediaModalities != null) streamBody['modalities'] = _mediaModalities;
+    request.body = jsonEncode(streamBody);
 
     final client = http.Client();
     _activeStreamClient = client;
@@ -1424,8 +1494,9 @@ class CloudService extends GetxService {
       // Gateways sometimes answer a stream request with a plain JSON error
       // (no `data:` lines). Keep it so we can explain the failure.
       final nonSseBody = StringBuffer();
-      // Gambar yang dihasilkan model (dalam delta parts) → tampil di chat.
+      // Gambar/video yang dihasilkan model (dalam delta parts) → tampil di chat.
       final generatedImages = <String>[];
+      final generatedVideos = <String>[];
       final lines = response.stream
           .timeout(streamIdleTimeout)
           .transform(utf8.decoder)
@@ -1541,6 +1612,20 @@ class CloudService extends GetxService {
           }
         }
 
+        // … dan video di field `videos` (model text-to-video).
+        final deltaVideos = delta['videos'];
+        if (deltaVideos is List) {
+          for (final v in deltaVideos) {
+            if (v is! Map) continue;
+            var src = v['video_url'] ?? v['url'] ?? v['source'];
+            if (src is Map) src = src['url'] ?? src['data'];
+            final url = src?.toString();
+            if (url != null && url.isNotEmpty) {
+              _pushVideoUrl(url, generatedVideos);
+            }
+          }
+        }
+
         // delta.content bisa string ATAU list of parts (menurut provider).
         final deltaContentRaw = delta['content'];
         if (deltaContentRaw is List) {
@@ -1577,6 +1662,29 @@ class CloudService extends GetxService {
                   srcData.isNotEmpty) {
                 generatedImages.add(srcData);
               }
+              continue;
+            }
+            if (part['type'] == 'video_url' ||
+                part['type'] == 'video' ||
+                part['type'] == 'input_video') {
+              final videoUrl = part['video_url'] ?? part['url'];
+              var url =
+                  (videoUrl is Map ? videoUrl['url'] : videoUrl)?.toString();
+              if (url == null || url.isEmpty) {
+                final src = part['source'];
+                if (src is Map && src['type']?.toString() == 'base64') {
+                  final mime =
+                      (src['mime_type'] ?? 'video/mp4').toString().trim();
+                  final data = src['data']?.toString();
+                  if (data != null && data.isNotEmpty) {
+                    url = 'data:$mime;base64,$data';
+                  }
+                }
+              }
+              if (url != null && url.isNotEmpty) {
+                _pushVideoUrl(url, generatedVideos);
+              }
+              continue;
             }
           }
         } else {
@@ -1594,6 +1702,12 @@ class CloudService extends GetxService {
         }
           }
         }
+
+      // Video dari provider (dalam SSE parts) ditampilkan sebagai pesan
+      // "video" di chat, memakai penanda [VIDEO] yang dibaca UI.
+      if (generatedVideos.isNotEmpty) {
+        return '[VIDEO]${generatedVideos.first}';
+      }
 
       // Gambar dari provider (dalam SSE parts) ditampilkan sebagai pesan
       // "image" di chat, memakai penanda [IMAGE_BASE64] yang dibaca UI.
@@ -1710,10 +1824,47 @@ class CloudService extends GetxService {
     if (base64.isNotEmpty) out.add(base64);
   }
 
+  /// Hasil video dari provider (base64 data URI atau URL http). Disimpan
+  /// sebagai URL penuh supaya langsung bisa dipakai `<video src>`.
+  List<String> _extractVideosFromMessage(Map message) {
+    final out = <String>[];
+    final videos = message['videos'];
+    if (videos is List) {
+      for (final v in videos) {
+        if (v is! Map) continue;
+        var src = v['video_url'] ?? v['url'] ?? v['source'];
+        if (src is Map) src = src['url'] ?? src['data'];
+        final url = src?.toString();
+        if (url == null || url.isEmpty) continue;
+        _pushVideoUrl(url, out);
+      }
+    }
+    // data URI video langsung di content.
+    final content = message['content'];
+    if (content is String) {
+      final match = RegExp(r'data:video/[^;)\s]+;base64,[A-Za-z0-9+/=]+')
+          .firstMatch(content);
+      if (match != null) out.add(match.group(0)!);
+    }
+    return out;
+  }
+
+  void _pushVideoUrl(String url, List<String> out) {
+    final value = url.trim();
+    if (value.isEmpty) return;
+    if (value.startsWith('data:video/') ||
+        value.startsWith('http://') ||
+        value.startsWith('https://')) {
+      out.add(value);
+    }
+  }
+
   /// Wrapper di atas [_openAiContentToResponse] yang sekalian menangkap
-  /// gambar dari field `message` (bukan hanya `content`).
+  /// gambar & video dari field `message` (bukan hanya `content`).
   String _openAiMessageToResponse(dynamic message, String providerLabel) {
     if (message is Map) {
+      final videos = _extractVideosFromMessage(message);
+      if (videos.isNotEmpty) return '[VIDEO]${videos.first}';
       final images = _extractImagesFromMessage(message);
       if (images.isNotEmpty) return '[IMAGE_BASE64]${images.first}';
     }
@@ -1722,15 +1873,17 @@ class CloudService extends GetxService {
       msg?['content'], providerLabel);
   }
 
-  /// Ekstrak teks + gambar (bila ada) dari field `content` gaya OpenAI.
+  /// Ekstrak teks + media (bila ada) dari field `content` gaya OpenAI.
   /// `content` bisa berupa string atau array part:
   /// `[{type:'text',...},{type:'image_url',image_url:{url:'data:image/...'}}]`.
-  /// Mengembalikan teks murni + [IMAGE_BASE64]<base64> kalau ada gambar.
+  /// Mengembalikan teks murni + [IMAGE_BASE64]<base64> / [VIDEO]<url> kalau
+  /// ada media yang dihasilkan.
   String _openAiContentToResponse(dynamic content, String providerLabel) {
     if (content is String) return content;
     if (content is! List) return '';
     final textParts = <String>[];
     final images = <String>[];
+    final videos = <String>[];
     for (final part in content) {
       if (part is! Map) continue;
       final type = part['type']?.toString() ?? '';
@@ -1756,7 +1909,28 @@ class CloudService extends GetxService {
         if (source['type']?.toString() == 'base64' && data is String) {
           images.add(data);
         }
+        continue;
       }
+      if (type == 'video_url' || type == 'video' || type == 'input_video') {
+        final videoUrl = part['video_url'] ?? part['url'];
+        var url = (videoUrl is Map ? videoUrl['url'] : videoUrl)?.toString();
+        if (url == null || url.isEmpty) {
+          final source = part['source'];
+          if (source is Map && source['type']?.toString() == 'base64') {
+            final mime =
+                (source['mime_type'] ?? 'video/mp4').toString().trim();
+            final data = source['data']?.toString();
+            if (data != null && data.isNotEmpty) {
+              url = 'data:$mime;base64,$data';
+            }
+          }
+        }
+        if (url != null && url.isNotEmpty) _pushVideoUrl(url, videos);
+        continue;
+      }
+    }
+    if (videos.isNotEmpty) {
+      return '[VIDEO]${videos.first}';
     }
     if (images.isNotEmpty) {
       return '[IMAGE_BASE64]${images.first}';

@@ -515,6 +515,8 @@ class ChatView extends GetView<ChatController> {
   Widget _streamBubble(BuildContext context, String text, bool isDark) {
     final attType = controller.streamingAttachmentType.value;
     final isImageGen = controller.imageGenTotal.value > 0;
+    final isPdfGen = controller.pdfGenPending.value;
+    final isVideoGen = controller.videoGenPending.value;
     final clean = _cleanStream(text).trimLeft();
     final parts = splitThoughtTags(clean);
     final answer = parts.answer.trimLeft();
@@ -534,6 +536,18 @@ class ChatView extends GetView<ChatController> {
               borderRadius: BorderRadius.circular(16),
             ),
             child: _ImageGenIndicator(controller: controller, isDark: isDark),
+          )
+        else if (isPdfGen || isVideoGen)
+          _MediaPendingShimmer(
+            isDark: isDark,
+            icon: isVideoGen
+                ? Icons.movie_creation_rounded
+                : Icons.description_rounded,
+            title: isVideoGen ? 'Sedang membuat video…' : 'Sedang membuat file…',
+            subtitle: isVideoGen
+                ? 'Model sedang menyusun video — harap tunggu sebentar.'
+                : 'Model sedang menyusun isi dokumen — harap tunggu sebentar.',
+            onCancel: controller.stopGenerating,
           )
         else if (!hasText)
           Padding(
@@ -564,7 +578,7 @@ class ChatView extends GetView<ChatController> {
               _BlinkingCursor(color: Theme.of(context).hintColor),
             ]),
         ],
-        if (hasText && !isImageGen)
+        if (hasText && !isImageGen && !isPdfGen && !isVideoGen)
           Obx(() {
             final inf = Get.find<InferenceService>();
             if (inf.tokensPerSecond.value <= 0) {
@@ -1768,7 +1782,8 @@ class _ImageGenIndicatorState extends State<_ImageGenIndicator>
     );
   }
 
-  /// Kotak shimmer (kilau bergerak) selama generate image.
+  /// Kotak shimmer (kilau bergerak) selama generate image — bintang Gemini:
+  /// berputar + berdenyut, dengan bintang-bintang kecil mengorbit.
   Widget _shimmerImage(BuildContext context) {
     final base = widget.isDark ? Colors.white : Colors.black;
     final accent = _appleBlue(context);
@@ -1799,10 +1814,55 @@ class _ImageGenIndicatorState extends State<_ImageGenIndicator>
         ),
       ),
       child: Center(
-        child: Icon(
-          Icons.auto_awesome_rounded,
-          size: 36,
-          color: accent.withValues(alpha: 0.9),
+        child: AnimatedBuilder(
+          animation: _c,
+          builder: (context, child) {
+            final angle = t * 2 * math.pi;
+            final pulse = 1 + 0.15 * math.sin(t * 2 * math.pi);
+            return Stack(
+              alignment: Alignment.center,
+              children: [
+                // Bintang-bintang kecil mengorbit mengelilingi bintang besar.
+                for (var i = 0; i < 3; i++)
+                  Transform.translate(
+                    offset: Offset(
+                      math.cos(angle + i * (2 * math.pi / 3)) * 52,
+                      math.sin(angle + i * (2 * math.pi / 3)) * 22,
+                    ),
+                    child: Opacity(
+                      opacity: 0.35 + 0.6 * (0.5 + 0.5 * math.sin(angle + i * 2.1)),
+                      child: Icon(
+                        Icons.auto_awesome_rounded,
+                        size: 11,
+                        color: accent.withValues(alpha: 0.9),
+                      ),
+                    ),
+                  ),
+                // Bintang utama: berputar penuh + berdenyut.
+                Transform.rotate(
+                  angle: angle,
+                  child: Transform.scale(
+                    scale: pulse,
+                    child: ShaderMask(
+                      shaderCallback: (bounds) => const LinearGradient(
+                        colors: [
+                          Color(0xFF4285F4),
+                          Color(0xFF9B72CB),
+                          Color(0xFFE2719B),
+                        ],
+                      ).createShader(bounds),
+                      blendMode: BlendMode.srcIn,
+                      child: const Icon(
+                        Icons.auto_awesome_rounded,
+                        size: 38,
+                        color: Colors.white,
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            );
+          },
         ),
       ),
     );
@@ -1834,6 +1894,202 @@ class _ImageGenIndicatorState extends State<_ImageGenIndicator>
           ],
         ),
       ),
+    );
+  }
+}
+
+// ── Media Pending Shimmer (PDF / video) ──
+/// Animasi "sedang membuat file/video…" bergaya Gemini: shimmer menyapu
+/// kotak dengan sparkle, plus waktu berjalan dan tombol Cancel.
+class _MediaPendingShimmer extends StatefulWidget {
+  final bool isDark;
+  final IconData icon;
+  final String title;
+  final String subtitle;
+  final VoidCallback onCancel;
+
+  const _MediaPendingShimmer({
+    required this.isDark,
+    required this.icon,
+    required this.title,
+    required this.subtitle,
+    required this.onCancel,
+  });
+
+  @override
+  State<_MediaPendingShimmer> createState() => _MediaPendingShimmerState();
+}
+
+class _MediaPendingShimmerState extends State<_MediaPendingShimmer>
+    with SingleTickerProviderStateMixin {
+  late AnimationController _c;
+  late Timer _timer;
+  int _elapsedSeconds = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _c = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 2000),
+    )..repeat();
+    _timer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (!mounted) return;
+      setState(() => _elapsedSeconds++);
+    });
+  }
+
+  @override
+  void dispose() {
+    _timer.cancel();
+    _c.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final accent = _appleBlue(context);
+    return AnimatedBuilder(
+      animation: _c,
+      builder: (_, __) {
+        final t = _c.value;
+        final angle = t * 2 * math.pi;
+        final pulse = 1 + 0.15 * math.sin(t * 2 * math.pi);
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            // Kotak shimmer + sparkle (bintang berputar).
+            Container(
+              width: 220,
+              height: 92,
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(18),
+                border: Border.all(
+                  color: accent.withValues(alpha: 0.35),
+                  width: 0.8,
+                ),
+                gradient: LinearGradient(
+                  begin: Alignment.centerLeft,
+                  end: Alignment.centerRight,
+                  colors: [
+                    (widget.isDark ? Colors.white : Colors.black)
+                        .withValues(alpha: 0.04),
+                    accent.withValues(alpha: 0.30),
+                    (widget.isDark ? Colors.white : Colors.black)
+                        .withValues(alpha: 0.04),
+                  ],
+                  stops: [
+                    (0.3 - t * 0.3).clamp(0.0, 1.0),
+                    0.5,
+                    (0.7 + t * 0.3).clamp(0.0, 1.0),
+                  ],
+                ),
+              ),
+              child: Center(
+                child: Stack(
+                  alignment: Alignment.center,
+                  children: [
+                    for (var i = 0; i < 3; i++)
+                      Transform.translate(
+                        offset: Offset(
+                          math.cos(angle + i * (2 * math.pi / 3)) * 52,
+                          math.sin(angle + i * (2 * math.pi / 3)) * 22,
+                        ),
+                        child: Opacity(
+                          opacity: 0.35 +
+                              0.6 * (0.5 + 0.5 * math.sin(angle + i * 2.1)),
+                          child: Icon(
+                            Icons.auto_awesome_rounded,
+                            size: 11,
+                            color: accent.withValues(alpha: 0.9),
+                          ),
+                        ),
+                      ),
+                    Transform.rotate(
+                      angle: angle,
+                      child: Transform.scale(
+                        scale: pulse,
+                        child: ShaderMask(
+                          shaderCallback: (bounds) => const LinearGradient(
+                            colors: [
+                              Color(0xFF4285F4),
+                              Color(0xFF9B72CB),
+                              Color(0xFFE2719B),
+                            ],
+                          ).createShader(bounds),
+                          blendMode: BlendMode.srcIn,
+                          child: Icon(
+                            widget.icon,
+                            size: 36,
+                            color: Colors.white,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(height: 12),
+            Text(
+              widget.title,
+              style: GoogleFonts.inter(
+                fontSize: 13,
+                fontWeight: FontWeight.w500,
+                color: Theme.of(context).hintColor,
+              ),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              widget.subtitle,
+              style: GoogleFonts.inter(
+                fontSize: 11,
+                height: 1.4,
+                color: Theme.of(context).hintColor.withValues(alpha: 0.65),
+              ),
+              textAlign: TextAlign.center,
+            ),
+            const SizedBox(height: 8),
+            Text(
+              'Elapsed: ${_elapsedSeconds}s',
+              style: GoogleFonts.inter(
+                fontSize: 10,
+                color: Theme.of(context).hintColor.withValues(alpha: 0.45),
+                fontFeatures: const [FontFeature.tabularFigures()],
+              ),
+            ),
+            const SizedBox(height: 10),
+            GestureDetector(
+              onTap: widget.onCancel,
+              child: Container(
+                padding: const EdgeInsets.symmetric(
+                    horizontal: 12, vertical: 5),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFFF3B30).withValues(alpha: 0.1),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(Icons.stop_rounded,
+                        size: 12, color: Color(0xFFFF3B30)),
+                    const SizedBox(width: 4),
+                    Text(
+                      'Cancel',
+                      style: GoogleFonts.inter(
+                        fontSize: 11,
+                        color: const Color(0xFFFF3B30),
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        );
+      },
     );
   }
 }

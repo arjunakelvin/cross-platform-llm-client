@@ -157,6 +157,14 @@ ModelCapabilityProfile detectModelCapability({
     outputs.add(ModelOutputKind.image);
   }
 
+  // Gemini Hydrogen multi-modal (teks + gambar + video) — sudah diketahui.
+  if (outputs.isEmpty && haystack.contains('hydrogen')) {
+    source = source.isEmpty ? 'nama model' : source;
+    outputs.add(ModelOutputKind.text);
+    outputs.add(ModelOutputKind.image);
+    outputs.add(ModelOutputKind.video);
+  }
+
   // Fallback nama/ID model populer — ini yang membuat model text-to-image
   // tetap terdeteksi walau dashboard belum mengisi capabilities.
   if (outputs.isEmpty) {
