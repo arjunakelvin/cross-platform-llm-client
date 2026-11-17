@@ -1648,54 +1648,59 @@ class _ImageGenIndicatorState extends State<_ImageGenIndicator>
     return AnimatedBuilder(
       animation: _c,
       builder: (_, __) {
-        final dots = Row(
-          mainAxisSize: MainAxisSize.min,
-          children: List.generate(3, (i) {
-            final t = ((_c.value - i * 0.18) % 1.0).clamp(0.0, 1.0);
-            final pulse = math.sin(t * math.pi).clamp(0.0, 1.0);
-            return Padding(
-              padding: EdgeInsets.only(right: i < 2 ? 5 : 0),
-              child: Opacity(
-                opacity: 0.25 + 0.75 * pulse,
-                child: Container(
-                  width: 7,
-                  height: 7,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    color: widget.isDark
-                        ? Colors.white.withValues(alpha: 0.6)
-                        : Colors.black.withValues(alpha: 0.35),
-                  ),
-                ),
-              ),
-            );
-          }),
-        );
-
         return Obx(() {
           final step = widget.controller.imageGenStep.value;
           final total = widget.controller.imageGenTotal.value;
           final eta = widget.controller.imageGenEstimatedSecs.value;
           final decoding = widget.controller.imageGenDecoding.value;
+          final indeterminate = widget.controller.imageGenIndeterminate.value;
           final hasProgress = total > 0;
           final pct = hasProgress ? (step / total).clamp(0.0, 1.0) : 0.0;
-          final isDone = decoding || (hasProgress && step >= total);
+          final isDone = decoding ||
+              (!indeterminate && hasProgress && step >= total);
 
           return Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.center,
             children: [
-              dots,
-              const SizedBox(height: 10),
+              // Animasi kilau (shimmer) selama gambar sedang dibuat.
+              _shimmerImage(context),
+              const SizedBox(height: 12),
               Text(
-                isDone ? 'Decoding image' : 'Generating image',
+                isDone ? 'Image selesai di-generate' : 'Sedang generate image…',
                 style: GoogleFonts.inter(
                   fontSize: 13,
                   color: Theme.of(context).hintColor,
-                  fontWeight: FontWeight.w400,
+                  fontWeight: FontWeight.w500,
                 ),
               ),
-              if (hasProgress) ...[
+              if (indeterminate || !hasProgress) ...[
+                const SizedBox(height: 8),
+                Text(
+                  isDone
+                      ? 'Mengirim gambar ke chat…'
+                      : 'Model sedang menyusun gambar — '
+                          'harap tunggu sebentar.',
+                  style: GoogleFonts.inter(
+                    fontSize: 11,
+                    height: 1.4,
+                    color: Theme.of(context).hintColor
+                        .withValues(alpha: 0.65),
+                  ),
+                  textAlign: TextAlign.center,
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  'Elapsed: ${_fmtElapsed(_elapsedSeconds)}',
+                  style: GoogleFonts.inter(
+                    fontSize: 10,
+                    color: Theme.of(context).hintColor
+                        .withValues(alpha: 0.45),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                _cancelButton(context),
+              ] else ...[
                 const SizedBox(height: 10),
                 // Progress bar (pulse at 100% during decode)
                 Container(
@@ -1754,39 +1759,81 @@ class _ImageGenIndicatorState extends State<_ImageGenIndicator>
                   ),
                 ],
                 const SizedBox(height: 10),
-                // Cancel button
-                GestureDetector(
-                  onTap: widget.controller.stopGenerating,
-                  child: Container(
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFFFF3B30).withValues(alpha: 0.1),
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        const Icon(Icons.stop_rounded,
-                            size: 12, color: Color(0xFFFF3B30)),
-                        const SizedBox(width: 4),
-                        Text(
-                          'Cancel',
-                          style: GoogleFonts.inter(
-                            fontSize: 11,
-                            color: const Color(0xFFFF3B30),
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
+                _cancelButton(context),
               ],
             ],
           );
         });
       },
+    );
+  }
+
+  /// Kotak shimmer (kilau bergerak) selama generate image.
+  Widget _shimmerImage(BuildContext context) {
+    final base = widget.isDark ? Colors.white : Colors.black;
+    final accent = _appleBlue(context);
+    final t = _c.value;
+    const edge = 0.30;
+    return Container(
+      width: 220,
+      height: 92,
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(
+          color: accent.withValues(alpha: 0.35),
+          width: 0.8,
+        ),
+        gradient: LinearGradient(
+          begin: Alignment.centerLeft,
+          end: Alignment.centerRight,
+          colors: [
+            base.withValues(alpha: 0.04),
+            accent.withValues(alpha: 0.30),
+            base.withValues(alpha: 0.04),
+          ],
+          stops: [
+            (edge - t * edge).clamp(0.0, 1.0),
+            0.5,
+            (1 - edge + t * edge).clamp(0.0, 1.0),
+          ],
+        ),
+      ),
+      child: Center(
+        child: Icon(
+          Icons.auto_awesome_rounded,
+          size: 36,
+          color: accent.withValues(alpha: 0.9),
+        ),
+      ),
+    );
+  }
+
+  Widget _cancelButton(BuildContext context) {
+    return GestureDetector(
+      onTap: widget.controller.stopGenerating,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+        decoration: BoxDecoration(
+          color: const Color(0xFFFF3B30).withValues(alpha: 0.1),
+          borderRadius: BorderRadius.circular(12),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Icon(Icons.stop_rounded,
+                size: 12, color: Color(0xFFFF3B30)),
+            const SizedBox(width: 4),
+            Text(
+              'Cancel',
+              style: GoogleFonts.inter(
+                fontSize: 11,
+                color: const Color(0xFFFF3B30),
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }

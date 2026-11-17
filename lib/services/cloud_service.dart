@@ -705,7 +705,7 @@ class CloudService extends GetxService {
       final content = msg['content'];
       final parts = <Map<String, dynamic>>[];
       if (content is String) {
-        parts.add({'text': '${msg['role']}: $content'});
+        parts.add({'text': content});
       } else if (content is List) {
         for (final part in content) {
           if (part is! Map) continue;
@@ -758,19 +758,29 @@ class CloudService extends GetxService {
     // messages (http's ClientException includes the full URI).
     final url = '${AppConstants.googleEndpoint}/$_model:generateContent';
 
+    // Model image generation (mis. gemini-2.5-flash-image) butuh
+    // `responseModalities: ['IMAGE']` supaya Gemini mengembalikan inlineData
+    // berupa gambar, bukan hanya teks.
+    final generationConfig = <String, dynamic>{
+      'temperature': temperature ?? AppConstants.defaultTemperature,
+      'maxOutputTokens': maxTokens ?? AppConstants.defaultMaxTokens,
+    };
+    if (_model.toLowerCase().contains('image')) {
+      generationConfig['responseModalities'] = ['IMAGE'];
+    }
+
+    final body = <String, dynamic>{
+      'contents': contents,
+      'generationConfig': generationConfig,
+    };
+
     final response = await _post(
       Uri.parse(url),
       headers: {
         'Content-Type': 'application/json',
         'x-goog-api-key': _apiKey,
       },
-      body: jsonEncode({
-        'contents': contents,
-        'generationConfig': {
-          'temperature': temperature ?? AppConstants.defaultTemperature,
-          'maxOutputTokens': maxTokens ?? AppConstants.defaultMaxTokens,
-        },
-      }),
+      body: jsonEncode(body),
     );
 
     if (response.statusCode != 200) {

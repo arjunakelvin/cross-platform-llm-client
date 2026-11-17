@@ -110,6 +110,9 @@ class ChatController extends GetxController {
   final imageGenEstimatedSecs = 0.obs;
   final imageGenStartTime = Rxn<DateTime>();
   final imageGenDecoding = false.obs;
+  // Cloud image generation: tidak ada progres step, tampilkan indikator
+  // indeterminate (shimmer) selama request berjalan.
+  final imageGenIndeterminate = false.obs;
 
   // Speech-to-text
   final isListening = false.obs;
@@ -896,6 +899,7 @@ class ChatController extends GetxController {
           imageGenEstimatedSecs.value = 0;
           imageGenStartTime.value = DateTime.now();
           imageGenDecoding.value = false;
+          imageGenIndeterminate.value = false;
           await imageNotifications.start(
             modelName: localImage.loadedModelName.value,
             backend: backendLabel,
@@ -988,6 +992,22 @@ class ChatController extends GetxController {
         }
       } else {
         final cloud = Get.find<CloudService>();
+        final settings = Get.find<SettingsController>();
+        // Model yang bisa membuat gambar (mis. gemini-2.5-flash-image, recraft):
+        // tampilkan indikator "Sedang generate image…" selama request berjalan.
+        final capability = _activeModelCapability;
+        final lowerName =
+            '${settings.selectedCloudModelName} ${settings.localCloudModel.value}'
+                .toLowerCase();
+        final isCloudImageGen = (capability?.canGenerateImage ?? false) ||
+            lowerName.contains('image');
+        if (isCloudImageGen) {
+          imageGenStartTime.value = DateTime.now();
+          imageGenTotal.value = 1;
+          imageGenStep.value = 0;
+          imageGenDecoding.value = false;
+          imageGenIndeterminate.value = true;
+        }
         final apiMessages = <Map<String, dynamic>>[
           {'role': 'system', 'content': systemPromptForSend},
           ...cloudHistory,
@@ -1030,6 +1050,7 @@ class ChatController extends GetxController {
       imageGenStep.value = 0;
       imageGenTotal.value = 0;
       imageGenDecoding.value = false;
+      imageGenIndeterminate.value = false;
 
       String? outImageBase64;
       if (rawResponse.startsWith('[IMAGE_BASE64]')) {
@@ -1203,6 +1224,7 @@ class ChatController extends GetxController {
       imageGenStep.value = 0;
       imageGenTotal.value = 0;
       imageGenDecoding.value = false;
+      imageGenIndeterminate.value = false;
       if (imageGenStartTime.value != null) {
         await Get.find<ImageGenerationNotificationService>().failed();
       }
@@ -1247,6 +1269,7 @@ class ChatController extends GetxController {
     imageGenEstimatedSecs.value = 0;
     imageGenStartTime.value = null;
     imageGenDecoding.value = false;
+    imageGenIndeterminate.value = false;
     _batchCancelled = true;
     unawaited(Get.find<InferenceService>().stopGeneration());
     Get.find<LocalImageService>().cancelGeneration();
