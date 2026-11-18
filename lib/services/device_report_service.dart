@@ -91,6 +91,8 @@ class DeviceReportService extends GetxService {
         'gpuModel': device.gpuModel.value,
         'architecture': device.architecture.value,
         'screen': _screenLabel(device),
+        'ramGB': device.totalRamGB.value.toStringAsFixed(1),
+        'availableRamGB': device.availableRamGB.value.toStringAsFixed(1),
         'ip': device.ipAddress.value,
       };
       final res = await http

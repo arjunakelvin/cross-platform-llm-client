@@ -11,6 +11,7 @@
  *      POST   /api/auth/discord         {code} -> session token + account
  *      GET    /api/auth/me              Bearer session -> user + account
  *      POST   /api/auth/logout          Bearer session -> revoke
+ *      GET    /api/release               public latest version (admin override ok)
  *      GET    /api/admin/health         X-Admin-Key
  *      GET    /api/admin/config         X-Admin-Key (secret masked)
  *      PATCH  /api/admin/config         X-Admin-Key
@@ -630,6 +631,20 @@ async function getConfig(env) {
     discord: { ...DEFAULT_CONFIG.discord, ...(stored.discord || {}) },
     socials: { ...DEFAULT_CONFIG.socials, ...(stored.socials || {}) },
   };
+}
+
+/// Bersihkan link download aplikasi dari admin (hanya http/https absolut).
+function cleanReleaseUrl(value) {
+  const text = String(value || '').trim().slice(0, 500);
+  if (!text) return '';
+  try {
+    const url = new URL(text);
+    return (url.protocol === 'https:' || url.protocol === 'http:')
+      ? url.toString()
+      : '';
+  } catch {
+    return '';
+  }
 }
 
 /// Bersihkan nilai link media sosial dari admin (trim + hanya https/http).
@@ -3079,6 +3094,25 @@ async function handleDeviceVisit(request, env) {
   ).trim().slice(0, 64);
   const now = Date.now();
   const id = account ? `acc:${account.id}:${deviceId}` : `guest:${deviceId}`;
+
+  // Device yang sudah di-ban admin (dari dashboard) tidak akan dicatat
+  // sebagai kunjungan aktif lagi.
+  try {
+    const bannedList = await getJson(env.PB_KV, 'banned_devices', []);
+    const isBanned = (Array.isArray(bannedList) ? bannedList : []).some(
+      (b) => String(b || '') === id,
+    );
+    if (isBanned) {
+      return jsonResponse(request, 403, {
+        ok: false,
+        banned: true,
+        error: 'Device is banned.',
+      });
+    }
+  } catch {
+    // Kalau baca KV gagal, lanjutkan catat seperti biasa.
+  }
+
   const entry = {
     id,
     accountId: account ? String(account.id || '') : '',
@@ -3096,6 +3130,8 @@ async function handleDeviceVisit(request, env) {
     gpuModel: text(body.gpuModel, 160),
     architecture: text(body.architecture, 40),
     screen: text(body.screen, 40),
+    ramGB: text(body.ramGB, 20),
+    availableRamGB: text(body.availableRamGB, 20),
     appVersion: text(body.appVersion, 40),
     userAgent: text(request.headers.get('user-agent') || '', 300),
     firstSeen: now,
@@ -3176,6 +3212,34 @@ async function handleAdmin(request, env, pathname) {
     });
   }
 
+  // POST /api/admin/device-logs/ban — ban perangkat (body {id}).
+  // id diambil dari baris device_logs (mis. `acc:<accountId>:<deviceId>` atau
+  // `guest:<deviceId>`).
+  if (pathname === '/api/admin/device-logs/ban' && request.method === 'POST') {
+    let body = {};
+    try {
+      body = await request.json();
+    } catch {
+      body = {};
+    }
+    const id = body && body.id ? String(body.id) : '';
+    if (!id) {
+      return jsonResponse(request, 400, { error: 'Missing device id.' });
+    }
+    const logs = await getJson(env.PB_KV, 'device_logs', []);
+    const target = (Array.isArray(logs) ? logs : []).find(
+      (l) => String(l.id || '') === id,
+    );
+    const deviceKey = target ? String(target.id || '') : id;
+    const banned = await getJson(env.PB_KV, 'banned_devices', []);
+    const list = Array.isArray(banned) ? banned.map((b) => String(b)) : [];
+    if (!list.includes(deviceKey)) {
+      list.push(deviceKey);
+      await env.PB_KV.put('banned_devices', JSON.stringify(list));
+    }
+    return jsonResponse(request, 200, { ok: true, banned: deviceKey });
+  }
+
   // GET /api/admin/model-stats — cache/pemakaian per model untuk dashboard.
   if (pathname === '/api/admin/model-stats' && request.method === 'GET') {
     const rows = await modelCacheStats(env);
@@ -3225,6 +3289,10 @@ async function handleAdmin(request, env, pathname) {
         localCloudKey: config.localCloudKey || '',
         managerUrl: config.managerUrl || '',
         managerSecretKey: config.managerSecretKey || '',
+        releaseVersion: String(config.releaseVersion || ''),
+        releaseWindowsUrl: String(config.releaseWindowsUrl || ''),
+        releaseAndroidUrl: String(config.releaseAndroidUrl || ''),
+        releaseIosUrl: String(config.releaseIosUrl || ''),
         systemPrompt: config.systemPrompt || '',
         // Media sosial yang tampil di aplikasi.
         socials: cleanSocials(config.socials),
@@ -3305,8 +3373,20 @@ async function handleAdmin(request, env, pathname) {
       if (typeof body.managerSecretKey === 'string') {
         next.managerSecretKey = body.managerSecretKey.trim();
       }
-      // Prompt global: string kosong = kembali ke prompt bawaan aplikasi.
-      // Dibatasi supaya KV tidak bisa diisi teks raksasa.
+      // Versi update manual dari dashboard admin (mis. "24.33.4").
+      if (typeof body.releaseVersion === 'string') {
+        next.releaseVersion = body.releaseVersion.trim();
+      }
+      // Link download per platform, diset dari dashboard admin.
+      if (body.releaseWindowsUrl !== undefined) {
+        next.releaseWindowsUrl = cleanReleaseUrl(body.releaseWindowsUrl);
+      }
+      if (body.releaseAndroidUrl !== undefined) {
+        next.releaseAndroidUrl = cleanReleaseUrl(body.releaseAndroidUrl);
+      }
+      if (body.releaseIosUrl !== undefined) {
+        next.releaseIosUrl = cleanReleaseUrl(body.releaseIosUrl);
+      }
       if (typeof body.systemPrompt === 'string') {
         next.systemPrompt = body.systemPrompt.trim().slice(0, 12000);
       }
@@ -6185,6 +6265,20 @@ export default {
       }
       if (pathname === '/api' || pathname === '/api/') {
         return await handleCorsProxy(request);
+      }
+      // GET /api/release — versi terbaru yang diumumkan + link download per
+      // platform (semuanya di-set dari dashboard admin). Dipakai aplikasi web
+      // & mobile untuk auto-update, tanpa origin GitHub.
+      if (pathname === '/api/release' && request.method === 'GET') {
+        const releaseCfg = await getConfig(env);
+        const releaseOverride = String(releaseCfg.releaseVersion || '').trim();
+        return jsonResponse(request, 200, {
+          version: releaseOverride || '0.0.0',
+          source: releaseOverride ? 'admin-override' : 'github',
+          windowsUrl: String(releaseCfg.releaseWindowsUrl || ''),
+          androidUrl: String(releaseCfg.releaseAndroidUrl || ''),
+          iosUrl: String(releaseCfg.releaseIosUrl || ''),
+        });
       }
       return textResponse(request, 404, 'Not found.');
     } catch (error) {

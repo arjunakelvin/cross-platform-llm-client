@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_markdown/flutter_markdown.dart';
 import 'package:get/get.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../core/ui.dart';
 import '../services/update_service.dart';
@@ -94,10 +95,37 @@ class UpdateSheet extends StatelessWidget {
               icon: Icons.error_outline_rounded, color: t.red),
           const SizedBox(height: 12),
         ],
-        if (release.apkUrl == null)
-          AppNotice(
-              'No APK for this device in the release. Download it from GitHub: ${release.pageUrl}')
-        else if (downloading) ...[
+        if (release.apkUrl == null) ...[
+          // Di web/desktop update dibuka lewat browser (link dari dashboard),
+          // bukan installer APK Android.
+          if (release.pageUrl.isNotEmpty)
+            PrimaryButton(
+              label: 'Buka link download',
+              icon: Icons.open_in_new_rounded,
+              onPressed: () => launchUrl(
+                Uri.parse(release.pageUrl),
+                mode: LaunchMode.externalApplication,
+              ),
+            )
+          else
+            const AppNotice(
+                'Link download belum di-set di dashboard admin.'),
+          const SizedBox(height: 10),
+          Row(children: [
+            Expanded(
+              child: TonalButton.neutral(context, label: 'Skip this version',
+                  onTap: () {
+                    updates.skipVersion(release.version);
+                    Navigator.pop(context);
+                  }),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: TonalButton.neutral(context,
+                  label: 'Later', onTap: () => Navigator.pop(context)),
+            ),
+          ]),
+        ] else if (downloading) ...[
           AppProgressBar(
               value:
                   updates.progress.value > 0 ? updates.progress.value : null),

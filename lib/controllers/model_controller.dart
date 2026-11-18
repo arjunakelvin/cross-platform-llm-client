@@ -52,7 +52,10 @@ class ModelController extends GetxController {
   final isImporting = false.obs;
   final customModels = <AiModel>[].obs;
   final fileSizes = <String, int>{}.obs;
-  final modelScope = (kIsWeb ? 'online' : 'local').obs;
+  /// Scope model: 'online' (Cloud / Model List). Desktop kini hanya punya
+  /// Cloud + Model List (My models & Browse dihapus), web punya Cloud +
+  /// Model List, jadi default-nya 'online' di semua platform.
+  final modelScope = 'online'.obs;
   final localFilter = ''.obs;
 
   /// Pencarian + filter untuk daftar model dari dashboard admin.
@@ -1254,7 +1257,7 @@ class ModelController extends GetxController {
         fileSizes[filename] = await File(destPath).length();
 
         await refreshDownloaded();
-        modelScope.value = 'local';
+        if (Platform.isAndroid) modelScope.value = 'local';
         importStatus.value = 'Import complete';
         showToast('Import Successful', 'Model $filename imported.',
             tone: ToastTone.success);
@@ -1300,7 +1303,7 @@ class ModelController extends GetxController {
         fileSizes[filename] = (result?['bytes'] as num?)?.toInt() ??
             await _download.getModelSize(filename);
         await refreshDownloaded();
-        modelScope.value = 'local';
+        if (Platform.isAndroid) modelScope.value = 'local';
         showToast('Import Successful', 'Model $filename imported.',
             tone: ToastTone.success);
       }
@@ -1387,7 +1390,7 @@ class ModelController extends GetxController {
         }
       }
       await refreshDownloaded();
-      modelScope.value = 'local';
+      if (Platform.isAndroid) modelScope.value = 'local';
       if (failed.isEmpty) {
         showToast('Import Successful',
             imported == 1 ? '1 model imported.' : '$imported models imported.',

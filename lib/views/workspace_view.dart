@@ -631,27 +631,40 @@ class _WorkspaceViewState extends State<WorkspaceView> {
     final t = AppTokens.of(context);
     // Gaya editor ala VS Code: background lembap + monospace, tanpa border.
     final background = t.isDark ? const Color(0xFF1E1E1E) : const Color(0xFFF7F7F8);
+    // Mode edit: teks putih (dark) / gelap (light) — konsisten dengan tema
+    // coding VS Code, plus gutter berisi line number.
+    final editorColor =
+        t.isDark ? const Color(0xFFFFFFFF) : const Color(0xFF3B3B3B);
+    final lineCount = c.editorController.text.split('\n').length;
     return Container(
       margin: const EdgeInsets.fromLTRB(14, 10, 14, 10),
       decoration: BoxDecoration(
         color: background,
         borderRadius: BorderRadius.circular(8),
       ),
-      child: TextField(
-        controller: c.editorController,
-        maxLines: null,
-        expands: true,
-        textAlignVertical: TextAlignVertical.top,
-        keyboardType: TextInputType.multiline,
-        style: GoogleFonts.firaCode(
-          fontSize: 12.5,
-          height: 1.55,
-          color: t.isDark ? const Color(0xFFE6E6E6) : const Color(0xFF3B3B3B),
-        ),
-        decoration: InputDecoration(
-          border: InputBorder.none,
-          isCollapsed: true,
-        ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _EditorLineNumbers(lineCount: lineCount, isDark: t.isDark),
+          Expanded(
+            child: TextField(
+              controller: c.editorController,
+              maxLines: null,
+              expands: true,
+              textAlignVertical: TextAlignVertical.top,
+              keyboardType: TextInputType.multiline,
+              style: GoogleFonts.firaCode(
+                fontSize: 12.5,
+                height: 1.55,
+                color: editorColor,
+              ),
+              decoration: InputDecoration(
+                border: InputBorder.none,
+                isCollapsed: true,
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -1342,5 +1355,39 @@ class _WorkspaceViewState extends State<WorkspaceView> {
       'conf': 'ini',
     };
     return map[ext] ?? ext;
+  }
+}
+
+/// Gutter berisi line number ala VS Code untuk editor kode.
+class _EditorLineNumbers extends StatelessWidget {
+  const _EditorLineNumbers({required this.lineCount, required this.isDark});
+
+  final int lineCount;
+  final bool isDark;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: 46,
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 12),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.end,
+        children: [
+          for (var i = 0; i < lineCount; i++)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 1.5),
+              child: Text(
+                '${i + 1}',
+                style: GoogleFonts.firaCode(
+                  fontSize: 12,
+                  height: 1.55,
+                  color: isDark ? const Color(0xFF8A8A8A) : const Color(0xFF8A8A8A),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
   }
 }

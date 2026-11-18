@@ -1401,8 +1401,6 @@ class SettingsView extends GetView<SettingsController> {
               color: isLow ? t.orange : null),
           kv('Available memory',
               '${device.availableRamGB.value.toStringAsFixed(1)} GB'),
-          kv('Recommended context', '${device.recommendedContextSize}'),
-          kv('Recommended max tokens', '${device.recommendedMaxTokens}'),
           if (soc != platform_info.SocFamily.unknown) ...[
             kv('Chipset', soc.displayName),
             kv('Recommended quant', soc.recommendedQuant,

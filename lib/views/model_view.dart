@@ -50,14 +50,10 @@ class ModelView extends GetView<ModelController> {
         actions: [
           Obx(() {
             final scope = controller.modelScope.value;
-            // Web: perilaku lama (Import tetap seperti sebelumnya).
-            // Desktop: tombol + Import hanya relevan untuk model lokal, jadi
-            // tidak lagi muncul di tab Model List.
-            if (kIsWeb) {
-              if (scope == 'online') return const SizedBox.shrink();
-            } else if (scope != 'local' && scope != 'browse') {
-              return const SizedBox.shrink();
-            }
+            // Import hanya relevan untuk tab Model List. Di web perilaku lama
+            // dipertahankan (tombol muncul di tab Model List); di desktop/tab
+            // Model List juga tampil. Tab My models & Browse sudah dihapus.
+            if (scope != 'models') return const SizedBox.shrink();
             return _TextAction(
               icon: Icons.add_rounded,
               label: 'Import',
@@ -125,14 +121,14 @@ class ModelView extends GetView<ModelController> {
             },
           ));
     }
+    // Desktop: tab yang disediakan = Cloud + Model List (My models & Browse
+    // lama dihapus; user cukup pakai Cloud / Model List).
     return Obx(() => AppSegmented<String>(
           items: const [
-            ('local', 'My models'),
-            ('browse', 'Browse'),
             ('online', 'Cloud'),
             ('models', 'Model List'),
           ],
-          selected: controller.modelScope.value,
+          selected: controller.modelScope.value == 'models' ? 'models' : 'online',
           onChanged: (value) {
             controller.modelScope.value = value;
             if (value == 'models') {

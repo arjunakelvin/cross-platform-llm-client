@@ -63,7 +63,8 @@ class UpdateService extends GetxService with WidgetsBindingObserver {
   String? _pendingInstallPath;
   bool _sheetOpen = false;
 
-  static bool get isSupported => !kIsWeb && Platform.isAndroid;
+  static bool get isSupported => !kIsWeb;
+  static bool get isAndroid => !kIsWeb && Platform.isAndroid;
 
   @override
   void onInit() {
@@ -75,7 +76,7 @@ class UpdateService extends GetxService with WidgetsBindingObserver {
     if (last != null) {
       lastCheck.value = DateTime.fromMillisecondsSinceEpoch(last);
     }
-    if (!isSupported) return;
+    if (!isAndroid) return;
     WidgetsBinding.instance.addObserver(this);
     unawaited(_start());
   }
@@ -129,30 +130,39 @@ class UpdateService extends GetxService with WidgetsBindingObserver {
       if (currentVersion.value.isEmpty) {
         currentVersion.value = (await PackageInfo.fromPlatform()).version;
       }
-      final res = await http.get(
-        Uri.parse(
-            'https://api.github.com/repos/${AppConstants.githubRepo}/releases/latest'),
-        headers: const {'Accept': 'application/vnd.github+json'},
-      ).timeout(const Duration(seconds: 15));
-      if (res.statusCode != 200) {
-        throw HttpException('GitHub returned ${res.statusCode}');
+      // Versi terbaru + link download per platform di-set dari dashboard admin.
+      // Tidak lagi mengandalkan GitHub releases.
+      AppRelease? update;
+      try {
+        final res = await http
+            .get(
+              Uri.parse('${AppConstants.webOrigin}/api/release'),
+              headers: const {'Accept': 'application/json'},
+            )
+            .timeout(const Duration(seconds: 15));
+        if (res.statusCode == 200) {
+          final release = _parseReleaseResponse(
+              jsonDecode(res.body) as Map<String, dynamic>);
+          if (release != null &&
+              compareVersions(release.version, currentVersion.value) > 0) {
+            update = release;
+          }
+        }
+      } catch (e) {
+        debugPrint('Could not fetch release info: $e');
       }
-      final release =
-          _parseRelease(jsonDecode(res.body) as Map<String, dynamic>);
       final now = DateTime.now();
       lastCheck.value = now;
       await _hive.setSetting(
           AppConstants.keyLastUpdateCheck, now.millisecondsSinceEpoch);
-
-      final newer = compareVersions(release.version, currentVersion.value) > 0;
-      availableUpdate.value = newer ? release : null;
+      availableUpdate.value = update;
       state.value = UpdateState.idle;
-      if (manual && !newer) {
+      if (manual && update == null) {
         showToast('You\'re up to date',
             'AI-Agent PiercingBlow ${currentVersion.value} is the latest version.',
             tone: ToastTone.success);
       }
-      return availableUpdate.value;
+      return update;
     } catch (e) {
       debugPrint('Update check failed: $e');
       state.value = UpdateState.idle;
@@ -165,33 +175,43 @@ class UpdateService extends GetxService with WidgetsBindingObserver {
     }
   }
 
-  AppRelease _parseRelease(Map<String, dynamic> json) {
-    final tag = (json['tag_name'] as String? ?? '').trim();
-    final assets = (json['assets'] as List? ?? [])
-        .cast<Map<String, dynamic>>()
-        .where((a) => (a['name'] as String? ?? '').endsWith('.apk'))
-        .toList();
-    Map<String, dynamic>? pick(String abi) =>
-        assets.firstWhereOrNull((a) => (a['name'] as String).contains(abi));
-    final asset = pick(_abiTag()) ?? pick('universal');
-    return AppRelease(
-      version: _normalize(tag),
-      name: (json['name'] as String?)?.trim().isNotEmpty == true
-          ? json['name'] as String
-          : 'AI-Agent PiercingBlow $tag',
-      notes: json['body'] as String? ?? '',
-      pageUrl: json['html_url'] as String? ?? '',
-      publishedAt: DateTime.tryParse(json['published_at'] as String? ?? ''),
-      apkName: asset?['name'] as String?,
-      apkUrl: asset?['browser_download_url'] as String?,
-      apkSize: (asset?['size'] as num?)?.toInt() ?? 0,
-    );
-  }
+  /// Mengambil info versi terbaru dari dashboard admin (`GET /api/release`).
+  ///
+  /// Admin mengatur versi (mis. "24.33.4") dan link download per platform —
+  /// tidak lagi mengandalkan GitHub releases.
+  AppRelease? _parseReleaseResponse(Map<String, dynamic> json) {
+    final version = (json['version'] as String? ?? '').trim();
+    if (version.isEmpty || version == '0.0.0') return null;
+    final windowsUrl = (json['windowsUrl'] as String? ?? '').trim();
+    final androidUrl = (json['androidUrl'] as String? ?? '').trim();
+    final iosUrl = (json['iosUrl'] as String? ?? '').trim();
+    final isAndroid = !kIsWeb && Platform.isAndroid;
+    final isIos = !kIsWeb && Platform.isIOS;
+    String pageUrl() {
+      if (isAndroid && androidUrl.isNotEmpty) return androidUrl;
+      if (isIos && iosUrl.isNotEmpty) return iosUrl;
+      if (windowsUrl.isNotEmpty) return windowsUrl;
+      if (androidUrl.isNotEmpty) return androidUrl;
+      return iosUrl;
+    }
 
-  static String _abiTag() {
-    // ABI detection relies on dart:ffi native device info, which is not
-    // available on web; the universal APK is the fallback asset.
-    return 'universal';
+    // Android bisa langsung download & install dari link APK di dashboard.
+    final apkUrl = isAndroid && androidUrl.isNotEmpty ? androidUrl : null;
+    final segments = Uri.tryParse(apkUrl ?? '')?.pathSegments ?? const <String>[];
+    final apkName = apkUrl == null
+        ? null
+        : (segments.isEmpty ? 'update.apk' : segments.last);
+
+    return AppRelease(
+      version: version,
+      name: 'AI-Agent PiercingBlow $version',
+      notes: (json['notes'] as String?) ?? '',
+      pageUrl: pageUrl(),
+      publishedAt: null,
+      apkName: apkName,
+      apkUrl: apkUrl,
+      apkSize: 0,
+    );
   }
 
   static String _normalize(String v) {
