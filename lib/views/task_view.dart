@@ -67,6 +67,7 @@ class TaskView extends GetView<TaskController> {
     if (controller.tasks.isEmpty) {
       return Center(
         child: SingleChildScrollView(
+          primary: false,
           child: EmptyState(
             icon: Icons.checklist_rounded,
             title: 'No tasks yet',
@@ -84,6 +85,7 @@ class TaskView extends GetView<TaskController> {
     }
 
     return ListView(
+      primary: false,
       padding: kPagePadding,
       children: [
         SectionHeader(
@@ -112,6 +114,7 @@ class TaskView extends GetView<TaskController> {
     return Column(children: [
       Expanded(
         child: ListView(
+          primary: false,
           padding: kPagePadding,
           children: [
             const SizedBox(height: 4),
@@ -387,6 +390,7 @@ class _StepRow extends StatelessWidget {
                   border: Border.all(color: t.hairline, width: 0.5),
                 ),
                 child: SingleChildScrollView(
+                  primary: false,
                   scrollDirection: Axis.horizontal,
                   padding:
                       const EdgeInsets.symmetric(horizontal: 10, vertical: 7),

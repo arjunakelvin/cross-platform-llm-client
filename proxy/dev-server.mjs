@@ -24,13 +24,55 @@ const { default: worker } = await import(pathToFileURL(workerCopy).href);
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../build/web');
 const port = Number(globalThis.process?.argv?.[2] || 8090);
 
+// KV dev persisten ke file supaya konfigurasi admin (server, model, tier,
+// Update & Download, dsb.) tidak hilang tiap restart dev-server.
+// Hapus `proxy/.dev-kv.json` untuk reset ke kondisi awal.
+const storePath = path.join(
+  path.dirname(fileURLToPath(import.meta.url)), '.dev-kv.json');
 const store = new Map();
+
+async function loadStore() {
+  try {
+    const raw = await readFile(storePath, 'utf8');
+    const entries = JSON.parse(raw);
+    if (!entries || typeof entries !== 'object') return;
+    for (const [key, entry] of Object.entries(entries)) {
+      if (!entry || typeof entry !== 'object') continue;
+      if (entry.expires && entry.expires < Date.now()) continue;
+      store.set(key, {
+        value: String(entry.value ?? ''),
+        expires: Number(entry.expires) || 0,
+      });
+    }
+  } catch (error) {
+    if (error?.code !== 'ENOENT') {
+      console.warn('[dev-server] gagal load KV:', error?.message || error);
+    }
+  }
+}
+
+let writeChain = Promise.resolve();
+function persistStore() {
+  const snapshot = {};
+  for (const [key, entry] of store) {
+    if (entry.expires && entry.expires < Date.now()) continue;
+    snapshot[key] = entry;
+  }
+  writeChain = writeChain.then(() =>
+    writeFile(storePath, JSON.stringify(snapshot, null, 2))
+      .catch((error) =>
+        console.warn('[dev-server] gagal simpan KV:', error?.message || error)));
+}
+
+await loadStore();
+
 const kv = {
   async get(key) {
     const entry = store.get(key);
     if (!entry) return null;
     if (entry.expires && entry.expires < Date.now()) {
       store.delete(key);
+      persistStore();
       return null;
     }
     return entry.value;
@@ -40,9 +82,11 @@ const kv = {
       value: String(value),
       expires: opts.expirationTtl ? Date.now() + opts.expirationTtl * 1000 : 0,
     });
+    persistStore();
   },
   async delete(key) {
     store.delete(key);
+    persistStore();
   },
   async list({ prefix } = {}) {
     const keys = [...store.keys()]
@@ -51,7 +95,9 @@ const kv = {
     return { keys, list_complete: true, cursor: '' };
   },
 };
-const env = { PB_KV: kv, ADMIN_KEY: 'dev-admin-key' };
+// Admin key lokal — bisa di-override lewat env DEV_ADMIN_KEY.
+const adminKey = process.env.DEV_ADMIN_KEY || 'dev-admin-key';
+const env = { PB_KV: kv, ADMIN_KEY: adminKey };
 
 const types = {
   '.html': 'text/html; charset=utf-8',
@@ -192,5 +238,6 @@ const server = createServer(async (req, res) => {
 
 server.listen(port, () => {
   console.log(`Dev server: http://localhost:${port}`);
-  console.log(`Admin dashboard: http://localhost:${port}/admin/ (key: dev-admin-key)`);
+  console.log(`Admin dashboard: http://localhost:${port}/admin/ (key: ${adminKey})`);
+  console.log(`KV tersimpan di ${storePath} (hapus file itu untuk reset)`);
 });

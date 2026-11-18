@@ -607,6 +607,7 @@ class AppChips<T> extends StatelessWidget {
   Widget build(BuildContext context) {
     final t = AppTokens.of(context);
     return SingleChildScrollView(
+      primary: false,
       scrollDirection: Axis.horizontal,
       child: Row(children: [
         for (final (value, label) in items) ...[
@@ -1008,6 +1009,7 @@ Future<T?> showAppSheet<T>(
             Flexible(
               child: scrollable
                   ? SingleChildScrollView(
+                    primary: false,
                       padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
                       child: content)
                   : Padding(

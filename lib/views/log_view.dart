@@ -86,6 +86,7 @@ class _LogViewState extends State<LogView> {
               final label = _filters.firstWhere((e) => e.$1 == f).$2;
               return Center(
                 child: SingleChildScrollView(
+                  primary: false,
                   child: EmptyState(
                     icon: Icons.check_rounded,
                     title: f == 'ALL'
@@ -100,6 +101,7 @@ class _LogViewState extends State<LogView> {
             }
 
             return ListView.separated(
+              primary: false,
               padding: const EdgeInsets.only(bottom: 24),
               itemCount: filtered.length,
               separatorBuilder: (_, __) => Padding(

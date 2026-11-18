@@ -537,6 +537,7 @@ class AccountInfoSheet extends StatelessWidget {
           bottom: MediaQuery.of(context).viewInsets.bottom,
         ),
         child: SingleChildScrollView(
+          primary: false,
           padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
           child: Obx(() {
             final user = discordService?.sessionUser.value;

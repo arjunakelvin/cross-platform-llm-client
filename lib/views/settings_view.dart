@@ -39,6 +39,7 @@ class SettingsView extends GetView<SettingsController> {
         final showDownloads =
             kIsWeb && Get.isRegistered<UpdateService>();
         return ListView(
+          primary: false,
           padding: kPagePadding,
           children: [
             const SectionHeader('General',
@@ -992,14 +993,13 @@ class SettingsView extends GetView<SettingsController> {
       clipBehavior: Clip.antiAlias,
       child: ConstrainedBox(
         constraints: BoxConstraints(maxHeight: maxHeight),
-        child: Scrollbar(
-          child: SingleChildScrollView(
-            padding: EdgeInsets.zero,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: rows,
-            ),
+        child: SingleChildScrollView(
+          primary: false,
+          padding: EdgeInsets.zero,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: rows,
           ),
         ),
       ),
@@ -1518,6 +1518,7 @@ class _SettingsPage extends StatelessWidget {
   }
 
   Widget _list(BuildContext context) => ListView(
+    primary: false,
         padding: kPagePadding,
         keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
         children: [const SizedBox(height: 8), builder(context)],

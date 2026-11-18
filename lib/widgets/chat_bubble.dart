@@ -11,19 +11,100 @@ import 'attachment_preview.dart';
 import 'chat_video_card.dart';
 import 'svg_card.dart';
 import 'image_viewer.dart';
-import 'thought_disclosure.dart';
 import '../core/haptics.dart';
 import '../utils/math_syntax.dart';
 import '../widgets/math_builder.dart';
 import '../widgets/code_block.dart';
 
-class ChatBubble extends StatelessWidget {
+class ChatBubble extends StatefulWidget {
   final ChatMessage message;
 
   const ChatBubble({super.key, required this.message});
 
   @override
+  State<ChatBubble> createState() => _ChatBubbleState();
+
+  /// Style jawaban (markdown) — dipakai juga oleh sheet lain (mis. Update
+  /// sheet & workspace view) dengan gaya yang sama.
+  static MarkdownStyleSheet answerStyle(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final color = Theme.of(context).colorScheme.onSurface;
+    final muted = Theme.of(context).hintColor;
+    final base = GoogleFonts.inter(
+        fontSize: 15.5, color: color, height: 1.6, letterSpacing: -0.1);
+    final codeBlockBg =
+        isDark ? const Color(0xFF161618) : const Color(0xFFF3F3F5);
+
+    return MarkdownStyleSheet.fromTheme(Theme.of(context)).copyWith(
+      p: base,
+      a: base.copyWith(
+        color: Theme.of(context).colorScheme.primary,
+        decoration: TextDecoration.underline,
+        decorationColor:
+            Theme.of(context).colorScheme.primary.withValues(alpha: 0.5),
+      ),
+      strong: base.copyWith(fontWeight: FontWeight.w600),
+      em: base.copyWith(fontStyle: FontStyle.italic),
+      listBullet: base,
+      code: GoogleFonts.firaCode(
+        fontSize: 13,
+        color: color,
+        backgroundColor: codeBlockBg,
+      ),
+      codeblockDecoration: const BoxDecoration(color: Colors.transparent),
+      codeblockPadding: EdgeInsets.zero,
+      h1: base.copyWith(fontSize: 22, fontWeight: FontWeight.w700, height: 1.3),
+      h2: base.copyWith(fontSize: 19, fontWeight: FontWeight.w700, height: 1.3),
+      h3: base.copyWith(
+          fontSize: 17, fontWeight: FontWeight.w600, height: 1.35),
+      pPadding: const EdgeInsets.only(bottom: 2),
+      blockquote: base.copyWith(color: muted),
+      blockquoteDecoration: BoxDecoration(
+        border: Border(
+          left: BorderSide(
+            color: isDark
+                ? Colors.white.withValues(alpha: 0.15)
+                : Colors.black.withValues(alpha: 0.15),
+            width: 3,
+          ),
+        ),
+      ),
+      blockquotePadding: const EdgeInsets.only(left: 14, top: 2, bottom: 2),
+    );
+  }
+}
+
+class _ChatBubbleState extends State<ChatBubble>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _ctrl;
+  late final Animation<double> _anim;
+
+  @override
+  void initState() {
+    super.initState();
+    _ctrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 450),
+    );
+    _anim = CurvedAnimation(parent: _ctrl, curve: Curves.easeOutCubic);
+    // Mulai setelah frame pertama selesai supaya opacity/translate tidak
+    // dipaint sebelum layout beres.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _ctrl.forward();
+    });
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  ChatMessage get message => widget.message;
+
+  @override
   Widget build(BuildContext context) {
+    final message = widget.message;
     final isUser = message.role == 'user';
     final isDark = Theme.of(context).brightness == Brightness.dark;
 
@@ -160,31 +241,23 @@ class ChatBubble extends StatelessWidget {
       if (message.imageGenDurationMs != null && message.imageGenDurationMs! > 0)
         _formatGenTime(message.imageGenDurationMs!),
     ];
-    return TweenAnimationBuilder<double>(
-      tween: Tween(begin: 0.0, end: 1.0),
-      duration: const Duration(milliseconds: 450),
-      curve: Curves.easeOutCubic,
-      builder: (context, value, child) => Opacity(
-        opacity: value,
+    return AnimatedBuilder(
+      animation: _anim,
+      builder: (context, child) => Opacity(
+        opacity: _anim.value,
         child: Transform.translate(
-          offset: Offset(0, 8 * (1 - value)),
+          offset: Offset(0, 8 * (1 - _anim.value)),
           child: child,
         ),
       ),
       child: Padding(
         padding: const EdgeInsets.fromLTRB(20, 10, 20, 4),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          if (thoughtParts.hasThought)
-            ThoughtDisclosure(
-              thought: thoughtParts.thought,
-              durationSeconds: message.thoughtDurationSeconds,
-              styleSheet: _thoughtMarkdownStyle(context),
-            ),
           if (answerContent.isNotEmpty) ...[
             MarkdownBody(
               data: answerContent,
               selectable: true,
-              styleSheet: answerStyle(context),
+              styleSheet: ChatBubble.answerStyle(context),
               extensionSet: piercingExtensionSet,
               onTapLink: (text, href, title) => openChatLink(context, href),
               builders: {
@@ -249,80 +322,6 @@ class ChatBubble extends StatelessWidget {
 
   /// Answer text style — shared with the streaming reply so text doesn't
   /// shift when generation finishes.
-  static MarkdownStyleSheet answerStyle(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final color = Theme.of(context).colorScheme.onSurface;
-    final muted = Theme.of(context).hintColor;
-    final base = GoogleFonts.inter(
-        fontSize: 15.5, color: color, height: 1.6, letterSpacing: -0.1);
-    final codeBlockBg =
-        isDark ? const Color(0xFF161618) : const Color(0xFFF3F3F5);
-
-    return MarkdownStyleSheet.fromTheme(Theme.of(context)).copyWith(
-      p: base,
-      a: base.copyWith(
-        color: Theme.of(context).colorScheme.primary,
-        decoration: TextDecoration.underline,
-        decorationColor:
-            Theme.of(context).colorScheme.primary.withValues(alpha: 0.5),
-      ),
-      strong: base.copyWith(fontWeight: FontWeight.w600),
-      em: base.copyWith(fontStyle: FontStyle.italic),
-      listBullet: base,
-      code: GoogleFonts.firaCode(
-        fontSize: 13,
-        color: color,
-        backgroundColor: codeBlockBg,
-      ),
-      codeblockDecoration: const BoxDecoration(color: Colors.transparent),
-      codeblockPadding: EdgeInsets.zero,
-      h1: base.copyWith(fontSize: 22, fontWeight: FontWeight.w700, height: 1.3),
-      h2: base.copyWith(fontSize: 19, fontWeight: FontWeight.w700, height: 1.3),
-      h3: base.copyWith(
-          fontSize: 17, fontWeight: FontWeight.w600, height: 1.35),
-      pPadding: const EdgeInsets.only(bottom: 2),
-      blockquote: base.copyWith(color: muted),
-      blockquoteDecoration: BoxDecoration(
-        border: Border(
-          left: BorderSide(
-            color: isDark
-                ? Colors.white.withValues(alpha: 0.15)
-                : Colors.black.withValues(alpha: 0.15),
-            width: 3,
-          ),
-        ),
-      ),
-      blockquotePadding: const EdgeInsets.only(left: 14, top: 2, bottom: 2),
-    );
-  }
-
-  MarkdownStyleSheet _thoughtMarkdownStyle(BuildContext context) {
-    final muted = Theme.of(context).hintColor;
-    final base = GoogleFonts.inter(fontSize: 13, color: muted, height: 1.4);
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-
-    return MarkdownStyleSheet.fromTheme(Theme.of(context)).copyWith(
-      p: base,
-      a: base.copyWith(
-        color: Theme.of(context).colorScheme.primary,
-        decoration: TextDecoration.underline,
-      ),
-      strong: base.copyWith(fontWeight: FontWeight.w600),
-      em: base.copyWith(fontStyle: FontStyle.italic),
-      listBullet: base,
-      code: GoogleFonts.firaCode(
-        fontSize: 11,
-        color: muted,
-        backgroundColor:
-            isDark ? const Color(0xFF2C2C2E) : const Color(0xFFE5E5EA),
-      ),
-      codeblockDecoration: BoxDecoration(
-        color: isDark ? const Color(0xFF2C2C2E) : const Color(0xFFE5E5EA),
-        borderRadius: BorderRadius.circular(10),
-      ),
-    );
-  }
-
   String _formatGenTime(int ms) {
     if (ms < 1000) return '${ms}ms';
     if (ms < 60000) return '${(ms / 1000).toStringAsFixed(1)}s';

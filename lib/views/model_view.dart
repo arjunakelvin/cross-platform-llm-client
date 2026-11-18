@@ -79,6 +79,7 @@ class ModelView extends GetView<ModelController> {
         child: Obx(() {
           final scope = controller.modelScope.value;
           return ListView(
+            primary: false,
             padding: const EdgeInsets.fromLTRB(16, 4, 16, 32),
             children: [
               _buildScopeToggle(context),
@@ -1760,6 +1761,7 @@ class ModelView extends GetView<ModelController> {
                 ),
                 clipBehavior: Clip.antiAlias,
                 child: ListView.separated(
+                  primary: false,
                   padding: EdgeInsets.zero,
                   itemCount: models.length,
                   separatorBuilder: (_, __) => Padding(
@@ -1857,6 +1859,7 @@ class ModelView extends GetView<ModelController> {
   ) {
     return const Center(
       child: SingleChildScrollView(
+        primary: false,
         child: EmptyState(
           icon: Icons.inbox_outlined,
           title: 'No models loaded',
@@ -2436,6 +2439,7 @@ class ModelView extends GetView<ModelController> {
       SizedBox(
         height: 172,
         child: ListView.separated(
+          primary: false,
           scrollDirection: Axis.horizontal,
           clipBehavior: Clip.none,
           itemCount: picks.length,

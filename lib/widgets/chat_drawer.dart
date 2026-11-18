@@ -269,6 +269,7 @@ class _ChatDrawerState extends State<ChatDrawer> {
 
             final groups = _group(all);
             return ListView(
+              primary: false,
               padding: const EdgeInsets.fromLTRB(10, 4, 10, 16),
               children: [
                 for (final g in groups) ...[

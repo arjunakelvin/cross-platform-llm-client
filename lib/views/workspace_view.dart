@@ -179,6 +179,7 @@ class _WorkspaceViewState extends State<WorkspaceView> {
     final t = AppTokens.of(context);
     return Center(
       child: SingleChildScrollView(
+        primary: false,
         padding: const EdgeInsets.all(24),
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 520),
@@ -411,6 +412,7 @@ class _WorkspaceViewState extends State<WorkspaceView> {
     final query = c.fileQuery.value.trim();
     if (query.isNotEmpty) {
       return ListView.builder(
+        primary: false,
         padding: const EdgeInsets.only(bottom: 10),
         itemCount: c.visibleFiles.length,
         itemBuilder: (_, index) =>
@@ -419,6 +421,7 @@ class _WorkspaceViewState extends State<WorkspaceView> {
     }
     final items = _buildTreeItems(c.visibleFiles);
     return ListView.builder(
+      primary: false,
       padding: const EdgeInsets.only(bottom: 10),
       itemCount: items.length,
       itemBuilder: (_, index) {
@@ -951,7 +954,9 @@ class _WorkspaceViewState extends State<WorkspaceView> {
             ),
             Expanded(
               child: SingleChildScrollView(
+                primary: false,
                 child: SingleChildScrollView(
+                  primary: false,
                   scrollDirection: Axis.horizontal,
                   child: Padding(
                     padding: const EdgeInsets.all(14),
@@ -1043,6 +1048,7 @@ class _WorkspaceViewState extends State<WorkspaceView> {
           child: Row(children: [
             Expanded(
               child: SingleChildScrollView(
+                primary: false,
                 scrollDirection: Axis.horizontal,
                 child: Row(children: [
                   for (final suggestion in suggestions) ...[
@@ -1444,6 +1450,7 @@ class _WorkspaceViewState extends State<WorkspaceView> {
       ),
       child: Column(mainAxisSize: MainAxisSize.min, children: [
         SingleChildScrollView(
+          primary: false,
           scrollDirection: Axis.horizontal,
           child: Row(children: [
             PillButton(

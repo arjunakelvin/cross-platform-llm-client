@@ -264,6 +264,7 @@ class _WorkspaceSidePanelState extends State<WorkspaceSidePanel> {
       child: SingleChildScrollView(
         controller: _codeScroll,
         child: SingleChildScrollView(
+          primary: false,
           scrollDirection: Axis.horizontal,
           child: Padding(
             padding: const EdgeInsets.all(10),
@@ -307,6 +308,7 @@ class _WorkspaceSidePanelState extends State<WorkspaceSidePanel> {
         child: files.isEmpty
             ? Center(child: Text('Tidak ada file.', style: t.small))
             : ListView.builder(
+              primary: false,
                 itemCount: files.length,
                 itemBuilder: (_, index) {
                   final file = files[index];

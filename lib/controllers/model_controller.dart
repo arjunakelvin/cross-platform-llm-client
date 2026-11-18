@@ -1620,6 +1620,7 @@ class ModelController extends GetxController {
                             borderRadius: BorderRadius.circular(12),
                           ),
                           child: SingleChildScrollView(
+                            primary: false,
                             child: SelectableText(
                               result,
                               style:

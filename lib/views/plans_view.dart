@@ -45,11 +45,20 @@ const _specialBorder = saleBlueDeep;
 class _PlansViewState extends State<PlansView> {
   late Future<List<PlanInfo>?> _plansFuture;
   late Future<List<PlanOrder>> _ordersFuture;
+  final ScrollController _creditScroll = ScrollController();
+  final ScrollController _ordersScroll = ScrollController();
 
   @override
   void initState() {
     super.initState();
     _reload();
+  }
+
+  @override
+  void dispose() {
+    _creditScroll.dispose();
+    _ordersScroll.dispose();
+    super.dispose();
   }
 
   void _reload() {
@@ -102,9 +111,10 @@ class _PlansViewState extends State<PlansView> {
                       snap.data == null;
 
                   return Scrollbar(
+                    controller: _creditScroll,
                     thumbVisibility: true,
                     child: ListView(
-                      primary: true,
+                      controller: _creditScroll,
                       padding: const EdgeInsets.fromLTRB(16, 2, 16, 12),
                       children: [
                         const SectionHeader('Credit pack',
@@ -147,9 +157,10 @@ class _PlansViewState extends State<PlansView> {
                   child: RefreshIndicator(
                     onRefresh: _refresh,
                     child: Scrollbar(
+                      controller: _ordersScroll,
                       thumbVisibility: true,
                       child: ListView(
-                        primary: true,
+                        controller: _ordersScroll,
                         padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
                         children: [_ordersSection(context)],
                       ),

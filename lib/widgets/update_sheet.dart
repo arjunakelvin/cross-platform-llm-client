@@ -59,6 +59,7 @@ class UpdateSheet extends StatelessWidget {
               borderRadius: BorderRadius.circular(14),
             ),
             child: SingleChildScrollView(
+              primary: false,
               padding: const EdgeInsets.symmetric(vertical: 8),
               child: MarkdownBody(
                 data: release.notes,

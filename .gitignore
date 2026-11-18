@@ -66,6 +66,7 @@ secrets/
 
 # Generated copies (dev harness) & large binaries
 proxy/.worker-dev.mjs
+proxy/.dev-kv.json
 tools/llama-server/
 
 # Folder server/ dipakai langsung di VPS (isi secretKey + servers.json) —

@@ -31,6 +31,7 @@ class HomeEmptyState extends StatelessWidget {
       final typing = View.of(context).viewInsets.bottom > 0;
       // Model up top, greeting centred, suggestions just above the composer.
       return SingleChildScrollView(
+        primary: false,
         padding: EdgeInsets.fromLTRB(hPad, 8, hPad, 8),
         child: ConstrainedBox(
           constraints: BoxConstraints(minHeight: box.maxHeight - 16),

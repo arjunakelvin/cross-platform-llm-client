@@ -48,6 +48,7 @@ class _ClusterViewState extends State<ClusterView> {
       body: Obx(() {
         final role = cluster.role;
         return ListView(
+          primary: false,
           padding: kPagePadding,
           children: [
             const SizedBox(height: 8),

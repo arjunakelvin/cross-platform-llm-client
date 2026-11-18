@@ -30,7 +30,6 @@ import '../widgets/chat_drawer.dart';
 import '../widgets/home_empty_state.dart';
 import '../widgets/workspace_side_panel.dart';
 import '../core/ui.dart';
-import '../widgets/thought_disclosure.dart';
 import '../core/haptics.dart';
 
 // ── Apple-style color helpers ──
@@ -606,11 +605,6 @@ class ChatView extends GetView<ChatController> {
             child: _typingHint(context, isDark, attachmentType: attType),
           )
         else ...[
-          if (parts.hasThought)
-            ThoughtDisclosure(
-                thought: parts.thought,
-                isThinking: parts.isThinking,
-                styleSheet: _thoughtMd(context, isDark)),
           if (_hasPrintable(answer))
             Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
               Expanded(
@@ -1344,21 +1338,6 @@ class ChatView extends GetView<ChatController> {
   // ── Markdown styles ──
   MarkdownStyleSheet _streamMd(BuildContext c, bool isDark) =>
       ChatBubble.answerStyle(c);
-
-  MarkdownStyleSheet _thoughtMd(BuildContext c, bool isDark) {
-    final muted = Theme.of(c).hintColor;
-    final base = GoogleFonts.inter(fontSize: 13, color: muted, height: 1.4);
-    final codeBg = isDark ? const Color(0xFF2C2C2E) : const Color(0xFFE5E5EA);
-    return MarkdownStyleSheet.fromTheme(Theme.of(c)).copyWith(
-        p: base,
-        strong: base.copyWith(fontWeight: FontWeight.w600),
-        em: base.copyWith(fontStyle: FontStyle.italic),
-        listBullet: base,
-        code: GoogleFonts.firaCode(
-            fontSize: 11, color: muted, backgroundColor: codeBg),
-        codeblockDecoration: BoxDecoration(
-            color: codeBg, borderRadius: BorderRadius.circular(10)));
-  }
 
   // ── Helpers ──
   String _cleanStream(String t) => t

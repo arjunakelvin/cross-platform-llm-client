@@ -194,6 +194,7 @@ class HomeView extends GetView<HomeController> {
         Expanded(child: Obx(() {
           final current = controller.currentTab.value;
           return ListView.builder(
+            primary: false,
             itemCount: _tabs.length,
             itemBuilder: (_, i) {
               final tab = _tabs[i];
