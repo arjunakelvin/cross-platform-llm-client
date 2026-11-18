@@ -1074,7 +1074,7 @@ class ModelView extends GetView<ModelController> {
                         const SizedBox(width: 8),
                         Expanded(
                           child: SizedBox(
-                            height: 26,
+                            height: 20,
                             child: _ModelCacheChart(hours: stat.hourly),
                           ),
                         ),
@@ -3167,9 +3167,13 @@ class _ModelCacheChart extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final t = AppTokens.of(context);
+    // Tinggi batang responsif: perangkat kecil (hp) -> bar lebih pendek;
+    // layar besar (laptop/desktop) -> sedikit lebih tinggi. Tidak memanjang
+    // tinggi baris list model.
+    final barHeight = _responsiveBarHeight(context);
     if (hours.isEmpty) {
       return Container(
-        height: 26,
+        height: barHeight,
         decoration: BoxDecoration(
           color: t.fill,
           borderRadius: BorderRadius.circular(4),
@@ -3188,7 +3192,7 @@ class _ModelCacheChart extends StatelessWidget {
                     '${bucket.hitRate.toStringAsFixed(0)}% cache | '
                     '${bucket.hits} hit / ${bucket.misses} miss',
                 child: SizedBox(
-                  height: 26,
+                  height: barHeight,
                   child: Align(
                     alignment: Alignment.bottomCenter,
                     child: FractionallySizedBox(
@@ -3213,6 +3217,14 @@ class _ModelCacheChart extends StatelessWidget {
           ),
       ],
     );
+  }
+
+  /// Tinggi batang chart responsif per lebar layar.
+  double _responsiveBarHeight(BuildContext context) {
+    final width = MediaQuery.of(context).size.width;
+    if (width < 420) return 12;
+    if (width < 760) return 15;
+    return 18;
   }
 
   /// Tinggi relatif: jam kosong = garis tipis, jam terpakai mengikuti hit rate.
