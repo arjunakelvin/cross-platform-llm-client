@@ -94,6 +94,14 @@ class ChatController extends GetxController {
   /// indikator "Searching the web" di chat.
   final isSearching = false.obs;
 
+  /// Buffer pre-directive — menahan token sampai bisa dipastikan apakah
+  /// model akan menjawab biasa atau memilih [[websearch: ...]].
+  String _preBuf = '';
+
+  /// True setelah dipastikan jawaban bukan directive → alirkan streaming
+  /// langsung ke streamingResponse.
+  bool _streamingConfirmed = false;
+
   final streamingResponse = ''.obs;
   final isStreaming = false.obs;
   final streamingAttachmentType = Rxn<String>();
@@ -612,6 +620,49 @@ class ChatController extends GetxController {
     }
   }
 
+  /// Callback token dari cloud model — menahan directive websearch agar
+  /// tidak bocor ke UI; tampilkan searching indicator jika terdeteksi.
+  void _handleCloudToken(String token, int generationId,
+      void Function() trackThoughtTiming) {
+    if (generationId != _generationSerial) return;
+    queueStatus.value = null;
+    if (_streamingConfirmed) {
+      streamingResponse.value += token;
+      trackThoughtTiming();
+      _scrollToBottom();
+      return;
+    }
+    _preBuf += token;
+    final trimmed = _preBuf.trimLeft();
+    final lower = trimmed.toLowerCase();
+    // Directive [[websearch: ...]] — tampilkan animasi searching, jangan
+    // teksnya mengalir ke streamingResponse. Setelah sendMessage selesai,
+    // jalur directive akan memanggil model lagi dengan konteks hasil pencarian.
+    if (lower.startsWith('[[websearch:')) {
+      isSearching.value = true;
+      streamingResponse.value = '';
+      _preBuf = '';
+      return;
+    }
+    // Awalan `[[` yang membutuhkan lebih banyak token untuk dipastikan.
+    if (lower.startsWith('[[') && '[[websearch:'.startsWith(lower)) {
+      return;
+    }
+    // Bukan directive → alirkan semua buffer + lanjutkan biasa.
+    streamingResponse.value += _preBuf;
+    _preBuf = '';
+    _streamingConfirmed = true;
+    trackThoughtTiming();
+    _scrollToBottom();
+  }
+
+  /// Reset buffer pre-directive sebelum request cloud dimulai.
+  void _resetCloudTokenBuffer() {
+    _preBuf = '';
+    _streamingConfirmed = false;
+    isSearching.value = false;
+  }
+
   Future<void> downloadLastBatch() async {
     if (lastBatchImagesBase64.isEmpty) return;
     try {
@@ -819,6 +870,7 @@ class ChatController extends GetxController {
 
     // Start generating
     final generationId = ++_generationSerial;
+    final generationStartedAt = DateTime.now();
     isLoading.value = true;
     isStreaming.value = true;
     streamingAttachmentType.value = (imagePath != null ||
@@ -1038,6 +1090,7 @@ class ChatController extends GetxController {
           {'role': 'system', 'content': systemPromptForSend},
           ...cloudHistory,
         ];
+        _resetCloudTokenBuffer();
         rawResponse = await cloud.sendMessage(
           messages: apiMessages,
           imageBase64: imgBase64, // already encoded before clearImage()
@@ -1054,9 +1107,7 @@ class ChatController extends GetxController {
             if (generationId != _generationSerial) return;
             // Token pertama berarti request sudah keluar dari antrean.
             queueStatus.value = null;
-            streamingResponse.value += token;
-            trackThoughtTiming();
-            _scrollToBottom();
+            _handleCloudToken(token, generationId, trackThoughtTiming);
           },
         );
         //
@@ -1289,6 +1340,8 @@ class ChatController extends GetxController {
         tokensPerSec: tps,
         thoughtDurationSeconds: thoughtDurationSeconds,
         imageGenDurationMs: genDurationMs,
+        responseDurationMs:
+            DateTime.now().difference(generationStartedAt).inMilliseconds,
         usedModel: chatModelDisplayName,
       );
       messages.add(aiMsg);

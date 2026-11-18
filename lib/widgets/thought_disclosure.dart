@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_markdown/flutter_markdown.dart';
@@ -36,7 +35,6 @@ class _ThoughtDisclosureState extends State<ThoughtDisclosure>
   int _liveSeconds = 0;
   late AnimationController _animController;
   late Animation<double> _expandAnimation;
-  late AnimationController _shimmerController;
 
   @override
   void initState() {
@@ -52,10 +50,6 @@ class _ThoughtDisclosureState extends State<ThoughtDisclosure>
       parent: _animController,
       curve: Curves.easeOutCubic,
     );
-    _shimmerController = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 2200),
-    )..repeat();
     _syncTimer();
   }
 
@@ -81,7 +75,6 @@ class _ThoughtDisclosureState extends State<ThoughtDisclosure>
   void dispose() {
     _timer?.cancel();
     _animController.dispose();
-    _shimmerController.dispose();
     super.dispose();
   }
 
@@ -108,77 +101,34 @@ class _ThoughtDisclosureState extends State<ThoughtDisclosure>
     }
   }
 
-  /// Label header bergaya Gemini: sparkle berkilau + teks shimmer.
+  /// Label header bergaya Gemini: sparkle + teks sederhana.
+  /// Sengaja tanpa ShaderMask/gradient — transisi thought → selesai harus
+  /// stabil, bukan pemicu crash.
   Widget _shimmerLabel(BuildContext context) {
     final seconds = widget.durationSeconds ?? _liveSeconds;
     final label = widget.isThinking
         ? (seconds > 0 ? 'Sedang berpikir… ${seconds}s' : 'Sedang berpikir…')
         : (seconds > 0 ? 'Dipertimbangkan · ${seconds} dtk' : 'Dipertimbangkan');
-
-    final base = GoogleFonts.inter(
-      fontSize: 13,
-      fontWeight: FontWeight.w600,
-      letterSpacing: -0.1,
-      height: 1.2,
-    );
-
+    final t = Theme.of(context);
+    final muted = t.hintColor;
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        //Sparkle Gemini: berputar perlahan + denyut, dengan gradien.
-        AnimatedBuilder(
-          animation: _shimmerController,
-          builder: (context, child) {
-            final t = _shimmerController.value;
-            final angle = t * 2 * math.pi;
-            final pulse = 1 + 0.15 * math.sin(t * 2 * math.pi);
-            return Transform.rotate(
-              angle: widget.isThinking ? angle : 0.0,
-              child: Transform.scale(
-                scale: widget.isThinking ? pulse : 1.0,
-                child: ShaderMask(
-                  shaderCallback: (bounds) => const LinearGradient(
-                    colors: [_geminiBlue, _geminiPurple, _geminiPink],
-                  ).createShader(bounds),
-                  child: const Icon(
-                    Icons.auto_awesome_rounded,
-                    size: 15,
-                    color: Colors.white,
-                  ),
-                ),
-              ),
-            );
-          },
+        Icon(
+          Icons.auto_awesome_rounded,
+          size: 14,
+          color: widget.isThinking ? _geminiBlue : muted,
         ),
         const SizedBox(width: 7),
-        AnimatedBuilder(
-          animation: _shimmerController,
-          builder: (context, child) {
-            final t = _shimmerController.value;
-            final gradient = LinearGradient(
-              colors: widget.isThinking
-                  ? const [
-                      _geminiBlue,
-                      _geminiPurple,
-                      _geminiPink,
-                      _geminiBlue,
-                    ]
-                  : [
-                      Theme.of(context).hintColor.withValues(alpha: 0.75),
-                      Theme.of(context).hintColor.withValues(alpha: 0.75),
-                    ],
-              stops: widget.isThinking ? [0.0, 0.4, 0.6, 1.0] : [0.0, 1.0],
-              begin: Alignment(-1 + 2 * t, 0),
-              end: Alignment(0.35 + 2 * t, 0),
-            );
-            return ShaderMask(
-              shaderCallback: (bounds) => gradient.createShader(bounds),
-              child: Text(
-                label,
-                style: base.copyWith(color: Colors.white),
-              ),
-            );
-          },
+        Text(
+          label,
+          style: GoogleFonts.inter(
+            fontSize: 13,
+            fontWeight: FontWeight.w600,
+            letterSpacing: -0.1,
+            height: 1.2,
+            color: muted,
+          ),
         ),
       ],
     );

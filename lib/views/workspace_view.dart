@@ -32,6 +32,9 @@ class _WorkspaceViewState extends State<WorkspaceView> {
   final ScrollController _chatScroll = ScrollController();
   final ScrollController _terminalScroll = ScrollController();
   final Set<String> _expandedEdits = <String>{};
+  /// Folder yang di-collapse (relatif dari root workspace). Default: semua
+  /// terbuka, jadi tree tampil penuh saat pertama dibuka.
+  final Set<String> _collapsedDirs = <String>{};
 
   String _pane = 'editor';
   bool _editing = false;
@@ -321,12 +324,7 @@ class _WorkspaceViewState extends State<WorkspaceView> {
                         ),
                       ),
                     )
-                  : ListView.builder(
-                      padding: const EdgeInsets.only(bottom: 10),
-                      itemCount: c.visibleFiles.length,
-                      itemBuilder: (_, index) =>
-                          _fileRow(context, c.visibleFiles[index]),
-                    ),
+                  : _filePaneBody(context),
         ),
         Container(height: 0.5, color: t.hairline),
         Padding(
@@ -384,6 +382,174 @@ class _WorkspaceViewState extends State<WorkspaceView> {
                       style: t.small.copyWith(fontSize: 10.5, color: t.faint)),
               ],
             ),
+          ),
+          IconButton(
+            tooltip: inContext
+                ? 'Hapus dari konteks AI'
+                : 'Selalu kirim file ini ke AI',
+            icon: Icon(
+              inContext
+                  ? Icons.bookmark_added_rounded
+                  : Icons.bookmark_add_outlined,
+              size: 16,
+              color: inContext ? t.accent : t.faint,
+            ),
+            onPressed: () => c.toggleContext(file.relativePath),
+            visualDensity: VisualDensity.compact,
+            padding: EdgeInsets.zero,
+            constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+          ),
+        ]),
+      ),
+    );
+  }
+
+  /// Body panel file: tree folder bersarang (expand/collapse) saat kosong;
+  /// list datar saat sedang search.
+  Widget _filePaneBody(BuildContext context) {
+    final t = AppTokens.of(context);
+    final query = c.fileQuery.value.trim();
+    if (query.isNotEmpty) {
+      return ListView.builder(
+        padding: const EdgeInsets.only(bottom: 10),
+        itemCount: c.visibleFiles.length,
+        itemBuilder: (_, index) =>
+            _fileRow(context, c.visibleFiles[index]),
+      );
+    }
+    final items = _buildTreeItems(c.visibleFiles);
+    return ListView.builder(
+      padding: const EdgeInsets.only(bottom: 10),
+      itemCount: items.length,
+      itemBuilder: (_, index) {
+        final item = items[index];
+        return item.file != null
+            ? _treeFileRow(context, item.file!, item.depth)
+            : _folderRow(context, item, t);
+      },
+    );
+  }
+
+  /// Flatten daftar file menjadi baris tree (folder dulu, lalu file, antre).
+  List<_TreeItem> _buildTreeItems(List<WorkspaceFile> files) {
+    final root = _TreeNode.root();
+    for (final file in files) {
+      if (file.directory.isEmpty) {
+        root.files.add(file);
+        continue;
+      }
+      final parts = file.directory.split('/');
+      var node = root;
+      for (final part in parts) {
+        final parent = node;
+        final path = parent.relPath.isEmpty
+            ? part
+            : '${parent.relPath}/$part';
+        node = node.dirs.putIfAbsent(part, () => _TreeNode(part, path));
+      }
+      node.files.add(file);
+    }
+    // Urut folder A-Z, lalu file A-Z.
+    final items = <_TreeItem>[];
+    void walk(_TreeNode node, int depth) {
+      final dirNames = node.dirs.keys.toList()..sort();
+      for (final name in dirNames) {
+        final child = node.dirs[name]!;
+        items.add(_TreeItem.folder(child.name, child.relPath, depth + 1,
+            _countTree(child)));
+        if (!_collapsedDirs.contains(child.relPath)) {
+          walk(child, depth + 1);
+        }
+      }
+      final dirFiles = [...node.files]
+        ..sort((a, b) =>
+            a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+      for (final file in dirFiles) {
+        items.add(_TreeItem.file(file, depth + 1));
+      }
+    }
+
+    walk(root, -1);
+    return items;
+  }
+
+  int _countTree(_TreeNode node) {
+    var count = node.files.length;
+    for (final child in node.dirs.values) {
+      count += _countTree(child);
+    }
+    return count;
+  }
+
+  Widget _folderRow(BuildContext context, _TreeItem item, AppTokens t) {
+    final relPath = item.folderPath ?? '';
+    final collapsed = _collapsedDirs.contains(relPath);
+    return InkWell(
+      onTap: () => setState(() {
+        if (collapsed) {
+          _collapsedDirs.remove(relPath);
+        } else {
+          _collapsedDirs.add(relPath);
+        }
+      }),
+      child: Container(
+        padding: EdgeInsets.only(
+            left: 10.0 + item.depth * 14, right: 8, top: 5, bottom: 5),
+        child: Row(children: [
+          Icon(
+            collapsed
+                ? Icons.chevron_right_rounded
+                : Icons.expand_more_rounded,
+            size: 16,
+            color: t.muted,
+          ),
+          const SizedBox(width: 2),
+          Icon(
+            collapsed ? Icons.folder_rounded : Icons.folder_open_rounded,
+            size: 15,
+            color: const Color(0xFFE3B341),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(item.name,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: t.body.copyWith(
+                    fontSize: 13, fontWeight: FontWeight.w600)),
+          ),
+          Text('${item.childCount}',
+              style: t.small.copyWith(fontSize: 10.5, color: t.faint)),
+        ]),
+      ),
+    );
+  }
+
+  Widget _treeFileRow(BuildContext context, WorkspaceFile file, int depth) {
+    final t = AppTokens.of(context);
+    final selected = c.activePath.value == file.relativePath;
+    final inContext = c.contextPaths.contains(file.relativePath);
+    return InkWell(
+      onTap: () => _openFile(file.relativePath),
+      child: Container(
+        color: selected ? t.accent.withValues(alpha: 0.10) : Colors.transparent,
+        padding: EdgeInsets.only(
+            left: 10.0 + depth * 14 + 16,
+            right: 6,
+            top: 6,
+            bottom: 6),
+        child: Row(children: [
+          Icon(_fileIcon(file),
+              size: 15, color: selected ? t.accent : t.muted),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(file.name,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: t.body.copyWith(
+                    fontSize: 12.5,
+                    fontWeight:
+                        selected ? FontWeight.w600 : FontWeight.w500,
+                    color: selected ? t.accent : t.text)),
           ),
           IconButton(
             tooltip: inContext
@@ -1561,4 +1727,34 @@ class _DiagnosticBanner extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Node internal untuk menyusun folder tree dari daftar file rata.
+class _TreeNode {
+  _TreeNode(this.name, this.relPath);
+
+  factory _TreeNode.root() => _TreeNode('', '');
+
+  final String name;
+  final String relPath;
+  final Map<String, _TreeNode> dirs = <String, _TreeNode>{};
+  final List<WorkspaceFile> files = <WorkspaceFile>[];
+}
+
+/// Satu baris yang ditampilkan di file pane (folder atau file).
+class _TreeItem {
+  const _TreeItem.folder(this.name, this.folderPath, this.depth, this.childCount)
+      : file = null;
+
+  _TreeItem.file(WorkspaceFile file, this.depth)
+      : name = file.name,
+        folderPath = null,
+        childCount = 0,
+        file = file;
+
+  final String name;
+  final String? folderPath;
+  final int depth;
+  final int childCount;
+  final WorkspaceFile? file;
 }

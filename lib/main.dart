@@ -56,6 +56,32 @@ void main() {
     final appLog = AppLogService();
     Get.put(appLog);
 
+    // ErrorWidget builder — kalau ada widget crash, tampilkan kotak error
+    // (bukan seluruh halaman blank) + detail dicatat ke log aplikasi.
+    ErrorWidget.builder = (FlutterErrorDetails details) {
+      appLog.error(
+        'Render error: ${details.exceptionAsString()}',
+        details: details.exception,
+      );
+      return const Center(
+        child: Padding(
+          padding: EdgeInsets.all(24),
+          child: Text(
+            'Sebuah widget gagal ditampilkan. Coba reload halaman.',
+            textAlign: TextAlign.center,
+            style: TextStyle(fontSize: 15),
+          ),
+        ),
+      );
+    };
+    FlutterError.onError = (details) {
+      appLog.error(
+        'Flutter error: ${details.exceptionAsString()}',
+        details: details.exception,
+      );
+      FlutterError.presentError(details);
+    };
+
     // Flush buffered prints
     for (final line in appLogBuffer) {
       appLog.info(line);

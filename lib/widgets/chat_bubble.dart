@@ -152,6 +152,9 @@ class ChatBubble extends StatelessWidget {
     final usedModel = message.usedModel?.trim() ?? '';
     final meta = <String>[
       if (usedModel.isNotEmpty) '• $usedModel',
+      if (message.responseDurationMs != null &&
+          message.responseDurationMs! > 0)
+        _formatDuration(message.responseDurationMs!),
       if (message.tokensPerSec != null && message.tokensPerSec! > 0)
         '${message.tokensPerSec!.toStringAsFixed(1)} tok/s',
       if (message.imageGenDurationMs != null && message.imageGenDurationMs! > 0)
@@ -322,6 +325,15 @@ class ChatBubble extends StatelessWidget {
 
   String _formatGenTime(int ms) {
     if (ms < 1000) return '${ms}ms';
+    if (ms < 60000) return '${(ms / 1000).toStringAsFixed(1)}s';
+    final m = ms ~/ 60000;
+    final s = (ms % 60000) ~/ 1000;
+    return s > 0 ? '${m}m ${s}s' : '${m}m';
+  }
+
+  /// Durasi jawaban (kirim → selesai), format ringkas: "3.2s" / "1m 5s".
+  String _formatDuration(int ms) {
+    if (ms < 1000) return '<1s';
     if (ms < 60000) return '${(ms / 1000).toStringAsFixed(1)}s';
     final m = ms ~/ 60000;
     final s = (ms % 60000) ~/ 1000;

@@ -19,6 +19,7 @@ class ChatMessage {
   final double? tokensPerSec;
   final int? thoughtDurationSeconds;
   final int? imageGenDurationMs; // Time taken to generate image locally
+  final int? responseDurationMs; // Durasi dari kirim → selesai dijawab (ms)
   final String? usedModel; // Model yang menjawab (untuk ditampilkan di footer)
   final String? pdfSource; // Teks penuh dokumen (isi PDF) — tidak ditampilkan
   final DateTime timestamp;
@@ -49,6 +50,7 @@ class ChatMessage {
     this.tokensPerSec,
     this.thoughtDurationSeconds,
     this.imageGenDurationMs,
+    this.responseDurationMs,
     this.usedModel,
     this.pdfSource,
     DateTime? timestamp,
@@ -71,6 +73,7 @@ class ChatMessage {
         'tokensPerSec': tokensPerSec,
         'thoughtDurationSeconds': thoughtDurationSeconds,
         'imageGenDurationMs': imageGenDurationMs,
+        'responseDurationMs': responseDurationMs,
         'usedModel': usedModel,
         'pdfSource': pdfSource,
         'videoBase64': videoBase64,
@@ -100,6 +103,9 @@ class ChatMessage {
             : null,
         imageGenDurationMs: map['imageGenDurationMs'] != null
             ? (map['imageGenDurationMs'] as num).toInt()
+            : null,
+        responseDurationMs: map['responseDurationMs'] != null
+            ? (map['responseDurationMs'] as num).toInt()
             : null,
         usedModel: (map['usedModel'] ?? '').toString().isEmpty
             ? null
