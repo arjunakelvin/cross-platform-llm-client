@@ -337,13 +337,24 @@ class DiscordService extends GetxService {
   ///
   /// OAuth Discord hanya bisa menyelesaikan redirect di web (butuh origin
   /// https), jadi aplikasi native mengarahkan user ke halaman login web.
+  /// Kita buka **Discord authorize URL** secara langsung: setelah user memberi
+  /// consent, Discord redirect ke `redirect_uri` milik kita
+  /// (`https://piercingblow.ai.id/auth/discord`) → web callback exchange →
+  /// session tersimpan. Jangan buka `webOrigin/?discord=login` mentah —
+  /// itu cuma masuk ke home dan tidak bisa login.
   Future<bool> openWebLogin() async {
     try {
+      final state = '${DateTime.now().millisecondsSinceEpoch.toRadixString(36)}'
+          '${Random().nextInt(0xFFFFFF).toRadixString(36)}';
+      final url = buildAuthorizeUrl(state);
       final ok = await launchUrl(
-        Uri.parse(webLoginUrl),
+        Uri.parse(url),
         mode: LaunchMode.externalApplication,
       );
-      _log('Discord web login opened: $ok ($webLoginUrl)');
+      if (ok) {
+        await _hive.setSetting(AppConstants.keyDiscordOAuthState, state);
+      }
+      _log('Discord web login opened: $ok ($url)');
       return ok;
     } catch (e) {
       _log('Could not open Discord web login', details: e, error: true);
