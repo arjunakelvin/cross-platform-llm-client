@@ -1,9 +1,10 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:privatelm/services/dashboard_config_service.dart';
 
-/// Aturan tagihan (sama dengan Worker):
-///   model berlabel FREE   → dipotong dari kuota TOKEN
-///   model berlabel PRO/VIP → dipotong dari KREDIT
+/// Aturan tagihan (sama dengan Worker, sesuai permintaan terbaru):
+///   ada harga di kolom mana pun (input/output, req/1M) → SELALU potong kredit,
+///   walau tier-nya FREE
+///   semua harga $0                                            → potong TOKEN
 /// Token & kredit tidak boleh tercampur.
 AdminModelInfo model({
   List<String> tiers = const ['free', 'pro', 'vip'],
@@ -25,13 +26,13 @@ AdminModelInfo model({
 
 void main() {
   group('label tier model menentukan dompet yang dipotong', () {
-    test('model berlabel FREE (ada harga) → potong token, bukan kredit', () {
+    test('model berlabel FREE (ada harga) → potong kredit, bukan token', () {
       final m = model(
         tiers: const ['free', 'pro', 'vip'],
         pricing: const {'inputPer1M': 0.5, 'outputPer1M': 1.5},
       );
-      expect(m.usesTokens, isTrue);
-      expect(m.usesCredits, isFalse);
+      expect(m.usesCredits, isTrue);
+      expect(m.usesTokens, isFalse);
     });
 
     test('model berlabel PRO/VIP (ada harga) → potong kredit, bukan token', () {
