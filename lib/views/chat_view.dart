@@ -64,6 +64,7 @@ class ChatView extends GetView<ChatController> {
               return _emptyState(context, isDark);
             }
             final streaming = controller.isStreaming.value;
+            final searching = controller.isSearching.value;
             final text = controller.streamingResponse.value;
             final n = controller.messages.length;
             return NotificationListener<ScrollUpdateNotification>(
@@ -80,10 +81,15 @@ class ChatView extends GetView<ChatController> {
               child: ListView.builder(
                 controller: controller.scrollController,
                 padding: const EdgeInsets.only(top: 8, bottom: 8),
-                itemCount: n + (streaming ? 1 : 0),
+                itemCount: n + (streaming || searching ? 1 : 0),
                 itemBuilder: (_, i) {
-                  if (i == n && streaming) {
-                    return _streamBubble(context, text, isDark);
+                  if (i == n) {
+                    if (streaming) {
+                      return _streamBubble(context, text, isDark);
+                    }
+                    if (searching) {
+                      return _searchingWebBubble(context, isDark);
+                    }
                   }
                   return ChatBubble(message: controller.messages[i]);
                 },
@@ -678,6 +684,37 @@ class ChatView extends GetView<ChatController> {
                   color: Theme.of(context).hintColor,
                   fontWeight: FontWeight.w400))),
     ]);
+  }
+
+  // ── Searching the web indicator ──
+  Widget _searchingWebBubble(BuildContext context, bool isDark) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(20, 10, 20, 4),
+      child: Row(children: [
+        _SearchingWebIcon(isDark: isDark),
+        const SizedBox(width: 10),
+        Flexible(
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+            decoration: BoxDecoration(
+              color: _aiBubble(context),
+              borderRadius: BorderRadius.circular(14),
+            ),
+            child: Row(mainAxisSize: MainAxisSize.min, children: [
+              _TypingDots(isDark: isDark),
+              const SizedBox(width: 10),
+              Flexible(
+                child: Text('Searching the web…',
+                    style: GoogleFonts.inter(
+                        fontSize: 12.5,
+                        color: Theme.of(context).hintColor,
+                        fontWeight: FontWeight.w500)),
+              ),
+            ]),
+          ),
+        ),
+      ]),
+    );
   }
 
   // ── Input Bar ──
@@ -2189,6 +2226,89 @@ class _TypingDotsState extends State<_TypingDots>
               }));
         });
   }
+}
+
+// ── Searching the web (globe sweep) ──
+class _SearchingWebIcon extends StatefulWidget {
+  final bool isDark;
+  const _SearchingWebIcon({required this.isDark});
+  @override
+  State<_SearchingWebIcon> createState() => _SearchingWebIconState();
+}
+
+class _SearchingWebIconState extends State<_SearchingWebIcon>
+    with SingleTickerProviderStateMixin {
+  late AnimationController _c;
+  @override
+  void initState() {
+    super.initState();
+    _c = AnimationController(
+        vsync: this, duration: const Duration(milliseconds: 1400))
+      ..repeat();
+  }
+
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final accent = _appleBlue(context);
+    return SizedBox(
+      width: 38,
+      height: 38,
+      child: AnimatedBuilder(
+        animation: _c,
+        builder: (_, __) {
+          final v = _c.value;
+          return Stack(alignment: Alignment.center, children: [
+            Transform.rotate(
+              angle: v * 6.28318530718,
+              child: SizedBox(
+                width: 34,
+                height: 34,
+                child: CustomPaint(
+                  painter: _SweepRingPainter(accent: accent),
+                ),
+              ),
+            ),
+            Container(
+              width: 22,
+              height: 22,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: accent.withValues(alpha: 0.16),
+              ),
+              child: Icon(Icons.travel_explore_rounded,
+                  size: 12, color: accent),
+            ),
+          ]);
+        },
+      ),
+    );
+  }
+}
+
+class _SweepRingPainter extends CustomPainter {
+  _SweepRingPainter({required this.accent});
+  final Color accent;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()
+      ..color = accent
+      ..strokeWidth = 2.4
+      ..style = PaintingStyle.stroke
+      ..strokeCap = StrokeCap.round;
+    final rect =
+        Rect.fromLTWH(1.2, 1.2, size.width - 2.4, size.height - 2.4);
+    canvas.drawArc(rect, -math.pi / 2, math.pi * 1.4, false, paint);
+  }
+
+  @override
+  bool shouldRepaint(covariant _SweepRingPainter oldDelegate) => true;
 }
 
 // ── Blinking Cursor ──

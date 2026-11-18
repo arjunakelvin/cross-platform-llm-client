@@ -247,11 +247,15 @@ class CloudService extends GetxService {
   double? lastGatewayCredits;
 
   /// Kecepatan token terakhir yang dilaporkan gateway (tok/s) dari event
+  /// Mode pemakaian gateway terakhir ('token' | 'credit' | 'rpm').
+  String? lastGatewayMode;
+
   /// usage stream. Dipakai untuk menampilkan kecepatan model aktif.
   double? lastGatewayTokensPerSec;
 
   /// Ringkasan pemakaian terakhir, contoh: "12 tokens · $0.0001".
   String get lastGatewayUsageLabel {
+    if (lastGatewayMode == 'rpm') return 'RPM kuota';
     final tokens = lastGatewayTokens;
     final credits = lastGatewayCredits;
     if (tokens == null && credits == null) return '';
@@ -349,6 +353,7 @@ class CloudService extends GetxService {
     lastGatewayTokens = null;
     lastGatewayCredits = null;
     lastGatewayTokensPerSec = null;
+    lastGatewayMode = null;
     if (!isConfigured) {
       return _provider == 'custom'
           ? 'ERROR: Custom API is not configured. Set the Base URL and pick '
@@ -1573,10 +1578,11 @@ class CloudService extends GetxService {
         // Event usage dari gateway (dikirim di akhir stream) supaya saldo
         // token/kredit bisa langsung turun di UI.
         if (data['piercingblow_usage'] == true) {
-          // Mode "credit" → token TIDAK ikut dipotong (kuota token tetap).
+          // Mode "credit"/"rpm" → token TIDAK ikut dipotong (kuota token tetap).
           // Mode "token"  → kredit tidak dipotong.
           final mode = (data['mode'] as String?)?.trim().toLowerCase();
-          final isCredit = mode == 'credit';
+          lastGatewayMode = mode;
+          final isCredit = mode == 'credit' || mode == 'rpm';
           final rawUsage = data['usage'];
           if (isCredit) {
             lastGatewayTokens = 0;

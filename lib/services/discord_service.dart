@@ -12,6 +12,8 @@ import '../core/api_origin.dart';
 import '../core/constants.dart';
 import 'admin_db_service.dart';
 import 'app_log_service.dart';
+import 'discord_loopback_io.dart'
+    if (dart.library.html) 'discord_loopback_stub.dart';
 import 'discord_oauth_stub.dart'
     if (dart.library.html) 'discord_oauth_web.dart' as dso;
 import 'hive_service.dart';
@@ -304,7 +306,10 @@ class DiscordService extends GetxService {
   }
 
   /// Builds the Discord authorize page URL for the given CSRF state.
-  String buildAuthorizeUrl(String state) {
+  String buildAuthorizeUrl(String state) =>
+      _buildAuthorizeUrl(state, redirectUri);
+
+  String _buildAuthorizeUrl(String state, String redirectUri) {
     final params = <String, String>{
       'client_id': clientId,
       'redirect_uri': redirectUri,
@@ -337,29 +342,67 @@ class DiscordService extends GetxService {
 
   /// Desktop: buka halaman login Discord di browser default.
   ///
-  /// OAuth Discord hanya bisa menyelesaikan redirect di web (butuh origin
-  /// https), jadi aplikasi native mengarahkan user ke halaman login web.
-  /// Kita buka **Discord authorize URL** secara langsung: setelah user memberi
-  /// consent, Discord redirect ke `redirect_uri` milik kita
-  /// (`https://piercingblow.ai.id/auth/discord`) → web callback exchange →
-  /// session tersimpan. Jangan buka `webOrigin/?discord=login` mentah —
-  /// itu cuma masuk ke home dan tidak bisa login.
+  /// Login Discord di desktop.
+  ///
+  /// Alur utama = **loopback OAuth**: browser diarahkan ke
+  /// `http://127.0.0.1:8318/auth/discord` (server bawaan aplikasi, harus
+  /// terdaftar sebagai redirect URI di Discord Developer Portal). Setelah
+  /// consent, aplikasi menangkap `code`, menukar token lewat worker, lalu
+  /// **menyimpan sesi di aplikasi** — bukan hanya di web.
+  ///
+  /// Jika port 8318 terpakai / loopback gagal, fallback ke alur https
+  /// (login di web; sesi tidak tersimpan di desktop).
   Future<bool> openWebLogin() async {
-    try {
-      // Config dimuat fire-and-forget di desktop — tunggu dulu supaya client
-      // ID & redirect URI terisi sebelum URL OAuth dibuka. Tanpa ini, URL
-      // dibangun dengan client_id kosong dan Discord menolaknya ("invalid…").
-      if (_clientId.value.isEmpty || _redirectUri.value.isEmpty) {
-        await loadServerConfig();
-      }
+    if (kIsWeb) return beginLogin();
+    // Pastikan config sudah dimuat (config dimuat fire-and-forget di desktop).
+    if (_clientId.value.isEmpty || !_enabled.value) {
+      await loadServerConfig();
       if (_clientId.value.isEmpty || !_enabled.value) {
         _log('Discord login dibatalkan: config belum siap '
             '(enabled=${_enabled.value}, clientIdkosong=${_clientId.value.isEmpty})');
         return false;
       }
-      final state = '${DateTime.now().millisecondsSinceEpoch.toRadixString(36)}'
-          '${Random().nextInt(0xFFFFFF).toRadixString(36)}';
-      final url = buildAuthorizeUrl(state);
+    }
+    final state = '${DateTime.now().millisecondsSinceEpoch.toRadixString(36)}'
+        '${Random().nextInt(0xFFFFFF).toRadixString(36)}';
+    final redirectUri =
+        'http://127.0.0.1:${DiscordLoopback.preferredPort}/auth/discord';
+
+    // 1) Bind server lokal DULU — kalau port terpakai, fallback ke alur web.
+    final started = await DiscordLoopback.start(state);
+    if (!started) return _openWebRedirectFlow(state);
+
+    // 2) Buka browser dengan redirect loopback.
+    final url = _buildAuthorizeUrl(state, redirectUri);
+    try {
+      final ok = await launchUrl(
+        Uri.parse(url),
+        mode: LaunchMode.externalApplication,
+      );
+      if (!ok) {
+        await DiscordLoopback.close();
+        return false;
+      }
+      // 3) Tunggu callback dari browser, lalu tukar code -> token.
+      final result = await DiscordLoopback.wait(
+        expectedState: state,
+        timeout: const Duration(minutes: 3),
+      );
+      if (result == null) return false;
+      final code = result['code'] ?? '';
+      if (code.isEmpty) return false;
+      return await _exchangeCode(code, redirectUri);
+    } catch (e) {
+      _log('Discord loopback login failed', details: e, error: true);
+      await DiscordLoopback.close();
+      return false;
+    }
+  }
+
+  /// Fallback: buka alur https (Discord → /auth/discord di web).
+  Future<bool> _openWebRedirectFlow(String state) async {
+    final url = _buildAuthorizeUrl(state, redirectUri);
+    try {
       final ok = await launchUrl(
         Uri.parse(url),
         mode: LaunchMode.externalApplication,
@@ -367,10 +410,39 @@ class DiscordService extends GetxService {
       if (ok) {
         await _hive.setSetting(AppConstants.keyDiscordOAuthState, state);
       }
-      _log('Discord web login opened: $ok ($url)');
       return ok;
     } catch (e) {
-      _log('Could not open Discord web login', details: e, error: true);
+      _log('Discord web login failed', details: e, error: true);
+      return false;
+    }
+  }
+
+  Future<bool> _exchangeCode(String code, String redirectUri) async {
+    try {
+      final res = await http.post(
+        Uri.parse('$_apiBase/auth/discord'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode({'code': code, 'redirectUri': redirectUri}),
+      ).timeout(const Duration(seconds: 20));
+      if (res.statusCode != 200) {
+        _log('Token exchange failed (HTTP ${res.statusCode})',
+            details: res.body);
+        return false;
+      }
+      final data = jsonDecode(res.body) as Map<String, dynamic>;
+      final token = (data['token'] ?? '').toString();
+      final userMap = data['user'];
+      final account = data['account'];
+      if (token.isEmpty || userMap is! Map) return false;
+      await _saveSession(
+        DiscordUser.fromMap(userMap),
+        token,
+        account is Map ? Map<String, dynamic>.from(account) : null,
+      );
+      unawaited(recomputeAccess());
+      return true;
+    } catch (e) {
+      _log('Token exchange error', details: e, error: true);
       return false;
     }
   }

@@ -22,6 +22,7 @@ import 'services/cloud_service.dart';
 import 'services/workspace_service.dart';
 import 'services/dashboard_config_service.dart';
 import 'services/plans_service.dart';
+import 'services/web_search_service.dart';
 import 'services/web_update_service.dart';
 import 'services/download_service.dart';
 import 'services/update_service.dart';
@@ -115,6 +116,7 @@ void main() {
     Get.put(DiscordService(), permanent: true);
 
     Get.put(InferenceService()); // Auto-start the AI server on desktop.
+    Get.put(WebSearchService(), permanent: true);
     if (!kIsWeb) {
       autoStartDesktopAI();
     }

@@ -20,6 +20,7 @@ import '../models/ai_model.dart';
 import '../models/chat_message.dart';
 import '../models/chat_session.dart';
 import '../services/discord_service.dart';
+import '../services/web_search_service.dart';
 import '../ffi/sd_ffi_bindings.dart'
     if (dart.library.html) '../ffi/sd_ffi_bindings_web.dart';
 import '../services/hive_service.dart';
@@ -89,6 +90,10 @@ class ChatController extends GetxController {
   final lastBatchImagesBase64 = <String>[].obs;
 
   // Real-time streaming state — the AI response as it's being generated
+  /// True saat aplikasi sedang mencari sumber di web — menampilkan
+  /// indikator "Searching the web" di chat.
+  final isSearching = false.obs;
+
   final streamingResponse = ''.obs;
   final isStreaming = false.obs;
   final streamingAttachmentType = Rxn<String>();
@@ -781,9 +786,10 @@ class ChatController extends GetxController {
 
     // Instruction khusus supaya model menulis isi dokumen, bukan menolak
     // karena merasa tidak bisa membuat berkas (aplikasi yang membuat PDF).
-    final systemPromptForSend = pdfRequested
+    final basePrompt = pdfRequested
         ? '${_effectiveSystemPrompt}\n\n${PdfIntent.systemInstruction}'
         : _effectiveSystemPrompt;
+    final systemPromptForSend = '$basePrompt\n\n$_webSearchInstruction';
 
     // Check token/credit depletion before generating
     if (kIsWeb) {
@@ -1053,6 +1059,59 @@ class ChatController extends GetxController {
             _scrollToBottom();
           },
         );
+        //
+        // Web search: kalau model menjawab dengan baris khusus
+        // `[[websearch: kueri]]`, aplikasi mencari sumber di web lalu
+        // memanggil model lagi dengan sumber tersebut.
+        final searchMatch = RegExp(
+          r'^\s*\[\[websearch:\s*(.+?)\s*\]\]\s*$',
+          multiLine: true,
+        ).firstMatch(rawResponse.trim());
+        if (searchMatch != null) {
+          final query = searchMatch.group(1)!.trim();
+          if (query.isNotEmpty) {
+            isSearching.value = true;
+            try {
+              final web = Get.isRegistered<WebSearchService>()
+                  ? Get.find<WebSearchService>()
+                  : null;
+              final results = web == null
+                  ? const <WebSearchResult>[]
+                  : await web.search(query, maxResults: 6);
+              if (results.isNotEmpty && web != null) {
+                final context = web.formatContext(query, results);
+                streamingResponse.value = '';
+                isStreaming.value = true;
+                rawResponse = await cloud.sendMessage(
+                  messages: [
+                    {
+                      'role': 'system',
+                      'content': '$systemPromptForSend\n\n$context',
+                    },
+                    ...cloudHistory,
+                    {'role': 'user', 'content': effectiveText},
+                  ],
+                  imageCapable: imageCapable,
+                  textCapable: textCapable,
+                  wantsImage: wantsImg,
+                  onQueue: (status) {
+                    if (generationId != _generationSerial) return;
+                    queueStatus.value = status.isWaiting ? status : null;
+                  },
+                  onToken: (token) {
+                    if (generationId != _generationSerial) return;
+                    queueStatus.value = null;
+                    streamingResponse.value += token;
+                    trackThoughtTiming();
+                    _scrollToBottom();
+                  },
+                );
+              }
+            } finally {
+              isSearching.value = false;
+            }
+          }
+        }
       }
 
       if (thoughtStartedAt != null && thoughtDurationSeconds == null) {
@@ -1691,6 +1750,17 @@ class ChatController extends GetxController {
     tick();
     _resetTimer = Timer.periodic(const Duration(seconds: 1), (_) => tick());
   }
+
+  /// Instruksi web search — hanya dipakai untuk mode cloud (model bisa
+  /// memilih melakukan pencarian web dengan membalas baris khusus).
+  String get _webSearchInstruction =>
+      'Hanya jika kamu membutuhkan data terkini dari web untuk menjawab '
+      'dengan benar dan akurat (mis. berita, cuaca, harga, versi/rilis '
+      'terbaru, jadwal, perubahan yang baru terjadi), balas HANYA dengan '
+      'satu baris:\n[[websearch: <kata pencarian>]]\n'
+      'Jika kamu bisa menjawab dari pengetahuanmu (termasuk matematika), '
+      'jawab seperti biasa tanpa baris tersebut. Jangan pakai baris tersebut '
+      'untuk hal yang tidak butuh data terkini dari web.';
 
   String get _effectiveSystemPrompt {
     final settings = Get.find<SettingsController>();

@@ -2226,10 +2226,15 @@ function dailyDateKey() {
 /// untuk semua model (diper-modeli pemakaiannya lewat key `modelId`).
 function effectiveRpmLimit(tier, overrides) {
   const tierKey = String(tier || '').trim().toLowerCase();
-  const n = Math.floor(Number((overrides && overrides[tierKey]) ||
-    DEFAULT_RPM_LIMITS[tierKey]) || 0);
-  return n > 0 ? n : Math.max(
-    0, Math.floor(Number(DEFAULT_RPM_LIMITS[tierKey]) || 0));
+  // Nilai 0 dari dashboard admin berarti RPM dimatikan untuk tier ini
+  // (dulu diam-diam kembali ke default tier).
+  const raw = overrides && overrides[tierKey];
+  if (raw !== undefined && raw !== null && String(raw).trim() !== '') {
+    const n = Math.floor(Number(raw) || 0);
+    return Math.max(0, n);
+  }
+  const n = Math.floor(Number(DEFAULT_RPM_LIMITS[tierKey]) || 0);
+  return n > 0 ? n : 0;
 }
 
 /// Batas RPM efektif dari config (tier free/vip/pro/guest).
@@ -2907,7 +2912,16 @@ async function handleAuth(request, env, pathname) {
       return jsonResponse(request, 400, { error: 'Missing OAuth code.' });
     }
     const origin = new URL(request.url).origin;
-    const redirectUri = config.discord.redirectUri || `${origin}/auth/discord`;
+    const defaultRedirectUri = config.discord.redirectUri || `${origin}/auth/discord`;
+    // Aplikasi desktop (native) memakai loopback OAuth (http://127.0.0.1:<port>/auth/discord)
+    // — diterima hanya bila mengikuti pola loopback; selain itu fallback ke redirect default.
+    const requestedRedirectUri =
+        (body.redirectUri ? String(body.redirectUri) : '').trim();
+    const loopbackRedirect = /^http:\/\/127\.0\.0\.1:\d+\/auth\/discord\/?$/
+        .test(requestedRedirectUri);
+    const redirectUri = loopbackRedirect
+        ? requestedRedirectUri.replace(/\/$/, '')
+        : defaultRedirectUri;
 
     // Server-side exchange: the client secret never reaches the browser.
     const tokenRes = await fetch('https://discord.com/api/oauth2/token', {
@@ -4665,6 +4679,102 @@ function isSelfHostedAi(serverConfig, modelConfig) {
   return !!(modelConfig && modelConfig.local);
 }
 
+/// Bersihkan tag HTML dan entity umum.
+function stripHtml(html) {
+  return String(html || '')
+    .replace(/<[^>]+>/g, '')
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&nbsp;/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/// Bing membungkus URL asli di parameter `u` (a1 + base64url).
+/// Kembalikan URL asli, atau URL apa adanya jika bukan wrapper Bing.
+function decodeBingUrl(u) {
+  try {
+    const parsed = new URL(u);
+    const uParam = parsed.searchParams.get('u');
+    if (uParam && uParam.length > 2) {
+      const b64 = uParam.slice(2).replace(/-/g, '+').replace(/_/g, '/');
+      const padded = b64 + '='.repeat((4 - (b64.length % 4)) % 4);
+      const decoded = atob(padded);
+      if (decoded.startsWith('http')) return decoded;
+    }
+    return /^https?:\/\//.test(u) ? u : '';
+  } catch (_) {
+    return /^https?:\/\//.test(u) ? u : '';
+  }
+}
+
+/// GET /api/search?q=... — hasil pencarian web dari Bing (HTML di-scrape).
+/// Hasil di-cache di KV 10 menit per query supaya tidak di-hammer hulu.
+async function handleSearch(request, env, url) {
+  const q = (url.searchParams.get('q') || '').trim().slice(0, 200);
+  if (!q) {
+    return jsonResponse(request, 400, { error: 'Missing query (q).' });
+  }
+  const cacheKey =
+    'websearch:' + q.toLowerCase().replace(/\s+/g, ' ').trim().slice(0, 160);
+  try {
+    const cached = await getJson(env.PB_KV, cacheKey, null);
+    if (cached && Array.isArray(cached.results)) {
+      return jsonResponse(request, 200, cached);
+    }
+  } catch (_) {
+    // KV gagal dibaca — lanjut fetch langsung.
+  }
+  try {
+    const res = await fetch(
+      'https://www.bing.com/search?setlang=en-US&q=' + encodeURIComponent(q),
+      {
+        headers: {
+          'User-Agent':
+            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
+          'Accept-Language': 'en-US,en;q=0.9,id;q=0.8',
+        },
+      },
+    );
+    if (!res.ok) {
+      return jsonResponse(request, 502, {
+        error: `Search upstream returned HTTP ${res.status}`,
+      });
+    }
+    const html = await res.text();
+    const results = [];
+    const blocks = html.split('<li class="b_algo"');
+    for (let i = 1; i < blocks.length && results.length < 6; i++) {
+      const block = blocks[i];
+      const linkMatch = block.match(/<h2><a[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a><\/h2>/);
+      if (!linkMatch) continue;
+      const decoded = decodeBingUrl(linkMatch[1].replaceAll('&amp;', '&'));
+      if (!decoded) continue;
+      const title = stripHtml(linkMatch[2]).slice(0, 200);
+      if (!title) continue;
+      const snippetMatch =
+        block.match(/<p class="b_lineclamp2[^"]*"[^>]*>([\s\S]*?)<\/p>/) ||
+        block.match(/<p[^>]*>([\s\S]*?)<\/p>/);
+      const snippet = snippetMatch ? stripHtml(snippetMatch[1]).slice(0, 400) : '';
+      results.push({ title, url: decoded, snippet });
+    }
+    const payload = { query: q, results };
+    try {
+      await env.PB_KV.put(cacheKey, JSON.stringify(payload), {
+        expirationTtl: 600,
+      });
+    } catch (_) {
+      // Cache gagal tidak fatal.
+    }
+    return jsonResponse(request, 200, payload);
+  } catch (error) {
+    return jsonResponse(request, 502, { error: `Search failed: ${error}` });
+  }
+}
+
 async function handleCorsProxy(request) {
   const url = new URL(request.url);
   const target = url.searchParams.get('url');
@@ -4766,6 +4876,7 @@ async function chargeUsage(env, account, options) {
   promptTokens = Math.floor(promptTokens * mediaMultiplier);
   completionTokens = Math.floor(completionTokens * mediaMultiplier);
   const totalTokens = promptTokens + completionTokens;
+  const mode = options.mode || (options.useCredits ? 'credit' : 'token');
   const useCredits = !!options.useCredits;
   const fresh = await getJson(
     env.PB_KV, `account:${account.id}`, account) || account;
@@ -4797,10 +4908,10 @@ async function chargeUsage(env, account, options) {
       // Hanya SATU yang terisi, sesuai mode pakai:
       //   mode token  → jumlah token
       //   mode credit → jumlah kredit
-      // Jadi kolom log tidak pernah mencampur token & kredit.
+      //   mode rpm    → tetap dipotong per harga (token/kredit), hanya label log
       tokens: useCredits ? 0 : totalTokens,
       credits: useCredits ? Math.round(credits * 1e8) / 1e8 : 0,
-      mode: useCredits ? 'credit' : 'token',
+      mode,
       timestamp: Date.now(),
     });
     if (logs.length > 200) logs.splice(0, logs.length - 200);
@@ -5528,12 +5639,12 @@ async function handleGateway(request, env, pathname) {
     // Check balance.
     //
     // Aturan tagihan (sama dengan dashboard & aplikasi):
-    //   - harga $0 (semua field 0)          → gratis, potong kuota token
-    //   - model FREE + ada harga            → potong kuota token
-    //   - model PRO/VIP + ada harga         → SELALU potong kredit
-    // Model PRO/VIP berharga TIDAK lagi turun ke mode token saat kredit habis:
-    // kalau saldo tidak cukup, request ditolak 402 supaya log dan tagihan tidak
-    // tercampur (dulu user diam-diam dipotong token padahal pakai model PRO).
+    //   - RPM aktif (jatah RPM tier > 0, tidak habis)  → request memakai RPM saja,
+    //     token/kredit TIDAK dipotong
+    //   - ada harga di kolom mana pun (input/output, req/1M) → SELALU potong kredit,
+    //     apa pun tier-nya (Free pun bisa dipotong kredit)
+    //   - semua $0                                     → potong kuota token
+    // Baris log mencatat `mode: rpm` / `credit` / `token` sesuai mode request.
     const pricing = modelConfig.pricing || {};
     const inputPerReq = Number(pricing.inputPerReq) || 0;
     const outputPerReq = Number(pricing.outputPerReq) || 0;
@@ -5541,7 +5652,10 @@ async function handleGateway(request, env, pathname) {
     const outputPer1M = Number(pricing.outputPer1M) || 0;
     const priced = inputPerReq > 0 || outputPerReq > 0 ||
       inputPer1M > 0 || outputPer1M > 0;
-    const useCredits = !isFreeModel && priced;
+    const useCredits = priced; // harga terisi di mana pun → kredit (Free pun)
+    // RPM tetap mengonsumsi jatah RPM, tetapi pemotongan token/kredit mengikuti
+    // harga (kredit kalau ada harga, token kalau semua $0).
+    const requestMode = rpmLimit > 0 ? 'rpm' : (useCredits ? 'credit' : 'token');
 
     if (useCredits) {
       // Biaya per request = flat satu panggilan (input + output /req).
@@ -5617,7 +5731,7 @@ async function handleGateway(request, env, pathname) {
         status: 503,
         ok: false,
         error: message,
-        mode: useCredits ? 'credit' : 'token',
+        mode: requestMode,
         rpmUsed: rpmInfo ? rpmInfo.used : undefined,
         rpmLimit: rpmInfo ? rpmInfo.limit : undefined,
         stream: body.stream === true,
@@ -5722,7 +5836,7 @@ async function handleGateway(request, env, pathname) {
         status: 502,
         ok: false,
         error: message,
-        mode: useCredits ? 'credit' : 'token',
+        mode: requestMode,
         rpmUsed: rpmInfo ? rpmInfo.used : undefined,
         rpmLimit: rpmInfo ? rpmInfo.limit : undefined,
         stream: body.stream === true,
@@ -5755,7 +5869,7 @@ async function handleGateway(request, env, pathname) {
         status: upstream.status,
         ok: false,
         error: message,
-        mode: useCredits ? 'credit' : 'token',
+        mode: requestMode,
         rpmUsed: rpmInfo ? rpmInfo.used : undefined,
         rpmLimit: rpmInfo ? rpmInfo.limit : undefined,
         stream: body.stream === true,
@@ -5853,6 +5967,7 @@ async function handleGateway(request, env, pathname) {
               promptTokens,
               completionTokens,
               useCredits,
+              mode: requestMode,
               mediaMultiplier: hasMediaContent(body.messages) ? 2 : 1,
             });
             credits = useCredits
@@ -5874,7 +5989,7 @@ async function handleGateway(request, env, pathname) {
             credits,
             status: upstream.status || 200,
             ok: true,
-            mode: useCredits ? 'credit' : 'token',
+            mode: requestMode,
             rpmUsed: rpmInfo ? rpmInfo.used : undefined,
             rpmLimit: rpmInfo ? rpmInfo.limit : undefined,
             stream: true,
@@ -5889,13 +6004,13 @@ async function handleGateway(request, env, pathname) {
                 'data: ' + JSON.stringify({
                   piercingblow_usage: true,
                   // Mode menentukan mana yang dipotong: token ATAU kredit.
-                  mode: useCredits ? 'credit' : 'token',
+                  mode: requestMode,
                   // Batas output yang dipakai gateway (dari context server).
                   maxTokens: tokenLimit.maxTokens,
                   // Kecepatan terkini server (tok/s) untuk model ini.
                   tokensPerSec,
                   // Mode credit → JANGAN kirim token (biar app tidak ikut
-                  // memotong kuota token). Mode token → tanpa kredit.
+                  // memotong kuota token). Mode token/rpm → tanpa kredit.
                   usage: useCredits
                     ? null
                     : {
@@ -5953,7 +6068,7 @@ async function handleGateway(request, env, pathname) {
           status: 502,
           ok: false,
           error: message,
-          mode: useCredits ? 'credit' : 'token',
+          mode: requestMode,
           rpmUsed: rpmInfo ? rpmInfo.used : undefined,
           rpmLimit: rpmInfo ? rpmInfo.limit : undefined,
         stream: body.stream === true,
@@ -5972,7 +6087,7 @@ async function handleGateway(request, env, pathname) {
           status: 502,
           ok: false,
           error: message,
-          mode: useCredits ? 'credit' : 'token',
+          mode: requestMode,
           rpmUsed: rpmInfo ? rpmInfo.used : undefined,
           rpmLimit: rpmInfo ? rpmInfo.limit : undefined,
         stream: body.stream === true,
@@ -6009,6 +6124,7 @@ async function handleGateway(request, env, pathname) {
       promptTokens,
       completionTokens,
       useCredits,
+      mode: requestMode,
       mediaMultiplier: hasMediaContent(body.messages) ? 2 : 1,
     });
     // Kredit terpakai = saldo sebelum - saldo sesudah (jangan dibalik).
@@ -6026,7 +6142,7 @@ async function handleGateway(request, env, pathname) {
       credits: creditsUsed,
       status: upstream.status || 200,
       ok: true,
-      mode: useCredits ? 'credit' : 'token',
+      mode: requestMode,
       rpmUsed: rpmInfo ? rpmInfo.used : undefined,
       rpmLimit: rpmInfo ? rpmInfo.limit : undefined,
       stream: false,
@@ -6042,7 +6158,7 @@ async function handleGateway(request, env, pathname) {
         // Mode token  → kredit tidak dipotong.
         'X-Token-Used': String(useCredits ? 0 : totalTokens),
         'X-Credit-Used': String(Math.round(creditsUsed * 1e8) / 1e8),
-        'X-Usage-Mode': useCredits ? 'credit' : 'token',
+        'X-Usage-Mode': requestMode,
         'X-Max-Tokens': String(tokenLimit.maxTokens),
       },
     });
@@ -6279,6 +6395,11 @@ export default {
           androidUrl: String(releaseCfg.releaseAndroidUrl || ''),
           iosUrl: String(releaseCfg.releaseIosUrl || ''),
         });
+      }
+      // GET /api/search?q=... — hasil pencarian web (Bing di-scrape server-side,
+      // tanpa API key). Dipakai "web search" di chat aplikasi.
+      if (pathname === '/api/search' && request.method === 'GET') {
+        return await handleSearch(request, env, new URL(request.url));
       }
       return textResponse(request, 404, 'Not found.');
     } catch (error) {

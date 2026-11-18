@@ -88,7 +88,7 @@ class MembershipPlanCard extends StatelessWidget {
         ? _freeGradient
         : (isVip ? _vipGradient : _proGradient);
     final tagLabel = isFree
-        ? (isLoggedIn ? 'FREE PLAN' : 'FREE Â· GUEST')
+        ? (isLoggedIn ? 'FREE PLAN' : 'FREE · GUEST')
         : (isVip ? 'VIP MEMBERSHIP' : 'PRO MEMBERSHIP');
     final planName = plan == null || plan!.name.trim().isEmpty
         ? (isFree ? 'Free' : '${effectiveTier.toUpperCase()} Membership')
@@ -191,7 +191,7 @@ class MembershipPlanCard extends StatelessWidget {
               ),
               Expanded(
                 child: _stat(
-                  value: isFree ? 'âˆž' : '$daysLeft',
+                  value: isFree ? '∞' : '$daysLeft',
                   label: isFree ? 'tanpa batas' : 'hari tersisa',
                 ),
               ),
@@ -223,8 +223,8 @@ class MembershipPlanCard extends StatelessWidget {
               Expanded(
                 child: Text(
                   remaining <= 0
-                      ? 'Kuota habis Â· reset otomatis saat kuota habis'
-                      : 'Sisa ${_fmtTokensShort(remaining)} token Â· '
+                      ? 'Kuota habis · reset otomatis saat kuota habis'
+                      : 'Sisa ${_fmtTokensShort(remaining)} token · '
                           '$usedPct% terpakai',
                   style: GoogleFonts.inter(
                       fontSize: 10.5,
@@ -244,7 +244,7 @@ class MembershipPlanCard extends StatelessWidget {
                 child: Text(
                   hasExpiry
                       ? (daysLeft <= 3
-                          ? 'Segera berakhir â€” aktif sampai '
+                          ? 'Segera berakhir — aktif sampai '
                               '${_fmtPlanDate(plan!.expiresAt)}'
                           : 'Aktif sampai ${_fmtPlanDate(plan!.expiresAt)}')
                       : 'Berlaku tanpa batas waktu',
@@ -782,10 +782,8 @@ class AccountInfoSheet extends StatelessWidget {
                             showToast(
                               'Login Discord lewat web',
                               opened
-                                  ? 'Browser dibuka. Di halaman web, ketuk ikon '
-                                      'akun di kanan atas lalu pilih Login '
-                                      'Discord. Setelah selesai, kembali ke '
-                                      'aplikasi dan salin API key dari Settings.'
+                                  ? 'Browser dibuka. Setelah selesai login, kembali ke aplikasi - '
+                                      'sesi Discord tersimpan otomatis.'
                                   : 'Gagal membuka halaman login Discord '
                                       '(aplikasi belum menerima konfigurasi '
                                       'dari server). Periksa koneksi internet '

@@ -100,13 +100,14 @@ class AdminModelInfo {
   }
 
   /// Mode tagihan model — sama dengan aturan Worker:
-  /// model berlabel **FREE** → kuota token, model **PRO/VIP** → kredit.
+  /// ada harga di kolom mana pun → SELALU potong kredit (walau tier Free);
+  /// semua $0 → potong kuota token.
   bool get usesCredits {
     final priced = inputPerReq > 0 ||
         outputPerReq > 0 ||
         inputPer1M > 0 ||
         outputPer1M > 0;
-    return !tierAccess.contains('free') && priced;
+    return priced;
   }
 
   bool get usesTokens => !usesCredits;

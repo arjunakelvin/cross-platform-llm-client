@@ -1009,11 +1009,11 @@ class ModelView extends GetView<ModelController> {
                       ],
                     ),
                   ],
-                  // Model bebas RPM tidak menampilkan sisa RPM sama sekali:
-                  // pemakaiannya dibayar lewat wallet (token untuk FREE,
-                  // kredit untuk VIP/PRO berharga), sama seperti model tanpa
-                  // kuota RPM lain di dashboard.
-                  if (model.rpmEnabled) ...[
+                  // Model bebas RPM (atau RPM dimatikan secara global oleh
+                  // admin untuk tier ini) tidak menampilkan sisa RPM sama sekali.
+                  if (model.rpmEnabled &&
+                      (quota == null ||
+                          quota.limitFor(model.modelId) > 0)) ...[
                     const SizedBox(height: 3),
                     Row(
                       children: [

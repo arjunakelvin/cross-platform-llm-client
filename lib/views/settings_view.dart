@@ -36,6 +36,8 @@ class SettingsView extends GetView<SettingsController> {
         final device = Get.find<DeviceInfoService>();
         final showUpdates =
             UpdateService.isSupported && Get.isRegistered<UpdateService>();
+        final showDownloads =
+            kIsWeb && Get.isRegistered<UpdateService>();
         return ListView(
           padding: kPagePadding,
           children: [
@@ -130,7 +132,7 @@ class SettingsView extends GetView<SettingsController> {
             const SectionHeader('About'),
             AppGroup(dividerIndent: 60, children: [
               if (showUpdates) _buildUpdatesRow(context),
-              if (kIsWeb) _buildDownloadsRow(context),
+              if (showDownloads) _buildDownloadsRow(context),
               _navRow(
                 context,
                 icon: Icons.smartphone_rounded,
@@ -927,7 +929,7 @@ class SettingsView extends GetView<SettingsController> {
                         // per model di dashboard → tampilkan potongan token
                         // atau kredit (mengikuti settingan dashboard).
                         if (event.rpmLimit > 0)
-                          'RPM ${event.rpmUsed}/${event.rpmLimit}',
+                          'RPM kuota ${event.rpmUsed}/${event.rpmLimit}',
                         if (event.tokens > 0)
                           '${_fmtThousands(event.promptTokens)}+'
                               '${_fmtThousands(event.completionTokens)} token',
@@ -939,7 +941,9 @@ class SettingsView extends GetView<SettingsController> {
                             event.ok)
                           event.mode == 'credit'
                               ? 'Kredit'
-                              : 'Token',
+                              : event.mode == 'rpm'
+                                  ? 'RPM kuota'
+                                  : 'Token',
                         if (!event.ok)
                           'status ${event.status}${event.error.isEmpty ? '' : ' · ${event.error}'}',
                       ].join(' · '),
@@ -1061,6 +1065,7 @@ class SettingsView extends GetView<SettingsController> {
   // ─── Download aplikasi (hanya web) — link di-set di dashboard admin ───
 
   Widget _buildDownloadsRow(BuildContext context) {
+    if (!Get.isRegistered<UpdateService>()) return const SizedBox.shrink();
     final updates = Get.find<UpdateService>();
     return Obx(() {
       final version = updates.adminReleaseVersion.value;
@@ -1079,6 +1084,14 @@ class SettingsView extends GetView<SettingsController> {
   }
 
   Widget _buildDownloadsGroup(BuildContext context) {
+    if (!Get.isRegistered<UpdateService>()) {
+      return AppGroup(dividerIndent: 60, children: const [
+        Padding(
+          padding: EdgeInsets.all(16),
+          child: Text('Layanan unduhan tidak tersedia.'),
+        ),
+      ]);
+    }
     final updates = Get.find<UpdateService>();
     final t = AppTokens.of(context);
     Future<void> open(String url) async {

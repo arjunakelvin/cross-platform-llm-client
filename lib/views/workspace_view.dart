@@ -11,6 +11,7 @@ import '../controllers/workspace_controller.dart';
 import '../core/ui.dart';
 import '../services/dashboard_config_service.dart';
 import '../models/workspace_models.dart';
+import '../services/code_diagnostics.dart';
 import '../utils/chat_links.dart';
 import '../utils/math_syntax.dart';
 import '../widgets/chat_bubble.dart';
@@ -478,7 +479,23 @@ class _WorkspaceViewState extends State<WorkspaceView> {
                 width: 1,
               ),
             ),
-            child: _editing ? _editorField(context) : _codeView(context, path),
+            child: Column(
+              children: [
+                Expanded(
+                  child: _editing
+                      ? _editorField(context)
+                      : _codeView(context, path),
+                ),
+                ValueListenableBuilder<TextEditingValue>(
+                  valueListenable: c.editorController,
+                  builder: (context, value, _) {
+                    final diags = diagnoseCode(
+                        value.text, c.activeLanguage.toLowerCase());
+                    return _DiagnosticBanner(diagnostics: diags);
+                  },
+                ),
+              ],
+            ),
           ),
         ),
       ],
@@ -529,32 +546,85 @@ class _WorkspaceViewState extends State<WorkspaceView> {
             ],
           ),
         ),
-        Obx(
-          () => DropdownButtonHideUnderline(
-            child: DropdownButton<String>(
-              value: c.codeModel.value.isEmpty ? null : c.codeModel.value,
-              isDense: true,
-              items: [
-                for (final model in
-                    Get.find<DashboardConfigService>().models)
-                  DropdownMenuItem<String>(
-                    value: model.modelId,
+        Obx(() {
+          final models = Get.find<DashboardConfigService>().models;
+          final selected = c.codeModel.value;
+          String labelFor(String id) {
+            for (final m in models) {
+              if (m.modelId == id && m.name.trim().isNotEmpty) return m.name;
+            }
+            return id;
+          }
+
+          final isDark = t.isDark;
+          const pillDark = Color(0xFF2B2D31);
+          const pillLight = Color(0xFFF0F0F1);
+          final pillBg = isDark ? pillDark : pillLight;
+          final textColor =
+              isDark ? const Color(0xFFCECECE) : const Color(0xFF4B4B4E);
+          final iconColor =
+              isDark ? const Color(0xFF8B949E) : const Color(0xFF7A7A7E);
+          return PopupMenuButton<String>(
+            tooltip: 'Model untuk aksi AI',
+            position: PopupMenuPosition.under,
+            color: isDark ? const Color(0xFF26282C) : const Color(0xFFF2F2F3),
+            shape: const RoundedRectangleBorder(
+                borderRadius: BorderRadius.all(Radius.circular(14))),
+            padding: EdgeInsets.zero,
+            offset: const Offset(0, 8),
+            itemBuilder: (context) => [
+              for (final model in models)
+                PopupMenuItem<String>(
+                  value: model.modelId,
+                  height: 42,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (selected == model.modelId) ...[
+                        Icon(Icons.check_rounded, size: 16, color: textColor),
+                        const SizedBox(width: 6),
+                      ] else
+                        const SizedBox(width: 22),
+                      Text(
+                        model.name.trim().isEmpty ? model.modelId : model.name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontSize: 12.5, color: textColor),
+                      ),
+                    ],
+                  ),
+                ),
+            ],
+            onSelected: (value) => c.setCodeModel(value),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+              decoration: BoxDecoration(
+                color: pillBg,
+                borderRadius: BorderRadius.circular(18),
+                border: Border.all(color: t.hairline, width: 0.5),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(Icons.smart_toy_rounded, size: 14, color: iconColor),
+                  const SizedBox(width: 6),
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 150),
                     child: Text(
-                      model.modelId,
+                      selected.isEmpty ? 'Model' : labelFor(selected),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style:
-                          t.small.copyWith(fontSize: 12, color: t.muted),
+                      style: TextStyle(
+                          fontSize: 12, color: textColor),
                     ),
                   ),
-              ],
-              onChanged: (value) => c.setCodeModel(value ?? ''),
-              hint: Text('Model',
-                  style: t.small.copyWith(fontSize: 12, color: t.faint)),
-              style: TextStyle(fontSize: 12, color: t.muted),
+                  const SizedBox(width: 4),
+                  Icon(Icons.expand_more_rounded, size: 16, color: iconColor),
+                ],
+              ),
             ),
-          ),
-        ),
+          );
+        }),
         const SizedBox(width: 6),
         IconButton(
           tooltip: 'Tampilkan kode di samping chat',
@@ -635,36 +705,53 @@ class _WorkspaceViewState extends State<WorkspaceView> {
     // coding VS Code, plus gutter berisi line number.
     final editorColor =
         t.isDark ? const Color(0xFFFFFFFF) : const Color(0xFF3B3B3B);
-    final lineCount = c.editorController.text.split('\n').length;
+    final language = c.activeLanguage.toLowerCase();
     return Container(
       margin: const EdgeInsets.fromLTRB(14, 10, 14, 10),
       decoration: BoxDecoration(
         color: background,
-        borderRadius: BorderRadius.circular(8),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: t.hairline, width: 0.5),
       ),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          _EditorLineNumbers(lineCount: lineCount, isDark: t.isDark),
-          Expanded(
-            child: TextField(
-              controller: c.editorController,
-              maxLines: null,
-              expands: true,
-              textAlignVertical: TextAlignVertical.top,
-              keyboardType: TextInputType.multiline,
-              style: GoogleFonts.firaCode(
-                fontSize: 12.5,
-                height: 1.55,
-                color: editorColor,
-              ),
-              decoration: InputDecoration(
-                border: InputBorder.none,
-                isCollapsed: true,
-              ),
-            ),
-          ),
-        ],
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(14),
+        child: ValueListenableBuilder<TextEditingValue>(
+          valueListenable: c.editorController,
+          builder: (context, value, _) {
+            final text = value.text;
+            final lineCount = text.isEmpty ? 1 : text.split('\n').length;
+            final diagnostics = diagnoseCode(text, language);
+            final errorLines =
+                diagnostics.map((d) => d.line).toSet();
+            return Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                _EditorLineNumbers(
+                    lineCount: lineCount,
+                    isDark: t.isDark,
+                    errorLines: errorLines),
+                Expanded(
+                  child: TextField(
+                    controller: c.editorController,
+                    maxLines: null,
+                    expands: true,
+                    textAlignVertical: TextAlignVertical.top,
+                    keyboardType: TextInputType.multiline,
+                    style: GoogleFonts.firaCode(
+                      fontSize: 12.5,
+                      height: 1.55,
+                      color: editorColor,
+                    ),
+                    decoration: const InputDecoration(
+                      border: InputBorder.none,
+                      isCollapsed: true,
+                    ),
+                  ),
+                ),
+              ],
+            );
+          },
+        ),
       ),
     );
   }
@@ -673,19 +760,48 @@ class _WorkspaceViewState extends State<WorkspaceView> {
     final t = AppTokens.of(context);
     final isDark = t.isDark;
     final code = c.prettyActiveContent();
-    return SingleChildScrollView(
-      child: SingleChildScrollView(
-        scrollDirection: Axis.horizontal,
-        child: Padding(
-          padding: const EdgeInsets.all(14),
-          child: HighlightView(
-            code,
-            language: _highlightLanguage(c.activeLanguage),
-            theme: isDark ? atomOneDarkTheme : atomOneLightTheme,
-            padding: EdgeInsets.zero,
-            textStyle:
-                GoogleFonts.firaCode(fontSize: 12.5, height: 1.55),
-          ),
+    final lineCount = code.isEmpty ? 1 : code.split('\n').length;
+    final language = c.activeLanguage.toLowerCase();
+    final background =
+        isDark ? const Color(0xFF1E1E1E) : const Color(0xFFF7F7F8);
+    return Container(
+      margin: const EdgeInsets.fromLTRB(14, 10, 14, 10),
+      decoration: BoxDecoration(
+        color: background,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: t.hairline, width: 0.5),
+      ),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(14),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            _EditorLineNumbers(
+              lineCount: lineCount,
+              isDark: isDark,
+              errorLines: diagnoseCode(code, language)
+                  .map((d) => d.line)
+                  .toSet(),
+            ),
+            Expanded(
+              child: SingleChildScrollView(
+                child: SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Padding(
+                    padding: const EdgeInsets.all(14),
+                    child: HighlightView(
+                      code,
+                      language: _highlightLanguage(c.activeLanguage),
+                      theme: isDark ? atomOneDarkTheme : atomOneLightTheme,
+                      padding: EdgeInsets.zero,
+                      textStyle:
+                          GoogleFonts.firaCode(fontSize: 12.5, height: 1.55),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
         ),
       ),
     );
@@ -1360,13 +1476,22 @@ class _WorkspaceViewState extends State<WorkspaceView> {
 
 /// Gutter berisi line number ala VS Code untuk editor kode.
 class _EditorLineNumbers extends StatelessWidget {
-  const _EditorLineNumbers({required this.lineCount, required this.isDark});
+  const _EditorLineNumbers({
+    required this.lineCount,
+    required this.isDark,
+    this.errorLines = const <int>{},
+  });
 
   final int lineCount;
   final bool isDark;
 
+  /// Nomor baris (1-based) yang bermasalah — ditampilkan merah.
+  final Set<int> errorLines;
+
   @override
   Widget build(BuildContext context) {
+    final errorColor = isDark ? const Color(0xFFFF453A) : const Color(0xFFE5342B);
+    final muted = isDark ? const Color(0xFF8A8A8A) : const Color(0xFF8A8A8A);
     return Container(
       width: 46,
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 12),
@@ -1382,10 +1507,56 @@ class _EditorLineNumbers extends StatelessWidget {
                 style: GoogleFonts.firaCode(
                   fontSize: 12,
                   height: 1.55,
-                  color: isDark ? const Color(0xFF8A8A8A) : const Color(0xFF8A8A8A),
+                  color: errorLines.contains(i + 1) ? errorColor : muted,
+                  fontWeight:
+                      errorLines.contains(i + 1) ? FontWeight.w700 : null,
                 ),
               ),
             ),
+        ],
+      ),
+    );
+  }
+}
+
+
+/// Banner diagnosa sintaks di bawah editor / preview.
+class _DiagnosticBanner extends StatelessWidget {
+  const _DiagnosticBanner({required this.diagnostics});
+
+  final List<Diagnostic> diagnostics;
+
+  @override
+  Widget build(BuildContext context) {
+    if (diagnostics.isEmpty) return const SizedBox.shrink();
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final t = AppTokens.of(context);
+    final first = diagnostics.first;
+    return Container(
+      width: double.infinity,
+      margin: const EdgeInsets.fromLTRB(14, 0, 14, 8),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      decoration: BoxDecoration(
+        color: isDark ? const Color(0xFF3A2E22) : const Color(0xFFFFF4E0),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(
+            color: t.orange.withValues(alpha: 0.35), width: 0.5),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(Icons.warning_amber_rounded, size: 15, color: t.orange),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              '${diagnostics.length} peringatan: baris ${first.line} — ${first.message}'
+              '${diagnostics.length > 1 ? ' (+${diagnostics.length - 1} lainnya)' : ''}',
+              style: t.small.copyWith(
+                fontSize: 11.5,
+                color: isDark ? const Color(0xFFE6C07B) : const Color(0xFF7A5200),
+              ),
+            ),
+          ),
         ],
       ),
     );
