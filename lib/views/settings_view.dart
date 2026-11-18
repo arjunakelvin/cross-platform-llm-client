@@ -874,72 +874,130 @@ class SettingsView extends GetView<SettingsController> {
         ]),
         const SectionHeader('Model paling dipakai',
             padding: EdgeInsets.fromLTRB(4, 8, 4, 8)),
-        AppGroup(
-          dividerIndent: 16,
-          children: [
-            if (stats.models.isEmpty)
-              Padding(
-                padding: const EdgeInsets.all(16),
-                child: Text('Belum ada model yang dipakai.',
-                    style: t.small.copyWith(color: t.muted)),
-              )
-            else
-              for (final model in stats.models)
-                AppRow(
-                  icon: Icons.smart_toy_outlined,
-                  title: model.name,
-                  subtitle: '${_fmtThousands(model.requests)} request · '
-                      '${_fmtThousands(model.tokens)} token · '
-                      '${_fmtCredits(model.credits)} kredit'
-                      '${model.errors > 0 ? ' · ${model.errors} error' : ''}',
-                  trailing: model.errors > 0
-                      ? AppTag('${model.errors} err', color: t.red)
-                      : null,
-                ),
-          ],
+        _usageScrollGroup(
+          context,
+          stats.models.isEmpty
+              ? [
+                  Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: Text('Belum ada model yang dipakai.',
+                        style: t.small.copyWith(color: t.muted)),
+                  )
+                ]
+              : [
+                  for (final model in stats.models)
+                    AppRow(
+                      icon: Icons.smart_toy_outlined,
+                      title: model.name,
+                      subtitle:
+                          '${_fmtThousands(model.requests)} request · '
+                          '${_fmtThousands(model.tokens)} token · '
+                          '${_fmtCredits(model.credits)} kredit'
+                          '${model.errors > 0 ? ' · ${model.errors} error' : ''}',
+                      trailing: model.errors > 0
+                          ? AppTag('${model.errors} err', color: t.red)
+                          : null,
+                    ),
+                ],
+          maxHeight: 260,
         ),
         const SectionHeader('Log terakhir',
             padding: EdgeInsets.fromLTRB(4, 8, 4, 8)),
-        AppGroup(
-          dividerIndent: 16,
-          children: [
-            if (stats.events.isEmpty)
-              Padding(
-                padding: const EdgeInsets.all(16),
-                child: Text('Belum ada request tercatat.',
-                    style: t.small.copyWith(color: t.muted)),
-              )
-            else
-              for (final event in stats.events.take(30))
-                AppRow(
-                  icon: event.ok
-                      ? Icons.check_circle_outline_rounded
-                      : Icons.error_outline_rounded,
-                  title: event.modelName,
-                  subtitle: [
-                    _fmtTime(event.time),
-                    if (event.tokens > 0)
-                      '${_fmtThousands(event.promptTokens)}+'
-                          '${_fmtThousands(event.completionTokens)} token',
-                    if (event.credits > 0)
-                      '${_fmtCredits(event.credits)} kredit',
-                    if (!event.ok)
-                      'status ${event.status}${event.error.isEmpty ? '' : ' · ${event.error}'}',
-                  ].join(' · '),
-                ),
-          ],
+        _usageScrollGroup(
+          context,
+          stats.events.isEmpty
+              ? [
+                  Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: Text('Belum ada request tercatat.',
+                        style: t.small.copyWith(color: t.muted)),
+                  )
+                ]
+              : [
+                  for (final event in stats.events.take(30))
+                    AppRow(
+                      icon: event.ok
+                          ? Icons.check_circle_outline_rounded
+                          : Icons.error_outline_rounded,
+                      title: event.modelName,
+                      subtitle: [
+                        _fmtTime(event.time),
+                        // RPM aktif → tampilkan nilai RPM-nya; RPM dimatikan
+                        // per model di dashboard → tampilkan potongan token
+                        // atau kredit (mengikuti settingan dashboard).
+                        if (event.rpmLimit > 0)
+                          'RPM ${event.rpmUsed}/${event.rpmLimit}',
+                        if (event.tokens > 0)
+                          '${_fmtThousands(event.promptTokens)}+'
+                              '${_fmtThousands(event.completionTokens)} token',
+                        if (event.credits > 0)
+                          '${_fmtCredits(event.credits)} kredit',
+                        if (event.rpmLimit == 0 &&
+                            event.tokens == 0 &&
+                            event.credits == 0 &&
+                            event.ok)
+                          event.mode == 'credit'
+                              ? 'Kredit'
+                              : 'Token',
+                        if (!event.ok)
+                          'status ${event.status}${event.error.isEmpty ? '' : ' · ${event.error}'}',
+                      ].join(' · '),
+                    ),
+                ],
+          maxHeight: 330,
         ),
         const SizedBox(height: 8),
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 4),
           child: Text(
             'Log disimpan maksimal 60 request terakhir dan 30 hari terakhir. '
+            'RPM x/y = RPM terpakai dari jatah model (beban RPM); kalau RPM '
+            'dimatikan per model di dashboard admin, yang terpotong adalah '
+            'token / kredit sesuai settingan dashboard. '
             'Pemakaian dihitung dari gateway (semua perangkat).',
             style: t.small.copyWith(color: t.muted),
           ),
         ),
         const SizedBox(height: 12),
       ],
+    );
+  }
+
+  /// Grup daftar dengan tinggi maksimum — konten di-scroll di dalam kartu
+  /// supaya halaman tidak memanjang ke bawah (Model paling dipakai / Log).
+  Widget _usageScrollGroup(BuildContext context, List<Widget> items,
+      {double maxHeight = 300}) {
+    final t = AppTokens.of(context);
+    final rows = <Widget>[];
+    for (var i = 0; i < items.length; i++) {
+      if (i > 0) {
+        rows.add(Padding(
+          padding: const EdgeInsets.only(left: 16),
+          child: Container(height: 0.5, color: t.hairline),
+        ));
+      }
+      rows.add(items[i]);
+    }
+    return Container(
+      decoration: BoxDecoration(
+        color: t.surface,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: t.hairline, width: 0.5),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: ConstrainedBox(
+        constraints: BoxConstraints(maxHeight: maxHeight),
+        child: Scrollbar(
+          child: SingleChildScrollView(
+            padding: EdgeInsets.zero,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: rows,
+            ),
+          ),
+        ),
+      ),
     );
   }
 

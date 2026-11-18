@@ -916,6 +916,8 @@ async function recordAccountUsage(env, account, sample = {}) {
       credits: roundCredits(credits),
       error,
       durationMs: Math.max(0, Math.floor(Number(sample.durationMs) || 0)),
+      rpmLimit: Math.max(0, Math.floor(Number(sample.rpmLimit) || 0)),
+      rpmUsed: Math.max(0, Math.floor(Number(sample.rpmUsed) || 0)),
     });
     data.events = events.slice(0, ACCOUNT_USAGE_MAX_EVENTS);
     data.updatedAt = at;
@@ -5280,9 +5282,11 @@ async function handleGateway(request, env, pathname) {
     const rpmLimit = rpmSuppressed ? 0 : accountRpmLimit(config, account);
     const rpmModelId = String((modelConfig && modelConfig.modelId) || wantedModel || '');
     let rpmExceeded = false;
+    let rpmInfo = null; // { used, limit } — ikut dicatat di log pemakaian
     if (rpmLimit > 0) {
       const rpm = await rpmState(env, account.id, config);
       const rpmUsed = Math.max(0, Math.floor(Number(rpm.models[rpmModelId]) || 0));
+      rpmInfo = { used: rpmUsed, limit: rpmLimit };
       if (rpmUsed >= rpmLimit) {
         rpmExceeded = true;
         const period = rpmPeriodState(config);
@@ -5300,7 +5304,9 @@ async function handleGateway(request, env, pathname) {
           ok: false,
           error: message,
           mode: '',
-          stream: body.stream === true,
+          rpmUsed: rpmInfo ? rpmInfo.used : undefined,
+          rpmLimit: rpmInfo ? rpmInfo.limit : undefined,
+        stream: body.stream === true,
         });
         return jsonResponse(request, 429, {
           error: message,
@@ -5350,7 +5356,9 @@ async function handleGateway(request, env, pathname) {
           ok: false,
           error: message,
           mode: 'credit',
-          stream: body.stream === true,
+          rpmUsed: rpmInfo ? rpmInfo.used : undefined,
+          rpmLimit: rpmInfo ? rpmInfo.limit : undefined,
+        stream: body.stream === true,
         });
         return jsonResponse(request, 402, {
           error: message,
@@ -5376,7 +5384,9 @@ async function handleGateway(request, env, pathname) {
           ok: false,
           error: message,
           mode: 'token',
-          stream: body.stream === true,
+          rpmUsed: rpmInfo ? rpmInfo.used : undefined,
+          rpmLimit: rpmInfo ? rpmInfo.limit : undefined,
+        stream: body.stream === true,
         });
         return jsonResponse(request, 402, {
           error: message,
@@ -5405,6 +5415,8 @@ async function handleGateway(request, env, pathname) {
         ok: false,
         error: message,
         mode: useCredits ? 'credit' : 'token',
+        rpmUsed: rpmInfo ? rpmInfo.used : undefined,
+        rpmLimit: rpmInfo ? rpmInfo.limit : undefined,
         stream: body.stream === true,
       });
       return jsonResponse(request, 503, {
@@ -5488,6 +5500,10 @@ async function handleGateway(request, env, pathname) {
       // Hitung pemakaian RPM per model tepat sebelum panggilan upstream.
       if (rpmLimit > 0 && !rpmExceeded) {
         await bumpRpm(env, account.id, rpmModelId, config);
+        // Request ini memakai satu slot RPM → catat pemakaian SESUDAH bump.
+        rpmInfo = rpmInfo
+          ? { used: rpmInfo.used + 1, limit: rpmInfo.limit }
+          : null;
       }
       upstream = await fetch(targetUrl, {
         method: 'POST',
@@ -5504,6 +5520,8 @@ async function handleGateway(request, env, pathname) {
         ok: false,
         error: message,
         mode: useCredits ? 'credit' : 'token',
+        rpmUsed: rpmInfo ? rpmInfo.used : undefined,
+        rpmLimit: rpmInfo ? rpmInfo.limit : undefined,
         stream: body.stream === true,
         durationMs: Date.now() - startedAt,
       });
@@ -5535,6 +5553,8 @@ async function handleGateway(request, env, pathname) {
         ok: false,
         error: message,
         mode: useCredits ? 'credit' : 'token',
+        rpmUsed: rpmInfo ? rpmInfo.used : undefined,
+        rpmLimit: rpmInfo ? rpmInfo.limit : undefined,
         stream: body.stream === true,
         durationMs: Date.now() - startedAt,
       });
@@ -5652,6 +5672,8 @@ async function handleGateway(request, env, pathname) {
             status: upstream.status || 200,
             ok: true,
             mode: useCredits ? 'credit' : 'token',
+            rpmUsed: rpmInfo ? rpmInfo.used : undefined,
+            rpmLimit: rpmInfo ? rpmInfo.limit : undefined,
             stream: true,
             durationMs: Date.now() - startedAt,
           });
@@ -5729,7 +5751,9 @@ async function handleGateway(request, env, pathname) {
           ok: false,
           error: message,
           mode: useCredits ? 'credit' : 'token',
-          stream: body.stream === true,
+          rpmUsed: rpmInfo ? rpmInfo.used : undefined,
+          rpmLimit: rpmInfo ? rpmInfo.limit : undefined,
+        stream: body.stream === true,
           durationMs: Date.now() - startedAt,
         });
         return jsonResponse(request, 502, { error: message });
@@ -5746,7 +5770,9 @@ async function handleGateway(request, env, pathname) {
           ok: false,
           error: message,
           mode: useCredits ? 'credit' : 'token',
-          stream: body.stream === true,
+          rpmUsed: rpmInfo ? rpmInfo.used : undefined,
+          rpmLimit: rpmInfo ? rpmInfo.limit : undefined,
+        stream: body.stream === true,
           durationMs: Date.now() - startedAt,
         });
         return jsonResponse(request, 502, { error: message });
@@ -5798,6 +5824,8 @@ async function handleGateway(request, env, pathname) {
       status: upstream.status || 200,
       ok: true,
       mode: useCredits ? 'credit' : 'token',
+      rpmUsed: rpmInfo ? rpmInfo.used : undefined,
+      rpmLimit: rpmInfo ? rpmInfo.limit : undefined,
       stream: false,
       durationMs: Date.now() - startedAt,
     });

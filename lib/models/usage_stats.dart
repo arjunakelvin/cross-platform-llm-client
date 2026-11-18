@@ -89,6 +89,8 @@ class UsageEvent {
     this.credits = 0,
     this.error = '',
     this.durationMs = 0,
+    this.rpmLimit = 0,
+    this.rpmUsed = 0,
   });
 
   final int at;
@@ -103,6 +105,10 @@ class UsageEvent {
   final double credits;
   final String error;
   final int durationMs;
+
+  /// RPM dipakai saat request (0 = RPM tidak aktif/dibebaskan).
+  final int rpmLimit;
+  final int rpmUsed;
 
   int get tokens => promptTokens + completionTokens;
   DateTime get time => DateTime.fromMillisecondsSinceEpoch(at);
@@ -122,6 +128,8 @@ class UsageEvent {
       credits: _double(json['credits']),
       error: (json['error'] ?? '').toString(),
       durationMs: _int(json['durationMs']),
+      rpmLimit: _int(json['rpmLimit']),
+      rpmUsed: _int(json['rpmUsed']),
     );
   }
 }

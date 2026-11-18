@@ -38,6 +38,7 @@ import '../services/media_intent.dart';
 import '../services/svg_extract.dart';
 import '../utils/chat_links.dart';
 import '../utils/thought_parser.dart';
+import '../views/plans_view.dart';
 
 const int _visionImageMaxSide = 768;
 const int _visionImageJpegQuality = 72;
@@ -1099,6 +1100,15 @@ class ChatController extends GetxController {
       // sees them in context.
       if (rawResponse.startsWith('ERROR:')) {
         final lower = rawResponse.toLowerCase();
+        // Model khusus tier (403 requires tier): ajak user upgrade ke Pro/VIP.
+        if (lower.contains('requires tier')) {
+          isLoading.value = false;
+          isStreaming.value = false;
+          imageGenStartTime.value = null;
+          _showUpgradePlansToast(rawResponse);
+          _scrollToBottom(force: true);
+          return;
+        }
         // Batas context model: kunci chat ini, jangan reset context — user
         // harus mulai chat baru (aturan admin).
         final isContextError = lower.contains('context model ini') ||
@@ -1340,6 +1350,70 @@ class ChatController extends GetxController {
     unawaited(Get.find<InferenceService>().stopGeneration());
     Get.find<LocalImageService>().cancelGeneration();
     Get.find<CloudService>().cancel();
+  }
+
+  /// Model khusus tier (mis. PRO/VIP): toast + CTA "Upgrade →" ke halaman
+  /// Subscribe/Paket. Dipicu saat gateway menolak 403 "requires tier".
+  void _showUpgradePlansToast(String rawError) {
+    final tierMatch =
+        RegExp(r'requires tier:\s*([a-zA-Z, ]+)', caseSensitive: false)
+            .firstMatch(rawError);
+    final required = tierMatch
+        ?.group(1)
+        ?.split(',')
+        .map((t) => t.trim().toUpperCase())
+        .where((t) => t.isNotEmpty)
+        .join(' / ');
+    final modelMatch =
+        RegExp(r'Model\s+"([^"]+)"', caseSensitive: false).firstMatch(rawError);
+    final modelName = modelMatch?.group(1) ?? 'Model ini';
+    final tierLabel =
+        (required == null || required.isEmpty) ? 'PRO / VIP' : required;
+
+    if (Get.isSnackbarOpen) Get.closeCurrentSnackbar();
+    Get.snackbar(
+      '🔒 Model khusus $tierLabel',
+      'Model "$modelName" hanya tersedia untuk member $tierLabel. '
+          'Upgrade sekarang untuk membuka model ini & model premium lainnya.',
+      snackPosition: SnackPosition.BOTTOM,
+      duration: const Duration(seconds: 8),
+      backgroundColor: const Color(0xFF1C1C1E),
+      colorText: Colors.white,
+      borderRadius: 18,
+      margin: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+      padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
+      icon: const Icon(Icons.workspace_premium_rounded,
+          color: Color(0xFFFFD60A), size: 26),
+      shouldIconPulse: false,
+      mainButton: TextButton(
+        onPressed: () {
+          Get.closeCurrentSnackbar();
+          // Buka halaman Subscribe/Paket (PlansView).
+          Get.to(() => const PlansView());
+        },
+        child: const Text('Upgrade →',
+            style: TextStyle(
+              color: Color(0xFFFFD60A),
+              fontWeight: FontWeight.w700,
+              fontSize: 15,
+            )),
+      ),
+      titleText: Text('🔒 Model khusus $tierLabel',
+          style: const TextStyle(
+            color: Color(0xFFFFD60A),
+            fontSize: 14,
+            fontWeight: FontWeight.w700,
+          )),
+      messageText: Text(
+        'Model "$modelName" hanya tersedia untuk member $tierLabel. '
+        'Upgrade untuk membuka model ini & model premium lainnya.',
+        style: const TextStyle(
+          color: Color(0xFFC7C7CC),
+          fontSize: 13,
+          height: 1.4,
+        ),
+      ),
+    );
   }
 
   /// Unduh PDF otomatis (web) tanpa mengganggu alur chat.
