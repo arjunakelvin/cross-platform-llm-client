@@ -7,7 +7,6 @@ import '../widgets/chat_drawer.dart';
 import 'chat_view.dart';
 import 'model_view.dart';
 import 'plans_view.dart';
-import 'server_view.dart';
 import 'settings_view.dart';
 import 'workspace_view.dart';
 import '../core/haptics.dart';
@@ -35,11 +34,6 @@ class HomeView extends GetView<HomeController> {
         icon: Icons.sell_outlined,
         activeIcon: Icons.sell_rounded,
         label: 'Subscribe'),
-    if (!kIsWeb)
-      _NavItem(
-          icon: Icons.lan_outlined,
-          activeIcon: Icons.lan_rounded,
-          label: 'Server'),
     _NavItem(
         icon: Icons.settings_outlined,
         activeIcon: Icons.settings,
@@ -77,7 +71,6 @@ class HomeView extends GetView<HomeController> {
                       WorkspaceView(),
                       ModelView(),
                       PlansView(),
-                      ServerView(),
                       SettingsView(),
                     ],
             );

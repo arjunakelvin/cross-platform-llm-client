@@ -10,7 +10,6 @@ import 'package:hive_flutter/hive_flutter.dart';
 // import 'firebase_options.dart';
 import 'controllers/settings_controller.dart';
 import 'controllers/cloud_model_controller.dart';
-import 'controllers/server_controller.dart';
 import 'controllers/model_controller.dart';
 import 'core/theme.dart';
 //////
@@ -119,7 +118,6 @@ void main() {
     if (!kIsWeb) {
       autoStartDesktopAI();
     }
-    Get.put(ServerController(), permanent: true);
     Get.put(CloudService());
     Get.put(DownloadService());
     // Workspace/Code: hanya aktif di desktop (stub aman di web).
@@ -256,7 +254,6 @@ void main() {
       appLog.error('[Notifications] Init failed', details: e);
     }
     appLog.info('Notifications initialized');
-    Get.put(ServerController(), permanent: true);
     Get.put(ModelController());
     appLog.info('All services initialized, launching app');
 

@@ -12,8 +12,7 @@ class HomeController extends GetxController {
   static const int codeTab = 1;
   static const int modelsTab = kIsWeb ? 1 : 2;
   static const int plansTab = kIsWeb ? 2 : 3;
-  static const int serverTab = kIsWeb ? -1 : 4;
-  static const int settingsTab = kIsWeb ? 3 : 5;
+  static const int settingsTab = kIsWeb ? 3 : 4;
 
   /// Root scaffold key — the chat sidebar hangs off the root so it slides
   /// over the bottom navigation bar instead of under it.
