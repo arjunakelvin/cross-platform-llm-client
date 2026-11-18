@@ -6,8 +6,6 @@ import 'package:google_fonts/google_fonts.dart';
 
 /// Palet khas Gemini: kilau biru → ungu → merah muda.
 const _geminiBlue = Color(0xFF4285F4);
-const _geminiPurple = Color(0xFF9B72CB);
-const _geminiPink = Color(0xFFE2719B);
 
 class ThoughtDisclosure extends StatefulWidget {
   final String thought;
@@ -186,18 +184,15 @@ class _ThoughtDisclosureState extends State<ThoughtDisclosure>
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  // Aksen gradien khas Gemini di tepi kiri kartu.
+                  // Aksen warna Gemini di tepi kiri kartu (plain Color,
+                  // bukan gradient — paint path lebih stabil).
                   Container(
                     width: 3,
                     decoration: const BoxDecoration(
                       borderRadius: BorderRadius.horizontal(
                         right: Radius.circular(2),
                       ),
-                      gradient: LinearGradient(
-                        begin: Alignment.topCenter,
-                        end: Alignment.bottomCenter,
-                        colors: [_geminiBlue, _geminiPurple, _geminiPink],
-                      ),
+                      color: _geminiBlue,
                     ),
                   ),
                   const SizedBox(width: 12),

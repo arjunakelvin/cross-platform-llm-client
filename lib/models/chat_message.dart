@@ -107,7 +107,7 @@ class ChatMessage {
         responseDurationMs: map['responseDurationMs'] != null
             ? (map['responseDurationMs'] as num).toInt()
             : null,
-        usedModel: (map['usedModel'] ?? '').toString().isEmpty
+        usedModel: (map['usedModel']?.toString().trim().isEmpty ?? true)
             ? null
             : map['usedModel'].toString(),
         pdfSource: map['pdfSource']?.toString(),

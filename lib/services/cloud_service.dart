@@ -791,7 +791,9 @@ class CloudService extends GetxService {
     }
     return textParts.isNotEmpty
         ? textParts.join()
-        : (content[0]['text']?.toString() ?? '');
+        : (content.isNotEmpty && content[0] is Map
+            ? (content[0]['text']?.toString() ?? '')
+            : '');
   }
 
   // ─── Google Gemini ──────────────────────────────
@@ -897,7 +899,11 @@ class CloudService extends GetxService {
     final data = jsonDecode(response.body);
     final candidates = data['candidates'] as List?;
     if (candidates != null && candidates.isNotEmpty) {
-      final contentParts = candidates[0]['content']['parts'] as List;
+      final contentMap = candidates[0]['content'];
+      final contentParts = (contentMap is Map && contentMap['parts'] is List)
+          ? contentMap['parts'] as List
+          : const <dynamic>[];
+      if (contentParts.isEmpty) return '';
       // Ekstrak gambar (inlineData) dari respons model yang mendukung image
       // generation (mis. gemini-2.5-flash-image).
       final images = <String>[];
