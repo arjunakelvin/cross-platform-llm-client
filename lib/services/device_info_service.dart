@@ -1,3 +1,6 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:get/get.dart';
 
 import 'device_info_native.dart' if (dart.library.html) 'device_info_web.dart'
@@ -5,6 +8,9 @@ import 'device_info_native.dart' if (dart.library.html) 'device_info_web.dart'
 
 /// Device capability detection — reads RAM to set safe inference limits.
 /// Cross-platform: works on Android/iOS natively, defaults on web.
+///
+/// Desktop (Windows): informasi perangkat asli (OS, CPU, RAM, arsitektur,
+/// hostname). Web: browser, versi OS/Android, model perangkat, dan IP publik.
 class DeviceInfoService extends GetxService {
   final totalRamGB = 0.0.obs;
   final availableRamGB = 0.0.obs;
@@ -12,6 +18,32 @@ class DeviceInfoService extends GetxService {
   final isTensorSoC = false.obs;
   final socFamily = platform_info.SocFamily.unknown.obs;
   final socHardware = ''.obs;
+
+  // ── Identitas perangkat ────────────────────────────────────────────────
+  final platformLabel = ''.obs;
+  final osName = ''.obs;
+  final osVersion = ''.obs;
+  final cpuModel = ''.obs;
+  final gpuModel = ''.obs;
+  final architecture = ''.obs;
+  final hostName = ''.obs;
+  final browser = ''.obs;
+  final browserVersion = ''.obs;
+  final deviceModel = ''.obs;
+  final screenResolution = ''.obs;
+  final ipAddress = ''.obs;
+  final isLoadingIp = false.obs;
+  final isDesktop = false.obs;
+
+  bool get hasIp => ipAddress.value.isNotEmpty;
+
+  /// Nama browser + versi, mis. "Chrome 131" (kosong di desktop).
+  String get browserLabel {
+    if (browser.value.isEmpty) return '';
+    return browserVersion.value.isEmpty
+        ? browser.value
+        : '${browser.value} ${browserVersion.value}';
+  }
 
   // Recommended limits based on device RAM
   int get recommendedContextSize => _tierConfig['contextSize']!;
@@ -61,6 +93,7 @@ class DeviceInfoService extends GetxService {
 
   Future<DeviceInfoService> init() async {
     await refreshMemoryInfo();
+    isDesktop.value = _looksDesktop();
 
     // Classify device tier
     final ram = totalRamGB.value;
@@ -73,6 +106,9 @@ class DeviceInfoService extends GetxService {
     } else {
       deviceTier.value = 'ultra';
     }
+
+    // IP publik hanya di web, dan tidak boleh menahan startup.
+    if (kIsWeb) unawaited(refreshIp());
 
     print('[DeviceInfo] RAM: ${totalRamGB.value.toStringAsFixed(1)}GB total, '
         '${availableRamGB.value.toStringAsFixed(1)}GB available, '
@@ -89,6 +125,45 @@ class DeviceInfoService extends GetxService {
     final clamped = rawIndex < 0 ? 0 : (rawIndex > 8 ? 8 : rawIndex);
     socFamily.value = platform_info.SocFamily.values[clamped];
     socHardware.value = (info['socHardware'] as String?) ?? '';
+    if (platformLabel.value.isEmpty) _applyIdentity(info);
+  }
+
+  /// Ambil IP publik (khusus web). Desktop/native mengembalikan string kosong.
+  Future<void> refreshIp() async {
+    if (!kIsWeb || isLoadingIp.value) return;
+    isLoadingIp.value = true;
+    try {
+      final ip = await platform_info.fetchPublicIp();
+      if (ip.isNotEmpty) ipAddress.value = ip;
+    } finally {
+      isLoadingIp.value = false;
+    }
+  }
+
+  void _applyIdentity(Map<String, dynamic> info) {
+    String read(String key) => (info[key] as String?)?.trim() ?? '';
+    platformLabel.value = read('platformLabel');
+    osName.value = read('osName');
+    osVersion.value = read('osVersion');
+    cpuModel.value = read('cpuModel');
+    gpuModel.value = read('gpuModel');
+    architecture.value = read('architecture');
+    hostName.value = read('hostName');
+    browser.value = read('browser');
+    browserVersion.value = read('browserVersion');
+    deviceModel.value = read('deviceModel');
+    screenResolution.value = read('screenResolution');
+    if (platformLabel.value.isEmpty) {
+      platformLabel.value = osName.value.isEmpty
+          ? (kIsWeb ? 'Web' : 'Perangkat')
+          : osName.value;
+    }
+  }
+
+  bool _looksDesktop() {
+    if (kIsWeb) return false;
+    final os = osName.value.toLowerCase();
+    return os.contains('windows') || os.contains('macos') || os.contains('linux');
   }
 
   String get tierDescription {

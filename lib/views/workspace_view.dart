@@ -1,0 +1,1308 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_highlight/flutter_highlight.dart';
+import 'package:flutter_highlight/themes/atom-one-dark.dart';
+import 'package:flutter_highlight/themes/atom-one-light.dart';
+import 'package:flutter_markdown/flutter_markdown.dart';
+import 'package:get/get.dart';
+import 'package:google_fonts/google_fonts.dart';
+
+import '../controllers/home_controller.dart';
+import '../controllers/workspace_controller.dart';
+import '../core/ui.dart';
+import '../models/workspace_models.dart';
+import '../utils/chat_links.dart';
+import '../utils/math_syntax.dart';
+import '../widgets/chat_bubble.dart';
+import '../widgets/code_block.dart';
+
+/// Tab **Code** (desktop): workspace ala opencode — pilih folder project,
+/// jelajahi file, minta AI menganalisa/memperbaiki, setujui perubahan, lalu
+/// jalankan build/test dari panel terminal.
+class WorkspaceView extends StatefulWidget {
+  const WorkspaceView({super.key});
+
+  @override
+  State<WorkspaceView> createState() => _WorkspaceViewState();
+}
+
+class _WorkspaceViewState extends State<WorkspaceView> {
+  final WorkspaceController c = Get.find<WorkspaceController>();
+  final ScrollController _chatScroll = ScrollController();
+  final ScrollController _terminalScroll = ScrollController();
+  final Set<String> _expandedEdits = <String>{};
+
+  String _pane = 'editor';
+  bool _editing = false;
+  bool _terminalOpen = false;
+  int _lastMessages = 0;
+  int _lastStreamLen = 0;
+  int _lastOutputLen = 0;
+
+  @override
+  void dispose() {
+    _chatScroll.dispose();
+    _terminalScroll.dispose();
+    super.dispose();
+  }
+
+  void _scrollChatToEnd() {
+    if (!_chatScroll.hasClients) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!_chatScroll.hasClients) return;
+      _chatScroll.jumpTo(_chatScroll.position.maxScrollExtent);
+    });
+  }
+
+  void _scrollTerminalToEnd() {
+    if (!_terminalScroll.hasClients) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!_terminalScroll.hasClients) return;
+      _terminalScroll.jumpTo(_terminalScroll.position.maxScrollExtent);
+    });
+  }
+
+  Future<void> _openFile(String path) async {
+    await c.openFileAt(path);
+    if (!mounted) return;
+    if (c.activePath.value == path) {
+      setState(() {
+        _pane = 'editor';
+        _editing = false;
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = AppTokens.of(context);
+    return Scaffold(
+      backgroundColor: t.bg,
+      appBar: appScreenBar(
+        context,
+        title: 'Code',
+        actions: [
+          Obx(() {
+            if (!c.hasWorkspace) return const SizedBox.shrink();
+            final busy =
+                c.isRunningCommand.value || c.isThinking.value;
+            return AppBarIcon(
+              icon: Icons.build_circle_outlined,
+              tooltip: 'Build + Fix (jalan otomatis, AI perbaiki error)',
+              onPressed: busy ? null : c.buildAndFix,
+            );
+          }),
+          Obx(() {
+            if (!c.hasWorkspace) return const SizedBox.shrink();
+            return AppBarIcon(
+              icon: Icons.refresh_rounded,
+              tooltip: 'Pindai ulang folder',
+              onPressed: c.isScanning.value ? null : c.refreshFiles,
+            );
+          }),
+          Obx(() {
+            if (c.recentRoots.isEmpty) return const SizedBox.shrink();
+            return PopupMenuButton<String>(
+              tooltip: 'Workspace terakhir',
+              icon: Icon(Icons.history_rounded, size: 22, color: t.text),
+              onSelected: c.openWorkspace,
+              itemBuilder: (_) => [
+                for (final path in c.recentRoots)
+                  PopupMenuItem<String>(
+                    value: path,
+                    child: Text(path,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: t.body),
+                  ),
+              ],
+            );
+          }),
+          AppBarIcon(
+            icon: Icons.folder_open_rounded,
+            tooltip: 'Buka folder project',
+            onPressed: c.chooseWorkspace,
+          ),
+        ],
+      ),
+      body: Obx(() {
+        if (!c.hasWorkspace) return _buildEmpty(context);
+        return LayoutBuilder(builder: (context, constraints) {
+          final wide = constraints.maxWidth >= 1140;
+          if (wide) {
+            return Row(children: [
+              SizedBox(width: 290, child: _buildFilesPane(context)),
+              _divider(t),
+              Expanded(child: _buildEditorPane(context)),
+              _divider(t),
+              SizedBox(width: 400, child: _buildAgentPane(context)),
+            ]);
+          }
+          return Column(children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 10, 16, 6),
+              child: AppSegmented<String>(
+                items: const [
+                  ('files', 'Berkas'),
+                  ('editor', 'Editor'),
+                  ('agent', 'Agent'),
+                ],
+                selected: _pane,
+                onChanged: (value) => setState(() => _pane = value),
+              ),
+            ),
+            Expanded(
+              child: switch (_pane) {
+                'files' => _buildFilesPane(context),
+                'agent' => _buildAgentPane(context),
+                _ => _buildEditorPane(context),
+              },
+            ),
+          ]);
+        });
+      }),
+    );
+  }
+
+  Widget _divider(AppTokens t) => Container(
+        width: 0.5,
+        color: t.hairline,
+      );
+
+  // ── Empty / welcome ───────────────────────────────────────────────────
+
+  Widget _buildEmpty(BuildContext context) {
+    final t = AppTokens.of(context);
+    return Center(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.all(24),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 520),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: [
+              Container(
+                width: 64,
+                height: 64,
+                decoration: BoxDecoration(
+                  color: t.accent.withValues(alpha: 0.12),
+                  borderRadius: BorderRadius.circular(18),
+                ),
+                child: Icon(Icons.code_rounded, size: 32, color: t.accent),
+              ),
+              const SizedBox(height: 18),
+              Text('Workspace project',
+                  style: GoogleFonts.inter(
+                      fontSize: 24,
+                      fontWeight: FontWeight.w700,
+                      letterSpacing: -0.6,
+                      color: t.text)),
+              const SizedBox(height: 8),
+              Text(
+                'Pilih folder project di komputer ini. AI bisa membaca file '
+                'yang kamu pilih, menjelaskan kode, mencari bug, dan menulis '
+                'perbaikan — setiap perubahan menunggu persetujuanmu.',
+                textAlign: TextAlign.center,
+                style: t.caption.copyWith(height: 1.5),
+              ),
+              const SizedBox(height: 18),
+              PrimaryButton(
+                label: 'Buka folder project',
+                icon: Icons.folder_open_rounded,
+                onPressed: c.chooseWorkspace,
+                expand: false,
+              ),
+              if (c.recentRoots.isNotEmpty) ...[
+                SectionHeader('Terakhir dibuka',
+                    padding: const EdgeInsets.fromLTRB(4, 24, 4, 8)),
+                AppGroup(children: [
+                  for (final path in c.recentRoots.take(5))
+                    AppRow(
+                      icon: Icons.folder_rounded,
+                      title: path.split(RegExp(r'[\\/]')).last,
+                      subtitle: path,
+                      chevron: true,
+                      onTap: () => c.openWorkspace(path),
+                    ),
+                ]),
+              ],
+              const SizedBox(height: 14),
+              Text(
+                'Build & test dijalankan lewat panel Terminal (cmd.exe) di '
+                'dalam folder project.',
+                textAlign: TextAlign.center,
+                style: t.small.copyWith(color: t.faint),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  // ── Files pane ────────────────────────────────────────────────────────
+
+  Widget _buildFilesPane(BuildContext context) {
+    final t = AppTokens.of(context);
+    return Container(
+      color: t.isDark ? const Color(0xFF0C0C0D) : t.surface.withValues(alpha: 0.4),
+      child: Column(children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(14, 12, 10, 4),
+          child: Row(children: [
+            Icon(Icons.folder_special_rounded, size: 18, color: t.accent),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(_folderName(c.root.value ?? ''),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: t.bodyStrong.copyWith(fontSize: 14)),
+                  Text(
+                    [
+                      c.projectLabel,
+                      c.workspaceSummary,
+                    ].where((e) => e.isNotEmpty).join(' · '),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: t.small.copyWith(fontSize: 11),
+                  ),
+                ],
+              ),
+            ),
+            IconButton(
+              tooltip: 'File baru',
+              icon: Icon(Icons.note_add_outlined, size: 17, color: t.muted),
+              onPressed: () => _showNewFileSheet(context),
+            ),
+            IconButton(
+              tooltip: 'Salin ringkasan project',
+              icon: Icon(Icons.content_copy_rounded, size: 16, color: t.muted),
+              onPressed: c.copyDigest,
+            ),
+          ]),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(12, 6, 12, 6),
+          child: TextField(
+            onChanged: c.setFileQuery,
+            style: t.body.copyWith(fontSize: 13),
+            decoration: appInputDecoration(
+              context,
+              hint: 'Cari file…',
+              prefix: Icon(Icons.search_rounded, size: 17, color: t.muted),
+            ),
+          ),
+        ),
+        Expanded(
+          child: c.isScanning.value
+              ? Center(
+                  child: SizedBox(
+                    width: 22,
+                    height: 22,
+                    child: CircularProgressIndicator(
+                        strokeWidth: 2.2, color: t.accent),
+                  ),
+                )
+              : c.visibleFiles.isEmpty
+                  ? Center(
+                      child: Padding(
+                        padding: const EdgeInsets.all(16),
+                        child: Text(
+                          c.fileQuery.value.isEmpty
+                              ? 'Folder ini kosong.'
+                              : 'Tidak ada file yang cocok.',
+                          textAlign: TextAlign.center,
+                          style: t.small,
+                        ),
+                      ),
+                    )
+                  : ListView.builder(
+                      padding: const EdgeInsets.only(bottom: 10),
+                      itemCount: c.visibleFiles.length,
+                      itemBuilder: (_, index) =>
+                          _fileRow(context, c.visibleFiles[index]),
+                    ),
+        ),
+        Container(height: 0.5, color: t.hairline),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
+          child: Row(children: [
+            Expanded(
+              child: PillButton(
+                label: 'Analisa project',
+                icon: Icons.auto_awesome_rounded,
+                primary: true,
+                onPressed: c.isThinking.value ? null : c.analyzeProject,
+              ),
+            ),
+            const SizedBox(width: 6),
+            IconButton(
+              tooltip: 'Ganti folder',
+              icon: Icon(Icons.swap_horiz_rounded, size: 20, color: t.muted),
+              onPressed: c.chooseWorkspace,
+            ),
+          ]),
+        ),
+      ]),
+    );
+  }
+
+  Widget _fileRow(BuildContext context, WorkspaceFile file) {
+    final t = AppTokens.of(context);
+    final selected = c.activePath.value == file.relativePath;
+    final inContext = c.contextPaths.contains(file.relativePath);
+    return InkWell(
+      onTap: () => _openFile(file.relativePath),
+      child: Container(
+        color: selected ? t.accent.withValues(alpha: 0.10) : Colors.transparent,
+        padding: const EdgeInsets.fromLTRB(12, 6, 6, 6),
+        child: Row(children: [
+          Icon(_fileIcon(file),
+              size: 15, color: selected ? t.accent : t.muted),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(file.name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: t.body.copyWith(
+                        fontSize: 12.5,
+                        fontWeight:
+                            selected ? FontWeight.w600 : FontWeight.w500,
+                        color: selected ? t.accent : t.text)),
+                if (file.directory.isNotEmpty)
+                  Text(file.directory,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: t.small.copyWith(fontSize: 10.5, color: t.faint)),
+              ],
+            ),
+          ),
+          IconButton(
+            tooltip: inContext
+                ? 'Hapus dari konteks AI'
+                : 'Selalu kirim file ini ke AI',
+            icon: Icon(
+              inContext
+                  ? Icons.bookmark_added_rounded
+                  : Icons.bookmark_add_outlined,
+              size: 16,
+              color: inContext ? t.accent : t.faint,
+            ),
+            onPressed: () => c.toggleContext(file.relativePath),
+            visualDensity: VisualDensity.compact,
+            padding: EdgeInsets.zero,
+            constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+          ),
+        ]),
+      ),
+    );
+  }
+
+  // ── Editor pane ───────────────────────────────────────────────────────
+
+  Widget _buildEditorPane(BuildContext context) {
+    final t = AppTokens.of(context);
+    final path = c.activePath.value;
+    return Column(children: [
+      if (path == null)
+        Expanded(
+          child: EmptyState(
+            icon: Icons.description_outlined,
+            title: 'Belum ada file dibuka',
+            message: 'Pilih file di panel Berkas untuk melihat isinya, '
+                'minta penjelasan, atau memperbaikinya dengan AI.',
+            action: PillButton(
+              label: 'Buka folder lain',
+              icon: Icons.folder_open_rounded,
+              onPressed: c.chooseWorkspace,
+            ),
+          ),
+        )
+      else ...[
+        _editorHeader(context, path),
+        Container(height: 0.5, color: t.hairline),
+        Obx(() {
+          final applying = c.isApplyingEdits.value;
+          if (!applying) return const SizedBox.shrink();
+          return Container(
+            width: double.infinity,
+            padding: const EdgeInsets.fromLTRB(14, 7, 14, 8),
+            color: t.accent.withValues(alpha: t.isDark ? 0.14 : 0.07),
+            child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(children: [
+                    SizedBox(
+                      width: 12,
+                      height: 12,
+                      child: CircularProgressIndicator(
+                          strokeWidth: 1.8, color: t.accent),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        'Mengedit ${c.applyingPath.value}…',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: t.small.copyWith(fontSize: 11, color: t.accent),
+                      ),
+                    ),
+                  ]),
+                  const SizedBox(height: 6),
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(2),
+                    child: LinearProgressIndicator(
+                      minHeight: 3,
+                      backgroundColor: t.accent.withValues(alpha: 0.15),
+                      valueColor: AlwaysStoppedAnimation<Color>(t.accent),
+                    ),
+                  ),
+                ]),
+          );
+        }),
+        Expanded(
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 300),
+            decoration: BoxDecoration(
+              border: Border.all(
+                color: c.isApplyingEdits.value
+                    ? t.accent.withValues(alpha: 0.45)
+                    : Colors.transparent,
+                width: 1,
+              ),
+            ),
+            child: _editing ? _editorField(context) : _codeView(context, path),
+          ),
+        ),
+      ],
+      _terminalBar(context),
+      if (_terminalOpen) _terminalPanel(context),
+    ]);
+  }
+
+  Widget _editorHeader(BuildContext context, String path) {
+    final t = AppTokens.of(context);
+    final file = c.activeFile;
+    final inContext = c.contextPaths.contains(path);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(14, 8, 8, 8),
+      child: Row(children: [
+        Icon(file == null ? Icons.description_outlined : _fileIcon(file),
+            size: 18, color: t.accent),
+        const SizedBox(width: 8),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(children: [
+                Flexible(
+                  child: Text(path,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: t.bodyStrong.copyWith(fontSize: 13.5)),
+                ),
+                if (c.isEditorDirty.value) ...[
+                  const SizedBox(width: 6),
+                  Container(
+                    width: 7,
+                    height: 7,
+                    decoration: BoxDecoration(
+                        color: t.orange, shape: BoxShape.circle),
+                  ),
+                ],
+              ]),
+              Text(
+                [
+                  c.activeLanguage.toUpperCase(),
+                  if (file != null) _formatBytes(file.size),
+                  if (c.isEditorDirty.value) 'belum disimpan',
+                ].join(' · '),
+                style: t.small.copyWith(fontSize: 11, color: t.faint),
+              ),
+            ],
+          ),
+        ),
+        IconButton(
+          tooltip: 'Tampilkan kode di samping chat',
+          icon: Icon(Icons.vertical_split_rounded, size: 18, color: t.muted),
+          onPressed: () {
+            if (!c.chatPanelOpen.value) c.chatPanelOpen.value = true;
+            Get.find<HomeController>().changeTab(HomeController.chatTab);
+          },
+        ),
+        IconButton(
+          tooltip: inContext ? 'Hapus dari konteks' : 'Selalu kirim ke AI',
+          icon: Icon(
+            inContext
+                ? Icons.bookmark_added_rounded
+                : Icons.bookmark_add_outlined,
+            size: 18,
+            color: inContext ? t.accent : t.muted,
+          ),
+          onPressed: () => c.toggleContext(path),
+        ),
+        PillButton(
+          label: _editing ? 'Pratinjau' : 'Edit',
+          icon: _editing ? Icons.visibility_outlined : Icons.edit_outlined,
+          onPressed: () => setState(() => _editing = !_editing),
+        ),
+        const SizedBox(width: 6),
+        PillButton(
+          label: 'Simpan',
+          icon: Icons.save_outlined,
+          primary: true,
+          onPressed: c.isEditorDirty.value ? c.saveEditor : null,
+        ),
+        PopupMenuButton<String>(
+          tooltip: 'Aksi AI',
+          icon: Icon(Icons.more_horiz_rounded, color: t.muted),
+          onSelected: (value) {
+            switch (value) {
+              case 'explain':
+                c.explainActive();
+              case 'review':
+                c.reviewActive();
+              case 'fix':
+                c.fixActive();
+              case 'copy':
+                c.copyActivePath();
+              case 'reveal':
+                c.revealActive();
+              case 'delete':
+                _confirmDeleteActive(context);
+              case 'close':
+                c.closeFile();
+            }
+            if (value == 'explain' || value == 'review' || value == 'fix') {
+              setState(() => _pane = 'agent');
+            }
+          },
+          itemBuilder: (_) => const [
+            PopupMenuItem(value: 'explain', child: Text('Jelaskan file')),
+            PopupMenuItem(value: 'review', child: Text('Review bug')),
+            PopupMenuItem(value: 'fix', child: Text('Perbaiki file')),
+            PopupMenuDivider(),
+            PopupMenuItem(value: 'copy', child: Text('Salin path')),
+            PopupMenuItem(value: 'reveal', child: Text('Buka di Explorer')),
+            PopupMenuDivider(),
+            PopupMenuItem(value: 'delete', child: Text('Hapus file')),
+            PopupMenuItem(value: 'close', child: Text('Tutup file')),
+          ],
+        ),
+      ]),
+    );
+  }
+
+  Widget _editorField(BuildContext context) {
+    final t = AppTokens.of(context);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
+      child: TextField(
+        controller: c.editorController,
+        maxLines: null,
+        expands: true,
+        textAlignVertical: TextAlignVertical.top,
+        keyboardType: TextInputType.multiline,
+        style: GoogleFonts.firaCode(fontSize: 12.5, height: 1.55, color: t.text),
+        decoration: const InputDecoration(
+          border: InputBorder.none,
+          isCollapsed: true,
+        ),
+      ),
+    );
+  }
+
+  Widget _codeView(BuildContext context, String path) {
+    final t = AppTokens.of(context);
+    final isDark = t.isDark;
+    final code = c.prettyActiveContent();
+    return SingleChildScrollView(
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: Padding(
+          padding: const EdgeInsets.all(14),
+          child: HighlightView(
+            code,
+            language: _highlightLanguage(c.activeLanguage),
+            theme: isDark ? atomOneDarkTheme : atomOneLightTheme,
+            padding: EdgeInsets.zero,
+            textStyle:
+                GoogleFonts.firaCode(fontSize: 12.5, height: 1.55),
+          ),
+        ),
+      ),
+    );
+  }
+
+  // ── Terminal ──────────────────────────────────────────────────────────
+
+  Widget _terminalBar(BuildContext context) {
+    final t = AppTokens.of(context);
+    final last = c.lastCommand.value;
+    return InkWell(
+      onTap: () => setState(() => _terminalOpen = !_terminalOpen),
+      child: Container(
+        padding: const EdgeInsets.fromLTRB(14, 8, 10, 8),
+        decoration: BoxDecoration(
+          border: Border(top: BorderSide(color: t.hairline, width: 0.5)),
+        ),
+        child: Row(children: [
+          Icon(Icons.terminal_rounded, size: 16, color: t.muted),
+          const SizedBox(width: 8),
+          Text('Terminal', style: t.label.copyWith(fontSize: 12)),
+          if (c.isRunningCommand.value) ...[
+            const SizedBox(width: 8),
+            SizedBox(
+              width: 12,
+              height: 12,
+              child: CircularProgressIndicator(strokeWidth: 1.8, color: t.accent),
+            ),
+          ] else if (last != null) ...[
+            const SizedBox(width: 8),
+            Flexible(
+              child: Text(
+                '${last.command} · ${last.ok ? 'OK' : 'exit ${last.exitCode}'}',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: t.small.copyWith(
+                    fontSize: 11, color: last.ok ? t.green : t.red),
+              ),
+            ),
+          ],
+          const Spacer(),
+          if (c.lastCommand.value != null && !c.lastCommand.value!.ok)
+            TextButton(
+              onPressed: c.fixBuildErrors,
+              child: Text('Minta AI perbaiki',
+                  style: TextStyle(fontSize: 12, color: t.accent)),
+            ),
+          Icon(_terminalOpen
+              ? Icons.keyboard_arrow_down_rounded
+              : Icons.keyboard_arrow_up_rounded,
+              size: 18, color: t.muted),
+        ]),
+      ),
+    );
+  }
+
+  Widget _terminalPanel(BuildContext context) {
+    final t = AppTokens.of(context);
+    if (c.isRunningCommand.value || c.commandOutput.value.length > _lastOutputLen) {
+      _lastOutputLen = c.commandOutput.value.length;
+      _scrollTerminalToEnd();
+    }
+    final suggestions = c.commandSuggestions;
+    return Container(
+      height: 268,
+      decoration: BoxDecoration(
+        color: t.isDark ? const Color(0xFF0B0B0C) : const Color(0xFFF7F7F9),
+        border: Border(top: BorderSide(color: t.hairline, width: 0.5)),
+      ),
+      child: Column(children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(12, 8, 8, 4),
+          child: Row(children: [
+            Expanded(
+              child: SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Row(children: [
+                  for (final suggestion in suggestions) ...[
+                    PillButton(
+                      label: suggestion.label,
+                      onPressed: c.isRunningCommand.value
+                          ? null
+                          : () => c.runCommand(suggestion.command),
+                    ),
+                    const SizedBox(width: 6),
+                  ],
+                ]),
+              ),
+            ),
+            IconButton(
+              tooltip: 'Bersihkan output',
+              icon: Icon(Icons.delete_outline_rounded, size: 17, color: t.muted),
+              onPressed: c.clearCommandOutput,
+            ),
+          ]),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(12, 0, 8, 6),
+          child: Row(children: [
+            Expanded(
+              child: TextField(
+                controller: c.commandInput,
+                style: t.mono.copyWith(fontSize: 12),
+                onSubmitted: (value) => c.runCommand(value),
+                decoration: appInputDecoration(
+                  context,
+                  hint: 'Perintah, mis. flutter analyze',
+                  prefix: Text('> ',
+                      style: TextStyle(
+                          fontFamily: 'monospace', color: t.muted)),
+                ),
+              ),
+            ),
+            const SizedBox(width: 6),
+            PillButton(
+              label: 'Jalankan',
+              icon: Icons.play_arrow_rounded,
+              primary: true,
+              onPressed:
+                  c.isRunningCommand.value ? null : () => c.runCommand(),
+            ),
+          ]),
+        ),
+        Expanded(
+          child: Container(
+            width: double.infinity,
+            margin: const EdgeInsets.fromLTRB(12, 0, 12, 10),
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(
+              color: t.isDark ? Colors.black : Colors.white,
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: t.hairline),
+            ),
+            child: SingleChildScrollView(
+              controller: _terminalScroll,
+              child: SelectableText(
+                c.commandOutput.value.isEmpty
+                    ? 'Output build / test muncul di sini.'
+                    : c.commandOutput.value,
+                style: GoogleFonts.firaCode(
+                  fontSize: 11.5,
+                  height: 1.5,
+                  color: c.commandOutput.value.isEmpty
+                      ? t.faint
+                      : (t.isDark
+                          ? const Color(0xFFE6E6E6)
+                          : const Color(0xFF222222)),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ]),
+    );
+  }
+
+  // ── Agent pane ────────────────────────────────────────────────────────
+
+  Widget _buildAgentPane(BuildContext context) {
+    final t = AppTokens.of(context);
+    final children = <Widget>[
+      for (final message in c.messages) _messageBubble(context, message),
+      if (c.isThinking.value) _streamingBubble(context),
+      if (c.pendingEdits.isNotEmpty) _pendingEditsCard(context),
+      if (c.suggestedCommands.isNotEmpty) _suggestedCommandsCard(context),
+    ];
+    if (c.messages.length != _lastMessages ||
+        c.streamingReply.value.length != _lastStreamLen) {
+      _lastMessages = c.messages.length;
+      _lastStreamLen = c.streamingReply.value.length;
+      _scrollChatToEnd();
+    }
+    return Container(
+      decoration: BoxDecoration(
+        color: t.isDark ? const Color(0xFF0C0C0D) : Colors.white,
+      ),
+      child: Column(children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(14, 10, 6, 6),
+          child: Row(children: [
+            Icon(Icons.auto_awesome_rounded, size: 18, color: t.accent),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('AI Agent', style: t.bodyStrong.copyWith(fontSize: 14)),
+                  Text(
+                    c.isThinking.value
+                        ? 'Menganalisa workspace…'
+                        : 'Konteks: ${c.contextPaths.length} file + file aktif',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: t.small.copyWith(fontSize: 11),
+                  ),
+                ],
+              ),
+            ),
+            IconButton(
+              tooltip: 'Sesi baru',
+              icon: Icon(Icons.restart_alt_rounded, size: 18, color: t.muted),
+              onPressed: c.isThinking.value ? null : c.resetConversation,
+            ),
+          ]),
+        ),
+        Container(height: 0.5, color: t.hairline),
+        Expanded(
+          child: ListView(
+            controller: _chatScroll,
+            padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+            children: children,
+          ),
+        ),
+        _composer(context),
+      ]),
+    );
+  }
+
+  Widget _messageBubble(BuildContext context, WorkspaceMessage message) {
+    final t = AppTokens.of(context);
+    if (message.role == 'system') {
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 4),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+          decoration: BoxDecoration(
+            color: t.fill.withValues(alpha: t.isDark ? 0.5 : 0.6),
+            borderRadius: BorderRadius.circular(10),
+          ),
+          child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Icon(Icons.info_outline_rounded, size: 14, color: t.muted),
+            const SizedBox(width: 7),
+            Expanded(
+              child: Text(message.text,
+                  style: t.small.copyWith(fontSize: 11.5, height: 1.45)),
+            ),
+          ]),
+        ),
+      );
+    }
+    final isUser = message.role == 'user';
+    if (isUser) {
+      return Align(
+        alignment: Alignment.centerRight,
+        child: Container(
+          margin: const EdgeInsets.only(top: 8, left: 24),
+          padding: const EdgeInsets.fromLTRB(12, 9, 12, 9),
+          decoration: BoxDecoration(
+            color: t.isDark ? const Color(0xFF1E1E21) : const Color(0xFFF0F0F2),
+            borderRadius: BorderRadius.circular(14),
+          ),
+          child: SelectableText(message.text,
+              style: t.body.copyWith(fontSize: 13.5, height: 1.45)),
+        ),
+      );
+    }
+    return Padding(
+      padding: const EdgeInsets.only(top: 10),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        if (message.isError)
+          Row(children: [
+            Icon(Icons.error_outline_rounded, size: 15, color: t.red),
+            const SizedBox(width: 6),
+            Text('Gagal', style: t.small.copyWith(color: t.red)),
+          ]),
+        if (message.isError)
+          const SizedBox(height: 4)
+        else
+          MarkdownBody(
+            data: message.text,
+            selectable: true,
+            styleSheet: ChatBubble.answerStyle(context),
+            extensionSet: piercingExtensionSet,
+            onTapLink: (text, href, title) => openChatLink(context, href),
+            builders: {
+              'pre': CodeBlockBuilder(t.isDark),
+            },
+          ),
+        if (message.isError)
+          SelectableText(message.text,
+              style: t.body.copyWith(fontSize: 13, color: t.red, height: 1.45)),
+        const SizedBox(height: 2),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: TextButton.icon(
+            onPressed: () => c.copyMessage(message),
+            icon: Icon(Icons.copy_rounded, size: 13, color: t.faint),
+            label: Text('Salin',
+                style: TextStyle(fontSize: 11, color: t.faint)),
+            style: TextButton.styleFrom(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+              minimumSize: Size.zero,
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            ),
+          ),
+        ),
+      ]),
+    );
+  }
+
+  Widget _streamingBubble(BuildContext context) {
+    final t = AppTokens.of(context);
+    final text = c.streamingReply.value;
+    return Padding(
+      padding: const EdgeInsets.only(top: 10),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        if (text.trim().isEmpty)
+          Row(children: [
+            SizedBox(
+              width: 14,
+              height: 14,
+              child: CircularProgressIndicator(strokeWidth: 2, color: t.accent),
+            ),
+            const SizedBox(width: 8),
+            Text('Membaca file & menyusun jawaban…', style: t.small),
+          ])
+        else
+          MarkdownBody(
+            data: text,
+            selectable: true,
+            styleSheet: ChatBubble.answerStyle(context),
+            extensionSet: piercingExtensionSet,
+            builders: {'pre': CodeBlockBuilder(t.isDark)},
+          ),
+      ]),
+    );
+  }
+
+  Widget _pendingEditsCard(BuildContext context) {
+    final t = AppTokens.of(context);
+    return Container(
+      margin: const EdgeInsets.only(top: 12),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: t.accent.withValues(alpha: t.isDark ? 0.10 : 0.06),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: t.accent.withValues(alpha: 0.35)),
+      ),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          Icon(Icons.edit_note_rounded, size: 18, color: t.accent),
+          const SizedBox(width: 6),
+          Expanded(
+            child: Text('Usulan perubahan (${c.pendingEdits.length})',
+                style: t.bodyStrong.copyWith(fontSize: 13)),
+          ),
+        ]),
+        const SizedBox(height: 8),
+        for (final edit in c.pendingEdits) _editRow(context, edit),
+        const SizedBox(height: 8),
+        Row(children: [
+          Expanded(
+            child: PillButton(
+              label: 'Terapkan semua',
+              icon: Icons.check_rounded,
+              primary: true,
+              onPressed: c.applyEdits,
+            ),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: PillButton(
+              label: 'Batal',
+              destructive: true,
+              onPressed: c.discardEdits,
+            ),
+          ),
+        ]),
+        const SizedBox(height: 4),
+        Text(
+          'File asli dibackup ke .piercingblow/backups sebelum ditimpa.',
+          style: t.small.copyWith(fontSize: 10.5, color: t.faint),
+        ),
+      ]),
+    );
+  }
+
+  Widget _editRow(BuildContext context, WorkspaceEdit edit) {
+    final t = AppTokens.of(context);
+    final expanded = _expandedEdits.contains(edit.path);
+    return Column(children: [
+      InkWell(
+        onTap: () => setState(() {
+          if (expanded) {
+            _expandedEdits.remove(edit.path);
+          } else {
+            _expandedEdits.add(edit.path);
+          }
+        }),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 5),
+          child: Row(children: [
+            Icon(expanded
+                ? Icons.keyboard_arrow_down_rounded
+                : Icons.keyboard_arrow_right_rounded,
+                size: 16, color: t.muted),
+            Expanded(
+              child: Text(edit.path,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: t.mono.copyWith(fontSize: 11.5)),
+            ),
+            if (edit.isNew)
+              AppTag('baru')
+            else ...[
+              Text('+${edit.added}',
+                  style: t.small.copyWith(fontSize: 10.5, color: t.green)),
+              const SizedBox(width: 4),
+              Text('-${edit.removed}',
+                  style: t.small.copyWith(fontSize: 10.5, color: t.red)),
+            ],
+          ]),
+        ),
+      ),
+      if (expanded)
+        Padding(
+          padding: const EdgeInsets.only(bottom: 6),
+          child: CodeBlock(
+            code: edit.content.length > 20000
+                ? '${edit.content.substring(0, 20000)}\n… (dipotong)'
+                : edit.content,
+            language: edit.language,
+            isDark: t.isDark,
+          ),
+        ),
+    ]);
+  }
+
+  Widget _suggestedCommandsCard(BuildContext context) {
+    final t = AppTokens.of(context);
+    return Container(
+      margin: const EdgeInsets.only(top: 10),
+      padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+      decoration: BoxDecoration(
+        color: t.fill.withValues(alpha: t.isDark ? 0.4 : 0.5),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text('Perintah dari AI', style: t.label.copyWith(fontSize: 11)),
+        const SizedBox(height: 6),
+        for (final command in c.suggestedCommands)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 2),
+            child: Row(children: [
+              Expanded(
+                child: SelectableText(command,
+                    style: t.mono.copyWith(fontSize: 11.5)),
+              ),
+              IconButton(
+                tooltip: 'Jalankan',
+                icon: Icon(Icons.play_arrow_rounded,
+                    size: 16, color: t.accent),
+                onPressed: () {
+                  setState(() => _terminalOpen = true);
+                  c.runCommand(command);
+                },
+                visualDensity: VisualDensity.compact,
+                padding: EdgeInsets.zero,
+                constraints:
+                    const BoxConstraints(minWidth: 26, minHeight: 26),
+              ),
+            ]),
+          ),
+      ]),
+    );
+  }
+
+  Widget _composer(BuildContext context) {
+    final t = AppTokens.of(context);
+    return Container(
+      padding: const EdgeInsets.fromLTRB(10, 8, 10, 10),
+      decoration: BoxDecoration(
+        border: Border(top: BorderSide(color: t.hairline, width: 0.5)),
+      ),
+      child: Column(mainAxisSize: MainAxisSize.min, children: [
+        SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Row(children: [
+            PillButton(
+              label: 'Analisa',
+              icon: Icons.insights_rounded,
+              onPressed: c.isThinking.value ? null : c.analyzeProject,
+            ),
+            const SizedBox(width: 5),
+            PillButton(
+              label: 'Perbaiki file',
+              onPressed: c.isThinking.value ? null : c.fixActive,
+            ),
+            const SizedBox(width: 5),
+            PillButton(
+              label: 'Review',
+              onPressed: c.isThinking.value ? null : c.reviewActive,
+            ),
+            if (c.lastCommand.value != null &&
+                !c.lastCommand.value!.ok) ...[
+              const SizedBox(width: 5),
+              PillButton(
+                label: 'Fix build',
+                onPressed: c.isThinking.value ? null : c.fixBuildErrors,
+              ),
+            ],
+          ]),
+        ),
+        const SizedBox(height: 6),
+        Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
+          Expanded(
+            child: TextField(
+              controller: c.chatInput,
+              minLines: 1,
+              maxLines: 5,
+              style: t.body.copyWith(fontSize: 13.5),
+              onSubmitted: (_) => c.send(),
+              decoration: appInputDecoration(
+                context,
+                hint: 'Minta AI menganalisa / memperbaiki kode…',
+              ),
+            ),
+          ),
+          const SizedBox(width: 8),
+          Material(
+            color: c.isThinking.value ? t.accent.withValues(alpha: 0.4) : t.accent,
+            borderRadius: BorderRadius.circular(12),
+            child: InkWell(
+              borderRadius: BorderRadius.circular(12),
+              onTap: c.isThinking.value ? null : c.send,
+              child: const SizedBox(
+                width: 44,
+                height: 44,
+                child:
+                    Icon(Icons.arrow_upward_rounded, color: Colors.white, size: 20),
+              ),
+            ),
+          ),
+        ]),
+        const SizedBox(height: 4),
+        Text(
+          'Enter mengirim · perubahan file tidak pernah otomatis tanpa '
+          'persetujuan.',
+          style: t.small.copyWith(fontSize: 10, color: t.faint),
+        ),
+      ]),
+    );
+  }
+
+  // ── Helpers ───────────────────────────────────────────────────────────
+
+  Future<void> _showNewFileSheet(BuildContext context) async {
+    final field = TextEditingController();
+    final path = await showAppSheet<String>(
+      context,
+      title: 'File baru',
+      subtitle: 'Path relatif dari root project',
+      builder: (ctx) => Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          TextField(
+            controller: field,
+            autofocus: true,
+            textInputAction: TextInputAction.done,
+            style: AppTokens.of(ctx).body,
+            decoration: appInputDecoration(ctx, hint: 'lib/fitur_baru.dart'),
+            onSubmitted: (value) => Navigator.pop(ctx, value),
+          ),
+          const SizedBox(height: 14),
+          PrimaryButton(
+            label: 'Buat file',
+            onPressed: () => Navigator.pop(ctx, field.text),
+          ),
+        ],
+      ),
+    );
+    if (path != null && path.trim().isNotEmpty) {
+      await c.createFile(path);
+    }
+  }
+
+  Future<void> _confirmDeleteActive(BuildContext context) async {
+    final path = c.activePath.value;
+    if (path == null) return;
+    final ok = await confirmSheet(
+      context,
+      title: 'Hapus file?',
+      message: '$path akan dihapus dari disk. Tindakan ini tidak bisa '
+          'dibatalkan (backup hanya dibuat saat menimpa file).',
+      confirmLabel: 'Hapus',
+      destructive: true,
+    );
+    if (ok) await c.deleteFile(path);
+  }
+
+  String _folderName(String path) {
+    final parts = path
+        .replaceAll('\\', '/')
+        .split('/')
+        .where((part) => part.trim().isNotEmpty)
+        .toList();
+    return parts.isEmpty ? path : parts.last;
+  }
+
+  String _formatBytes(int bytes) {
+    if (bytes < 1024) return '$bytes B';
+    if (bytes < 1024 * 1024) return '${(bytes / 1024).toStringAsFixed(1)} KB';
+    return '${(bytes / (1024 * 1024)).toStringAsFixed(2)} MB';
+  }
+
+  IconData _fileIcon(WorkspaceFile file) {
+    final ext = file.extension;
+    if (['png', 'jpg', 'jpeg', 'gif', 'webp', 'ico', 'svg'].contains(ext)) {
+      return Icons.image_outlined;
+    }
+    if (['json', 'yaml', 'yml', 'toml', 'xml', 'ini', 'env', 'plist']
+        .contains(ext)) {
+      return Icons.data_object_rounded;
+    }
+    if (['md', 'markdown', 'txt', 'rst'].contains(ext)) {
+      return Icons.article_outlined;
+    }
+    if (['dart', 'js', 'ts', 'tsx', 'jsx', 'py', 'go', 'rs', 'java', 'kt',
+            'swift', 'c', 'h', 'cpp', 'hpp', 'cs', 'php', 'rb', 'sh', 'bat',
+            'ps1']
+        .contains(ext)) {
+      return Icons.code_rounded;
+    }
+    if (['lock', 'gitignore', 'editorconfig'].contains(file.name)) {
+      return Icons.lock_outline_rounded;
+    }
+    return Icons.insert_drive_file_outlined;
+  }
+
+  String _highlightLanguage(String ext) {
+    const map = {
+      'dart': 'dart',
+      'js': 'javascript',
+      'mjs': 'javascript',
+      'cjs': 'javascript',
+      'jsx': 'javascript',
+      'ts': 'typescript',
+      'tsx': 'typescript',
+      'py': 'python',
+      'rb': 'ruby',
+      'rs': 'rust',
+      'kt': 'kotlin',
+      'kts': 'kotlin',
+      'sh': 'bash',
+      'bash': 'bash',
+      'zsh': 'bash',
+      'bat': 'dos',
+      'cmd': 'dos',
+      'ps1': 'powershell',
+      'yml': 'yaml',
+      'yaml': 'yaml',
+      'md': 'markdown',
+      'html': 'xml',
+      'htm': 'xml',
+      'svg': 'xml',
+      'cs': 'cs',
+      'c++': 'cpp',
+      'h': 'cpp',
+      'hpp': 'cpp',
+      'json': 'json',
+      'xml': 'xml',
+      'css': 'css',
+      'php': 'php',
+      'sql': 'sql',
+      'toml': 'ini',
+      'ini': 'ini',
+      'conf': 'ini',
+    };
+    return map[ext] ?? ext;
+  }
+}

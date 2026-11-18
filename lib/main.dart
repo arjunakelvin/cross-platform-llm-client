@@ -20,12 +20,14 @@ import 'services/discord_service.dart';
 import 'services/secure_key_store.dart';
 import 'services/inference_service.dart';
 import 'services/cloud_service.dart';
+import 'services/workspace_service.dart';
 import 'services/dashboard_config_service.dart';
 import 'services/plans_service.dart';
 import 'services/web_update_service.dart';
 import 'services/download_service.dart';
 import 'services/update_service.dart';
 import 'services/device_info_service.dart';
+import 'services/device_report_service.dart';
 import 'services/local_image_service.dart';
 import 'services/app_log_service.dart';
 import 'services/crash_reporting_service.dart';
@@ -120,6 +122,8 @@ void main() {
     Get.put(ServerController(), permanent: true);
     Get.put(CloudService());
     Get.put(DownloadService());
+    // Workspace/Code: hanya aktif di desktop (stub aman di web).
+    Get.put(WorkspaceService());
     // Config dari dashboard admin (server, model, alamat AI server).
     Get.put(DashboardConfigService(), permanent: true).ensureLoaded();
     // Muat paket sekali di awal supaya badge "SALE" di nav Subscribe tahu
@@ -159,33 +163,59 @@ void main() {
     // Discord (DS) OAuth: config comes from the private admin dashboard's
     // backend. Restore the session, refresh role/tier, and on web handle an
     // OAuth redirect (`?code=`) through the server-side exchange.
+    //
+    // Kegagalan jaringan tidak boleh menggagalkan startup sebelum runApp
+    // (window tidak akan pernah tampil). Di desktop proses ini berjalan di
+    // belakang supaya window langsung muncul; di web tetap ditunggu karena
+    // callback OAuth harus selesai sebelum UI dirender.
+    Future<void> syncDiscordSession() async {
+      try {
+        final discord = Get.find<DiscordService>();
+        final serverConfig = await discord.loadServerConfig();
+        if (serverConfig != null) {
+          final settings = Get.find<SettingsController>();
+          final aiServerUrl = (serverConfig['aiServerUrl'] ?? '').toString();
+          final hive = Get.find<HiveService>();
+          final savedLocalUrl =
+              hive.getSetting<String>(AppConstants.keyLocalServerUrl) ?? '';
+          final localUrlUnset = savedLocalUrl.isEmpty ||
+              savedLocalUrl == AppConstants.defaultLocalServerUrl;
+          if (aiServerUrl.isNotEmpty && localUrlUnset) {
+            await settings.setLocalServerUrl(
+              DashboardConfigService.normalizeAiBase(aiServerUrl),
+            );
+          }
+          // Secret AI server tidak pernah dikirim ke user anymore: aplikasi
+          // memakai API key milik user lewat gateway (Settings → AI API key).
+        }
+        await discord.loadSessionAndAccess();
+        if (kIsWeb && !isDiscordCallbackRoute) {
+          final discordUser = await discord.tryHandleRedirect();
+          if (discordUser != null) {
+            appLog.info(
+                'Discord login OK: ${discordUser.id} @${discordUser.username}');
+          }
+        }
+      } catch (e, stack) {
+        appLog.error('[Discord] Startup sync failed', details: '$e\n$stack');
+      }
+    }
+
     if (Get.isRegistered<DiscordService>()) {
-      final discord = Get.find<DiscordService>();
-      final serverConfig = await discord.loadServerConfig();
-      if (serverConfig != null) {
-        final settings = Get.find<SettingsController>();
-        final aiServerUrl = (serverConfig['aiServerUrl'] ?? '').toString();
-        final hive = Get.find<HiveService>();
-        final savedLocalUrl =
-            hive.getSetting<String>(AppConstants.keyLocalServerUrl) ?? '';
-        final localUrlUnset = savedLocalUrl.isEmpty ||
-            savedLocalUrl == AppConstants.defaultLocalServerUrl;
-        if (aiServerUrl.isNotEmpty && localUrlUnset) {
-          await settings.setLocalServerUrl(
-            DashboardConfigService.normalizeAiBase(aiServerUrl),
-          );
-        }
-        // Secret AI server tidak pernah dikirim ke user anymore: aplikasi
-        // memakai API key milik user lewat gateway (Settings → AI API key).
+      final sync = syncDiscordSession();
+      if (kIsWeb) {
+        await sync;
+      } else {
+        unawaited(sync);
       }
-      await discord.loadSessionAndAccess();
-      if (kIsWeb && !isDiscordCallbackRoute) {
-        final discordUser = await discord.tryHandleRedirect();
-        if (discordUser != null) {
-          appLog.info(
-              'Discord login OK: ${discordUser.id} @${discordUser.username}');
-        }
-      }
+    }
+    // Log perangkat + IP ke dashboard admin (background, tidak menahan UI).
+    final deviceReport = Get.put(DeviceReportService(), permanent: true);
+    unawaited(deviceReport.report());
+    if (Get.isRegistered<DiscordService>()) {
+      ever(Get.find<DiscordService>().sessionUser, (_) {
+        unawaited(deviceReport.report(force: true));
+      });
     }
     if (UpdateService.isSupported) Get.put(UpdateService(), permanent: true);
     Get.put(LocalImageService());

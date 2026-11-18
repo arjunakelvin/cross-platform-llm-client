@@ -11,6 +11,7 @@ import 'package:get/get.dart';
 import 'package:http/http.dart' as http;
 
 import '../core/constants.dart';
+import '../core/api_origin.dart';
 import 'hive_service.dart';
 
 class PlanInfo {
@@ -302,11 +303,7 @@ class PlansService extends GetxService {
   String get _origin {
     final override = AppConstants.apiOriginOverride.trim();
     if (override.isNotEmpty) return override.replaceAll(RegExp(r'/+$'), '');
-    var origin = Uri.base.origin;
-    if (origin == 'null' || origin.isEmpty) {
-      origin = 'https://piercingblow.ai.id';
-    }
-    return origin;
+    return resolveApiOrigin();
   }
 
   String get _sessionToken => (Get.find<HiveService>()

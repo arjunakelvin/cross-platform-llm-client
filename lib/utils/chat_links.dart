@@ -34,7 +34,7 @@ Future<void> openChatLink(BuildContext context, String? href) async {
     final target = value.substring(5).toLowerCase();
     if (target.startsWith('model')) {
       if (Get.isRegistered<HomeController>()) {
-        Get.find<HomeController>().changeTab(1);
+        Get.find<HomeController>().openModels();
       }
       return;
     }

@@ -11,6 +11,7 @@ import '../controllers/chat_controller.dart';
 import '../controllers/settings_controller.dart';
 import '../controllers/model_controller.dart';
 import '../controllers/home_controller.dart';
+import '../controllers/workspace_controller.dart';
 import '../services/cluster_service.dart';
 import '../services/inference_service.dart';
 import '../services/local_image_service.dart';
@@ -27,6 +28,7 @@ import '../widgets/attachment_preview.dart';
 import '../widgets/chat_bubble.dart';
 import '../widgets/chat_drawer.dart';
 import '../widgets/home_empty_state.dart';
+import '../widgets/workspace_side_panel.dart';
 import '../core/ui.dart';
 import '../widgets/thought_disclosure.dart';
 import '../core/haptics.dart';
@@ -99,6 +101,26 @@ class ChatView extends GetView<ChatController> {
         behavior: HitTestBehavior.translucent,
         child: scaffold,
       );
+    }
+    // Desktop saja: panel kode live di samping chat (kiri), chat di kanan.
+    // Di web blok ini tidak pernah dieksekusi, jadi tree widget web sama.
+    if (!kIsWeb) {
+      return Obx(() {
+        final wc = Get.isRegistered<WorkspaceController>()
+            ? Get.find<WorkspaceController>()
+            : null;
+        if (wc == null || !wc.chatPanelOpen.value) return scaffold;
+        final width =
+            (MediaQuery.sizeOf(context).width * 0.4).clamp(340.0, 560.0);
+        final t = AppTokens.of(context);
+        return Row(
+          children: [
+            SizedBox(width: width, child: const WorkspaceSidePanel()),
+            Container(width: 0.5, color: t.hairline),
+            Expanded(child: scaffold),
+          ],
+        );
+      });
     }
     return scaffold;
   }
@@ -190,6 +212,29 @@ class ChatView extends GetView<ChatController> {
         );
       }),
       actions: [
+        if (!kIsWeb)
+          Obx(() {
+            final wc = Get.isRegistered<WorkspaceController>()
+                ? Get.find<WorkspaceController>()
+                : null;
+            final open = wc?.chatPanelOpen.value ?? false;
+            return IconButton(
+              tooltip: open
+                  ? 'Sembunyikan panel kode'
+                  : 'Tampilkan kode di samping chat',
+              icon: Icon(
+                open ? Icons.code_rounded : Icons.code_outlined,
+                size: 21,
+                color: open
+                    ? _appleBlue(context)
+                    : (isDark ? Colors.white70 : Colors.black87),
+              ),
+              onPressed: () {
+                Haptics.selectionClick();
+                wc?.toggleChatPanel();
+              },
+            );
+          }),
         Obx(() {
           if (controller.messages.isEmpty) return const SizedBox.shrink();
           final usage = _contextUsage();
@@ -448,7 +493,7 @@ class ChatView extends GetView<ChatController> {
                     child: TonalButton.neutral(ctx, label: 'Switch model',
                         onTap: () {
                       Navigator.pop(ctx);
-                      Get.find<HomeController>().changeTab(1);
+                      Get.find<HomeController>().openModels();
                     }),
                   ),
                   if (info.canUnload) ...[
@@ -963,7 +1008,7 @@ class ChatView extends GetView<ChatController> {
                               behavior: HitTestBehavior.opaque,
                               onTap: noModel && !loadingModel
                                   ? () =>
-                                      Get.find<HomeController>().changeTab(1)
+                                      Get.find<HomeController>().openModels()
                                   : null,
                               child: Container(
                                 constraints:

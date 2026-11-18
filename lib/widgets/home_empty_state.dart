@@ -248,7 +248,7 @@ class _ModelCard extends StatelessWidget {
 
   void _openModels() {
     Haptics.selectionClick();
-    Get.find<HomeController>().changeTab(1);
+    Get.find<HomeController>().openModels();
   }
 
   @override
@@ -494,7 +494,7 @@ class _Starters extends StatelessWidget {
     Haptics.selectionClick();
     // No local model yet: the composer is disabled, so go pick one.
     if (!ready) {
-      Get.find<HomeController>().changeTab(1);
+      Get.find<HomeController>().openModels();
       return;
     }
     final chat = Get.find<ChatController>();

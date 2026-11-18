@@ -61,6 +61,13 @@ class AppConstants {
   static const String keyLastUpdatePrompt = 'last_update_prompt';
   static const String keySkippedUpdateVersion = 'skipped_update_version';
 
+  // ── Workspace / Code (khusus desktop) ──
+  /// Folder project terakhir yang dibuka di tab Code.
+  static const String keyWorkspaceRoot = 'workspace_root';
+
+  /// Daftar folder project terakhir (maksimal 8).
+  static const String keyWorkspaceRecentRoots = 'workspace_recent_roots';
+
   /// GitHub repository whose releases ship the Android APKs.
   static const String githubRepo = 'orailnoor/cross-platform-llm-client';
   static const String keyServerApiKey = 'server_api_key';
@@ -134,6 +141,9 @@ class AppConstants {
   static const String keyUserApiKey = 'user_gateway_api_key';
   static const String keyUserApiKeyPrefix = 'user_gateway_api_prefix';
 
+  /// ID perangkat per-install (dipakai log perangkat di dashboard admin).
+  static const String keyDeviceReportId = 'device_report_id';
+
   /// Override origin backend (Worker) saat build.
   ///
   /// Dipakai untuk tes lokal: aplikasi dijalankan dari localhost tapi
@@ -142,6 +152,9 @@ class AppConstants {
   static const String apiOriginOverride = String.fromEnvironment(
     'PB_API_ORIGIN',
   );
+
+  /// Origin web resmi (halaman login Discord, dashboard, dsb).
+  static const String webOrigin = 'https://piercingblow.ai.id';
   static const String defaultLiteRtPerformanceMode = 'auto_fast';
   static const int defaultImageSteps = 1;
   static const bool defaultImageGenForceCpu = true;

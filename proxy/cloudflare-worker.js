@@ -3039,6 +3039,93 @@ async function handleAuth(request, env, pathname) {
   return jsonResponse(request, 404, { error: 'Unknown auth endpoint.' });
 }
 
+/// Catat satu kunjungan perangkat. Dipanggil aplikasi (desktop & web) saat
+/// start / login. IP diambil dari header Cloudflare, user dari sesi Bearer
+/// kalau ada. Data disimpan di KV `device_logs` (maks 300 entri terbaru).
+async function handleDeviceVisit(request, env) {
+  if (request.method !== 'POST') {
+    return jsonResponse(request, 405, { error: 'Use POST.' });
+  }
+  let body = {};
+  try {
+    body = await request.json();
+  } catch {
+    body = {};
+  }
+  const text = (value, max = 160) =>
+    String(value == null ? '' : value)
+      .replace(/[\u0000-\u001f\u007f]/g, ' ')
+      .trim()
+      .slice(0, max);
+
+  const deviceId = text(body.deviceId, 80);
+  if (!deviceId) {
+    return jsonResponse(request, 400, { error: 'Missing deviceId.' });
+  }
+
+  let account = null;
+  try {
+    const auth = await sessionAccount(env, request);
+    account = auth ? auth.account : null;
+  } catch {
+    account = null;
+  }
+
+  const forwarded = request.headers.get('x-forwarded-for') || '';
+  const ip = (
+    request.headers.get('cf-connecting-ip') ||
+    forwarded.split(',')[0] ||
+    ''
+  ).trim().slice(0, 64);
+  const now = Date.now();
+  const id = account ? `acc:${account.id}:${deviceId}` : `guest:${deviceId}`;
+  const entry = {
+    id,
+    accountId: account ? String(account.id || '') : '',
+    user: account ? String(account.name || account.id || '') : 'Tamu',
+    userId: account ? String(account.discordId || '') : '',
+    guest: !account,
+    ip,
+    app: text(body.app, 20) || 'web',
+    platform: text(body.platform, 120),
+    osName: text(body.osName, 60),
+    osVersion: text(body.osVersion, 60),
+    browser: text(body.browser, 120),
+    deviceModel: text(body.deviceModel, 120),
+    cpuModel: text(body.cpuModel, 160),
+    gpuModel: text(body.gpuModel, 160),
+    architecture: text(body.architecture, 40),
+    screen: text(body.screen, 40),
+    appVersion: text(body.appVersion, 40),
+    userAgent: text(request.headers.get('user-agent') || '', 300),
+    firstSeen: now,
+    lastSeen: now,
+    visits: 1,
+  };
+
+  try {
+    const logs = await getJson(env.PB_KV, 'device_logs', []);
+    const index = logs.findIndex((item) => String(item.id || '') === id);
+    if (index >= 0) {
+      entry.firstSeen = Number(logs[index].firstSeen) || now;
+      entry.visits = (Number(logs[index].visits) || 0) + 1;
+      logs[index] = entry;
+    } else {
+      logs.push(entry);
+    }
+    if (logs.length > 300) {
+      logs.sort((a, b) => (Number(b.lastSeen) || 0) - (Number(a.lastSeen) || 0));
+      logs.length = 300;
+    }
+    await env.PB_KV.put('device_logs', JSON.stringify(logs));
+  } catch (error) {
+    return jsonResponse(request, 500, {
+      error: `Could not record device: ${error}`,
+    });
+  }
+  return jsonResponse(request, 200, { ok: true });
+}
+
 async function handleAdmin(request, env, pathname) {
   if (!env.ADMIN_KEY) {
     return jsonResponse(request, 503, {
@@ -3051,6 +3138,42 @@ async function handleAdmin(request, env, pathname) {
 
   if (pathname === '/api/admin/health' && request.method === 'GET') {
     return jsonResponse(request, 200, { ok: true, service: 'piercingblow-admin' });
+  }
+
+  // GET /api/admin/device-logs — perangkat yang pernah membuka aplikasi,
+  // lengkap dengan akun (kalau login) dan IP publik dari Cloudflare.
+  if (pathname === '/api/admin/device-logs' && request.method === 'GET') {
+    const logs = await getJson(env.PB_KV, 'device_logs', []);
+    logs.sort((a, b) => (Number(b.lastSeen) || 0) - (Number(a.lastSeen) || 0));
+    return jsonResponse(request, 200, { logs });
+  }
+
+  // DELETE /api/admin/device-logs — hapus satu entri (body {id}) atau semua
+  // entri (body {all: true}).
+  if (pathname === '/api/admin/device-logs' && request.method === 'DELETE') {
+    let body = {};
+    try {
+      body = await request.json();
+    } catch {
+      body = {};
+    }
+    const logs = await getJson(env.PB_KV, 'device_logs', []);
+    const id = body && body.id ? String(body.id) : '';
+    let next = logs;
+    if (id) {
+      next = logs.filter((l) => String(l.id || '') !== id);
+    } else if (body && body.all) {
+      next = [];
+    } else {
+      return jsonResponse(request, 400, {
+        error: 'Sebutkan id perangkat yang mau dihapus (atau all: true).',
+      });
+    }
+    await env.PB_KV.put('device_logs', JSON.stringify(next));
+    return jsonResponse(request, 200, {
+      ok: true,
+      removed: logs.length - next.length,
+    });
   }
 
   // GET /api/admin/model-stats — cache/pemakaian per model untuk dashboard.
@@ -6020,6 +6143,10 @@ export default {
     const pathname = url.pathname.replace(/\/+$/, '') || '/';
 
     try {
+      // Catat perangkat (dipanggil aplikasi desktop & web saat start/login).
+      if (pathname === '/api/device/visit') {
+        return await handleDeviceVisit(request, env);
+      }
       // API key per akun untuk gateway (harus dicek sebelum handleAuth umum).
       if (pathname.startsWith('/api/auth/api-key')) {
         return await handleApiKey(request, env, pathname);

@@ -1261,7 +1261,41 @@ class SettingsView extends GetView<SettingsController> {
       final soc = device.socFamily.value;
       final quantWarning = soc.quantWarning;
 
-      Widget kv(String k, String v, {Color? color}) => Padding(
+      // Identitas ringkas: judul kartu mengikuti platform yang dipakai.
+      final browserLabel = device.browserLabel;
+      final title = kIsWeb
+          ? (browserLabel.isNotEmpty ? browserLabel : 'Browser web')
+          : (device.platformLabel.value.isNotEmpty
+              ? device.platformLabel.value
+              : '$ram GB RAM');
+      final subtitleParts = <String>[
+        if (kIsWeb) ...[
+          if (device.platformLabel.value.isNotEmpty)
+            device.platformLabel.value,
+        ] else ...[
+          '$ram GB RAM',
+          if (device.architecture.value.isNotEmpty) device.architecture.value,
+        ],
+        if (device.deviceModel.value.isNotEmpty) device.deviceModel.value,
+      ];
+      final subtitle = subtitleParts.join(' · ');
+
+      final screen = device.screenResolution.value.isNotEmpty
+          ? device.screenResolution.value
+          : () {
+              final size = MediaQuery.sizeOf(context);
+              final dpr = MediaQuery.devicePixelRatioOf(context);
+              return '${(size.width * dpr).round()} × '
+                  '${(size.height * dpr).round()}';
+            }();
+      final isWindows = !kIsWeb &&
+          device.osName.value.toLowerCase().contains('windows');
+      final isPhone = !kIsWeb && !device.isDesktop.value;
+      final icon = kIsWeb
+          ? Icons.public_rounded
+          : (isPhone ? Icons.smartphone_rounded : Icons.computer_rounded);
+
+      Widget kv(String k, String v, {Color? color, Widget? trailing}) => Padding(
             padding: const EdgeInsets.symmetric(vertical: 5),
             child: Row(children: [
               Text(k, style: t.caption.copyWith(fontSize: 14)),
@@ -1275,6 +1309,10 @@ class SettingsView extends GetView<SettingsController> {
                         color: color ?? t.text,
                         fontFeatures: _tabular)),
               ),
+              if (trailing != null) ...[
+                const SizedBox(width: 6),
+                trailing,
+              ],
             ]),
           );
 
@@ -1282,17 +1320,25 @@ class SettingsView extends GetView<SettingsController> {
         padding: const EdgeInsets.all(16),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Row(children: [
-            const IconBadge(Icons.smartphone_rounded),
+            IconBadge(icon),
             const SizedBox(width: 12),
             Expanded(
               child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text('$ram GB RAM',
+                    Text(title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
                         style: t.bodyStrong.copyWith(fontFeatures: _tabular)),
-                    if (tierHint.isNotEmpty) ...[
+                    if (subtitle.isNotEmpty || tierHint.isNotEmpty) ...[
                       const SizedBox(height: 2),
-                      Text(tierHint, style: t.caption),
+                      Text(
+                          subtitle.isNotEmpty
+                              ? subtitle
+                              : (tierHint.isNotEmpty ? tierHint : ''),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: t.caption),
                     ],
                   ]),
             ),
@@ -1305,6 +1351,54 @@ class SettingsView extends GetView<SettingsController> {
             padding: const EdgeInsets.symmetric(vertical: 12),
             child: Container(height: 0.5, color: t.hairline),
           ),
+          // ── Identitas platform ─────────────────────────────────────────
+          if (device.osName.value.isNotEmpty)
+            kv(kIsWeb ? 'Sistem operasi' : 'Sistem',
+                device.platformLabel.value.isNotEmpty
+                    ? device.platformLabel.value
+                    : device.osName.value),
+          if (!kIsWeb && device.osVersion.value.isNotEmpty)
+            kv('Versi', device.osVersion.value),
+          if (kIsWeb && browserLabel.isNotEmpty) kv('Browser', browserLabel),
+          if (device.deviceModel.value.isNotEmpty)
+            kv('Model perangkat', device.deviceModel.value),
+          if (device.cpuModel.value.isNotEmpty) kv('CPU', device.cpuModel.value),
+          if (device.gpuModel.value.isNotEmpty) kv('GPU', device.gpuModel.value),
+          if (device.architecture.value.isNotEmpty && !isWindows)
+            kv('Arsitektur', device.architecture.value),
+          if (device.hostName.value.isNotEmpty)
+            kv('Hostname', device.hostName.value),
+          kv('Resolusi layar', screen),
+          if (kIsWeb)
+            kv(
+              'IP address',
+              device.ipAddress.value.isNotEmpty
+                  ? device.ipAddress.value
+                  : (device.isLoadingIp.value ? 'Memuat…' : 'Tidak tersedia'),
+              trailing: device.isLoadingIp.value
+                  ? const SizedBox(
+                      width: 12,
+                      height: 12,
+                      child: CircularProgressIndicator(strokeWidth: 1.6),
+                    )
+                  : IconButton(
+                      tooltip: 'Muat ulang IP',
+                      icon: Icon(Icons.refresh_rounded,
+                          size: 15, color: t.muted),
+                      onPressed: device.refreshIp,
+                      visualDensity: VisualDensity.compact,
+                      padding: EdgeInsets.zero,
+                      constraints:
+                          const BoxConstraints(minWidth: 24, minHeight: 24),
+                    ),
+            ),
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 12),
+            child: Container(height: 0.5, color: t.hairline),
+          ),
+          // ── Memori & batas inferensi ───────────────────────────────────
+          kv('RAM total', '$ram GB',
+              color: isLow ? t.orange : null),
           kv('Available memory',
               '${device.availableRamGB.value.toStringAsFixed(1)} GB'),
           kv('Recommended context', '${device.recommendedContextSize}'),

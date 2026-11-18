@@ -9,6 +9,7 @@ import 'model_view.dart';
 import 'plans_view.dart';
 import 'server_view.dart';
 import 'settings_view.dart';
+import 'workspace_view.dart';
 import '../core/haptics.dart';
 import '../services/plans_service.dart';
 import '../widgets/sale_fx.dart';
@@ -21,6 +22,11 @@ class HomeView extends GetView<HomeController> {
         icon: Icons.chat_bubble_outline_rounded,
         activeIcon: Icons.chat_bubble_rounded,
         label: 'Chat'),
+    if (!kIsWeb)
+      _NavItem(
+          icon: Icons.terminal_rounded,
+          activeIcon: Icons.terminal_rounded,
+          label: 'Code'),
     _NavItem(
         icon: Icons.layers_outlined,
         activeIcon: Icons.layers_rounded,
@@ -68,6 +74,7 @@ class HomeView extends GetView<HomeController> {
                     ]
                   : const [
                       ChatView(),
+                      WorkspaceView(),
                       ModelView(),
                       PlansView(),
                       ServerView(),

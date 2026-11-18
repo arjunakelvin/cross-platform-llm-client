@@ -775,10 +775,21 @@ class AccountInfoSheet extends StatelessWidget {
                         if (discordService != null) {
                           final ok = await discordService.beginLogin();
                           if (!ok && !kIsWeb) {
+                            // Desktop: OAuth tidak bisa redirect ke app native,
+                            // jadi arahkan ke halaman login web.
+                            final opened =
+                                await discordService.openWebLogin();
                             showToast(
-                              'Login Discord',
-                              'Login Discord saat ini hanya didukung di versi Web.',
-                              tone: ToastTone.warning,
+                              'Login Discord lewat web',
+                              opened
+                                  ? 'Browser dibuka. Di halaman web, ketuk ikon '
+                                      'akun di kanan atas lalu pilih Login '
+                                      'Discord. Setelah selesai, kembali ke '
+                                      'aplikasi dan salin API key dari Settings.'
+                                  : 'Buka ${discordService.webLoginUrl} di browser, '
+                                      'lalu ketuk ikon akun → Login Discord.',
+                              tone: ToastTone.info,
+                              duration: const Duration(seconds: 7),
                             );
                           }
                         }

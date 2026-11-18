@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:get/get.dart';
 import 'package:http/http.dart' as http;
 import '../core/constants.dart';
+import '../core/api_origin.dart';
 import '../core/format.dart';
 import 'dashboard_config_service.dart';
 import 'discord_service.dart';
@@ -1018,9 +1019,9 @@ class CloudService extends GetxService {
     if (override.isNotEmpty) {
       return '${override.replaceAll(RegExp(r'/+$'), '')}/api?url=';
     }
-    var origin = Uri.base.origin;
-    if (origin == 'null' || origin.isEmpty) {
-      origin = 'https://piercingblow.ai.id';
+    var origin = resolveApiOrigin();
+    if (origin.isEmpty) {
+      origin = AppConstants.webOrigin;
     }
     return '$origin/api?url=';
   }

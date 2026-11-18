@@ -30,6 +30,7 @@ migrate_working_dir/
 .pub/
 /build/
 /coverage/
+/dist/
 
 # Artefak lokal wrangler (cache, state dev, bundle dry-run)
 /proxy/.wrangler/

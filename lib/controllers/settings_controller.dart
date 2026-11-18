@@ -6,6 +6,7 @@ import 'package:get/get.dart';
 import 'package:http/http.dart' as http;
 import 'package:package_info_plus/package_info_plus.dart';
 import '../core/constants.dart';
+import '../core/api_origin.dart';
 import '../core/haptics.dart';
 import '../core/ui.dart';
 import '../models/usage_stats.dart';
@@ -947,14 +948,16 @@ class SettingsController extends GetxController {
     final saved =
         (_hive.getSetting<String>(AppConstants.keyGatewayBaseUrl) ?? '').trim();
     if (saved.isNotEmpty) {
-      final origin = Uri.tryParse(saved)?.origin ?? '';
-      if (origin.isNotEmpty && origin != 'null') return origin;
+      String savedOrigin = '';
+      try {
+        final origin = Uri.tryParse(saved)?.origin ?? '';
+        if (origin.isNotEmpty && origin != 'null') savedOrigin = origin;
+      } catch (_) {
+        // URL non-http (mis. file://) tidak punya origin.
+      }
+      if (savedOrigin.isNotEmpty) return savedOrigin;
     }
-    var origin = Uri.base.origin;
-    if (origin == 'null' || origin.isEmpty) {
-      origin = 'https://piercingblow.ai.id';
-    }
-    return origin;
+    return resolveApiOrigin();
   }
 
   /// Base URL OpenAI-compatible untuk API key user, contoh

@@ -49,7 +49,13 @@ class ModelView extends GetView<ModelController> {
         title: 'Models',
         actions: [
           Obx(() {
-            if (controller.modelScope.value == 'online') {
+            final scope = controller.modelScope.value;
+            // Web: perilaku lama (Import tetap seperti sebelumnya).
+            // Desktop: tombol + Import hanya relevan untuk model lokal, jadi
+            // tidak lagi muncul di tab Model List.
+            if (kIsWeb) {
+              if (scope == 'online') return const SizedBox.shrink();
+            } else if (scope != 'local' && scope != 'browse') {
               return const SizedBox.shrink();
             }
             return _TextAction(

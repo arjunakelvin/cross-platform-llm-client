@@ -5,8 +5,10 @@ import 'dart:math';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:get/get.dart';
 import 'package:http/http.dart' as http;
+import 'package:url_launcher/url_launcher.dart';
 
 import '../controllers/settings_controller.dart';
+import '../core/api_origin.dart';
 import '../core/constants.dart';
 import 'admin_db_service.dart';
 import 'app_log_service.dart';
@@ -82,14 +84,8 @@ class DiscordService extends GetxService {
       _enabled.value && _clientId.isNotEmpty && _redirectUri.isNotEmpty;
 
   /// Same-origin worker base; falls back to the official host when the app
-  /// is opened from file:// or another origin.
-  String get _apiBase {
-    var origin = Uri.base.origin;
-    if (origin == 'null' || origin.isEmpty) {
-      origin = 'https://piercingblow.ai.id';
-    }
-    return '$origin/api';
-  }
+  /// is opened from file:// (desktop) or another origin.
+  String get _apiBase => '${resolveApiOrigin()}/api';
 
   @override
   void onInit() {
@@ -182,13 +178,7 @@ class DiscordService extends GetxService {
   ///
   /// `https://piercingblow.ai.id/auth/discord` — URL yang harus
   /// didaftarkan di Discord Developer Portal → OAuth2 → Redirects.
-  String get defaultRedirectUri {
-    var origin = Uri.base.origin;
-    if (origin == 'null' || origin.isEmpty) {
-      origin = 'https://piercingblow.ai.id';
-    }
-    return '$origin/auth/discord';
-  }
+  String get defaultRedirectUri => '${resolveApiOrigin()}/auth/discord';
 
   /// Restores the session from storage and refreshes role/tier from the
   /// server so bans and tier changes apply without re-login.
@@ -339,6 +329,27 @@ class DiscordService extends GetxService {
   /// Membersihkan address bar setelah callback OAuth selesai — supaya URL
   /// callback (dengan ?code=... / ?iss=...) tidak tinggal di address bar.
   void resetCallbackUrl([String path = '/']) => dso.discordResetUrl(path);
+
+  /// Halaman login Discord di web (dipakai aplikasi desktop Windows).
+  String get webLoginUrl => '${AppConstants.webOrigin}/?discord=login';
+
+  /// Desktop: buka halaman login Discord di browser default.
+  ///
+  /// OAuth Discord hanya bisa menyelesaikan redirect di web (butuh origin
+  /// https), jadi aplikasi native mengarahkan user ke halaman login web.
+  Future<bool> openWebLogin() async {
+    try {
+      final ok = await launchUrl(
+        Uri.parse(webLoginUrl),
+        mode: LaunchMode.externalApplication,
+      );
+      _log('Discord web login opened: $ok ($webLoginUrl)');
+      return ok;
+    } catch (e) {
+      _log('Could not open Discord web login', details: e, error: true);
+      return false;
+    }
+  }
 
   /// On startup: if the browser URL contains an OAuth `code`, sends it to
   /// the worker (which exchanges it server-side), stores the session, and

@@ -1,4 +1,11 @@
 # Project-level configuration.
+#
+# CMake 4 menghapus kompatibilitas `cmake_minimum_required` < 3.5, sementara
+# Firebase C++ SDK (dipakai plugin firebase_core di Windows) masih menulis
+# VERSION 3.1. Set batas minimum policy ini supaya build Windows tetap jalan.
+if(POLICY CMP0000)
+  set(CMAKE_POLICY_VERSION_MINIMUM 3.5)
+endif()
 cmake_minimum_required(VERSION 3.14)
 project(privatelm LANGUAGES CXX)
 
