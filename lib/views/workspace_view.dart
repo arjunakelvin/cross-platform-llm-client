@@ -248,6 +248,77 @@ class _WorkspaceViewState extends State<WorkspaceView> {
 
   // ── Files pane ────────────────────────────────────────────────────────
 
+  /// Path breadcrumb ala VS Code — menampilkan lokasi file yang sedang
+  /// dibuka supaya pengguna tahu persis di mana file tersebut berada.
+  Widget _breadcrumbBar(BuildContext context) {
+    final t = AppTokens.of(context);
+    return Obx(() {
+      final p = c.activePath.value;
+      if (p == null || p.isEmpty) return const SizedBox.shrink();
+      return Container(
+        width: double.infinity,
+        padding: const EdgeInsets.fromLTRB(12, 4, 12, 4),
+        decoration: BoxDecoration(
+          border: Border(
+            top: BorderSide(color: t.hairline, width: 0.5),
+          ),
+        ),
+        child: Row(
+          children: [
+            Icon(Icons.folder_open_outlined, size: 12, color: t.faint),
+            const SizedBox(width: 6),
+            Expanded(
+              child: Text(
+                p,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: t.small.copyWith(
+                  fontSize: 10.5,
+                  fontFamily: 'monospace',
+                  color: t.faint,
+                ),
+              ),
+            ),
+          ],
+        ),
+      );
+    });
+  }
+
+  /// Garis vertikal pemandu (indent guide) ala VS Code.
+  Widget _indentGuides(BuildContext context, int depth) {
+    final t = AppTokens.of(context);
+    if (depth <= 0) return const SizedBox.shrink();
+    final color = t.faint.withValues(alpha: 0.30);
+    return Row(
+      children: List.generate(
+        depth,
+        (i) => Padding(
+          padding: const EdgeInsets.only(left: 8, right: 4),
+          child: SizedBox(
+            width: 1,
+            height: double.infinity,
+            child: ColoredBox(color: color),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _withIndent(BuildContext context, int depth, Widget child) {
+    return Stack(
+      children: [
+        Positioned(
+          left: 0,
+          top: 0,
+          bottom: 0,
+          child: _indentGuides(context, depth),
+        ),
+        child,
+      ],
+    );
+  }
+
   Widget _buildFilesPane(BuildContext context) {
     final t = AppTokens.of(context);
     return Container(
@@ -302,6 +373,7 @@ class _WorkspaceViewState extends State<WorkspaceView> {
             ),
           ),
         ),
+        _breadcrumbBar(context),
         Expanded(
           child: c.isScanning.value
               ? Center(
@@ -487,6 +559,35 @@ class _WorkspaceViewState extends State<WorkspaceView> {
   Widget _folderRow(BuildContext context, _TreeItem item, AppTokens t) {
     final relPath = item.folderPath ?? '';
     final collapsed = _collapsedDirs.contains(relPath);
+    final row = Container(
+      padding: EdgeInsets.only(
+          left: 10.0 + item.depth * 14, right: 8, top: 5, bottom: 5),
+      child: Row(children: [
+        Icon(
+          collapsed
+              ? Icons.chevron_right_rounded
+              : Icons.expand_more_rounded,
+          size: 16,
+          color: t.muted,
+        ),
+        const SizedBox(width: 2),
+        Icon(
+          collapsed ? Icons.folder_rounded : Icons.folder_open_rounded,
+          size: 15,
+          color: const Color(0xFFE3B341),
+        ),
+        const SizedBox(width: 8),
+        Expanded(
+          child: Text(item.name,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: t.body.copyWith(
+                  fontSize: 13, fontWeight: FontWeight.w600)),
+        ),
+        Text('${item.childCount}',
+            style: t.small.copyWith(fontSize: 10.5, color: t.faint)),
+      ]),
+    );
     return InkWell(
       onTap: () => setState(() {
         if (collapsed) {
@@ -495,35 +596,7 @@ class _WorkspaceViewState extends State<WorkspaceView> {
           _collapsedDirs.add(relPath);
         }
       }),
-      child: Container(
-        padding: EdgeInsets.only(
-            left: 10.0 + item.depth * 14, right: 8, top: 5, bottom: 5),
-        child: Row(children: [
-          Icon(
-            collapsed
-                ? Icons.chevron_right_rounded
-                : Icons.expand_more_rounded,
-            size: 16,
-            color: t.muted,
-          ),
-          const SizedBox(width: 2),
-          Icon(
-            collapsed ? Icons.folder_rounded : Icons.folder_open_rounded,
-            size: 15,
-            color: const Color(0xFFE3B341),
-          ),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Text(item.name,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: t.body.copyWith(
-                    fontSize: 13, fontWeight: FontWeight.w600)),
-          ),
-          Text('${item.childCount}',
-              style: t.small.copyWith(fontSize: 10.5, color: t.faint)),
-        ]),
-      ),
+      child: _withIndent(context, item.depth + 1, row),
     );
   }
 
@@ -531,7 +604,7 @@ class _WorkspaceViewState extends State<WorkspaceView> {
     final t = AppTokens.of(context);
     final selected = c.activePath.value == file.relativePath;
     final inContext = c.contextPaths.contains(file.relativePath);
-    return InkWell(
+    final row = InkWell(
       onTap: () => _openFile(file.relativePath),
       child: Container(
         color: selected ? t.accent.withValues(alpha: 0.10) : Colors.transparent,
@@ -573,6 +646,7 @@ class _WorkspaceViewState extends State<WorkspaceView> {
         ]),
       ),
     );
+    return _withIndent(context, depth + 1, row);
   }
 
   // ── Editor pane ───────────────────────────────────────────────────────

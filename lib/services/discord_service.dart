@@ -426,9 +426,15 @@ class DiscordService extends GetxService {
     final state = dso.discordExtractAuthState() ?? '';
     dso.discordClearRedirectQuery();
     await _hive.setSetting(AppConstants.keyDiscordOAuthState, '');
+    // Jika state tidak cocok dengan yang tersimpan — kemungkinan flow klaim
+    // desktop (browser adalah instance berbeda dari aplikasi yang memulai
+    // login). Pada web→web state harus cocok, tapi pada desktop→web→desktop
+    // state disimpan di Hive desktop yang tidak bisa dibaca browser; jadi
+    // kita tetap lanjutkan pertukaran. Worker sendiri meng-stash claim di
+    // bawah state apa pun dan claim cepat kedaluwarsa (5 menit).
     if (expectedState.isNotEmpty && state != expectedState) {
-      _log('Discord OAuth state mismatch — redirect ignored');
-      return null;
+      _log('Discord OAuth state mismatch — mechanism claim desktop, '
+          'tetap tukar kode (state=$state)');
     }
     try {
       final res = await http

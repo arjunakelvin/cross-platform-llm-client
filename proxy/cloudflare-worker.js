@@ -4753,26 +4753,92 @@ function stripHtml(html) {
     .trim();
 }
 
-/// Bing membungkus URL asli di parameter `u` (a1 + base64url).
-/// Kembalikan URL asli, atau URL apa adanya jika bukan wrapper Bing.
-function decodeBingUrl(u) {
+/// Scrape hasil dari DuckDuckGo lite (HTML sederhana, cepat, relevan).
+/// Bisa gagal cukup sering dari IP datacenter — dipakai hanya sebagai salah
+/// satu dari dua sumber, dan hasil DDG digabung dengan Wikipedia.
+async function ddgSearch(q) {
   try {
-    const parsed = new URL(u);
-    const uParam = parsed.searchParams.get('u');
-    if (uParam && uParam.length > 2) {
-      const b64 = uParam.slice(2).replace(/-/g, '+').replace(/_/g, '/');
-      const padded = b64 + '='.repeat((4 - (b64.length % 4)) % 4);
-      const decoded = atob(padded);
-      if (decoded.startsWith('http')) return decoded;
+    const res = await fetch(
+      'https://lite.duckduckgo.com/lite/?q=' + encodeURIComponent(q),
+      {
+        headers: {
+          'User-Agent':
+            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
+            + '(KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
+          'Accept': 'text/html,application/xhtml+xml,*/*;q=0.9',
+          'Accept-Language': 'en-US,en;q=0.9,id;q=0.8',
+          'Referer': 'https://duckduckgo.com/',
+        },
+      },
+    );
+    if (!res.ok) {
+      return { ok: false, error: `DuckDuckGo returned HTTP ${res.status}` };
     }
-    return /^https?:\/\//.test(u) ? u : '';
-  } catch (_) {
-    return /^https?:\/\//.test(u) ? u : '';
+    const html = await res.text();
+    const results = [];
+    const linkRe =
+      /<a\s+rel="nofollow"\s+href="([^"]+)"[^>]*class='result-link'>([\s\S]*?)<\/a>/g;
+    let match;
+    while ((match = linkRe.exec(html)) !== null && results.length < 6) {
+      const href = match[1];
+      const uddg = /uddg=([^&]+)/.exec(href);
+      const target = uddg ? decodeURIComponent(uddg[1]) : '';
+      if (!target) continue;
+      const title = stripHtml(match[2]).slice(0, 200);
+      if (!title) continue;
+      const rest = html.slice(linkRe.lastIndex);
+      const snippetMatch =
+        /class='result-snippet'[^>]*>([\s\S]*?)<\/td>/.exec(rest);
+      const snippet = snippetMatch ? stripHtml(snippetMatch[1]).slice(0, 400) : '';
+      results.push({ title, url: target, snippet });
+    }
+    return { ok: true, results };
+  } catch (error) {
+    return { ok: false, error: `DuckDuckGo failed: ${error}` };
   }
 }
 
-/// GET /api/search?q=... — hasil pencarian web dari Bing (HTML di-scrape).
+/// Wikipedia OpenSearch (id + en) — sumber autoritatif, gratis, tanpa key,
+/// hampir selalu tersedia dari semua network.
+async function wikiSearch(q) {
+  const results = [];
+  const seen = new Set();
+  for (const host of ['id.wikipedia.org', 'en.wikipedia.org']) {
+    try {
+      const url = host + '/w/api.php?action=query&list=search&srsearch='
+        + encodeURIComponent(q)
+        + '&srlimit=6&format=json&srprop=snippet&srinfo=suggestion';
+      const res = await fetch(url, {
+        headers: { 'User-Agent': 'PiercingBlowBot/1.0', 'Accept': 'application/json' },
+      });
+      if (!res.ok) continue;
+      const data = await res.json();
+      const items = (data && data.query && data.query.search) || [];
+      for (const item of items) {
+        if (Number(item.ns || 0) !== 0) continue;
+        const title = stripHtml(String(item.title || '')).slice(0, 200);
+        if (!title) continue;
+        const key = title.toLowerCase();
+        if (seen.has(key)) continue;
+        seen.add(key);
+        const pageUrl = host + '/wiki/' + encodeURIComponent(title.replace(/ /g, '_'));
+        const snippet = stripHtml(String(item.snippet || '')).slice(0, 400);
+        results.push({ title, url: pageUrl, snippet });
+        if (results.length >= 6) break;
+      }
+    } catch (_) {
+      // Host Wikipedia ini gagal — coba host lainnya.
+    }
+    if (results.length >= 6) break;
+  }
+  return results;
+}
+
+/// GET /api/search?q=... — gabungkan hasil DuckDuckGo lite + Wikipedia
+/// OpenSearch (DDG: hasil mentah web; Wikipedia: konten autoritatif).
 /// Hasil di-cache di KV 10 menit per query supaya tidak di-hammer hulu.
+/// Bing sengaja dihapus: dari IP datacenter Bing menyajikan sampah
+/// deterministik (halaman Microsoft/Las Vegas) yang merusak jawaban AI.
 async function handleSearch(request, env, url) {
   const q = (url.searchParams.get('q') || '').trim().slice(0, 200);
   if (!q) {
@@ -4786,40 +4852,24 @@ async function handleSearch(request, env, url) {
       return jsonResponse(request, 200, cached);
     }
   } catch (_) {
-    // KV gagal dibaca — lanjut fetch langsung.
+    // Cache gagal dibaca — lanjut fetch langsung.
   }
   try {
-    const res = await fetch(
-      'https://www.bing.com/search?setlang=en-US&q=' + encodeURIComponent(q),
-      {
-        headers: {
-          'User-Agent':
-            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
-          'Accept-Language': 'en-US,en;q=0.9,id;q=0.8',
-        },
-      },
-    );
-    if (!res.ok) {
-      return jsonResponse(request, 502, {
-        error: `Search upstream returned HTTP ${res.status}`,
-      });
-    }
-    const html = await res.text();
+    const [ddg, wiki] = await Promise.all([ddgSearch(q), wikiSearch(q)]);
+    const seen = new Set();
     const results = [];
-    const blocks = html.split('<li class="b_algo"');
-    for (let i = 1; i < blocks.length && results.length < 6; i++) {
-      const block = blocks[i];
-      const linkMatch = block.match(/<h2><a[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a><\/h2>/);
-      if (!linkMatch) continue;
-      const decoded = decodeBingUrl(linkMatch[1].replaceAll('&amp;', '&'));
-      if (!decoded) continue;
-      const title = stripHtml(linkMatch[2]).slice(0, 200);
-      if (!title) continue;
-      const snippetMatch =
-        block.match(/<p class="b_lineclamp2[^"]*"[^>]*>([\s\S]*?)<\/p>/) ||
-        block.match(/<p[^>]*>([\s\S]*?)<\/p>/);
-      const snippet = snippetMatch ? stripHtml(snippetMatch[1]).slice(0, 400) : '';
-      results.push({ title, url: decoded, snippet });
+    for (const item of [...(ddg && ddg.results ? ddg.results : []), ...wiki]) {
+      if (!item || !item.title || !item.url) continue;
+      const key = item.title.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      results.push(item);
+      if (results.length >= 6) break;
+    }
+    if (results.length === 0) {
+      return jsonResponse(request, 502, {
+        error: 'Search unavailable — coba lagi sebentar.',
+      });
     }
     const payload = { query: q, results };
     try {
@@ -6456,8 +6506,7 @@ export default {
           iosUrl: String(releaseCfg.releaseIosUrl || ''),
         });
       }
-      // GET /api/search?q=... — hasil pencarian web (Bing di-scrape server-side,
-      // tanpa API key). Dipakai "web search" di chat aplikasi.
+      // GET /api/search?q=... — hasil pencarian web (DDG lite + Wikipedia).
       if (pathname === '/api/search' && request.method === 'GET') {
         return await handleSearch(request, env, new URL(request.url));
       }

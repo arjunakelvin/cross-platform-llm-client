@@ -12,6 +12,7 @@ import 'chat_video_card.dart';
 import 'svg_card.dart';
 import 'image_viewer.dart';
 import '../core/haptics.dart';
+import 'thought_disclosure.dart';
 import '../utils/math_syntax.dart';
 import '../widgets/math_builder.dart';
 import '../widgets/code_block.dart';
@@ -253,6 +254,12 @@ class _ChatBubbleState extends State<ChatBubble>
       child: Padding(
         padding: const EdgeInsets.fromLTRB(20, 10, 20, 4),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          if (thoughtParts.hasThought)
+            ThoughtDisclosure(
+              thought: thoughtParts.thought,
+              durationSeconds: message.thoughtDurationSeconds,
+              styleSheet: _thoughtMarkdownStyle(context),
+            ),
           if (answerContent.isNotEmpty) ...[
             MarkdownBody(
               data: answerContent,
@@ -322,6 +329,33 @@ class _ChatBubbleState extends State<ChatBubble>
 
   /// Answer text style — shared with the streaming reply so text doesn't
   /// shift when generation finishes.
+  MarkdownStyleSheet _thoughtMarkdownStyle(BuildContext context) {
+    final muted = Theme.of(context).hintColor;
+    final base = GoogleFonts.inter(fontSize: 13, color: muted, height: 1.4);
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+
+    return MarkdownStyleSheet.fromTheme(Theme.of(context)).copyWith(
+      p: base,
+      a: base.copyWith(
+        color: Theme.of(context).colorScheme.primary,
+        decoration: TextDecoration.underline,
+      ),
+      strong: base.copyWith(fontWeight: FontWeight.w600),
+      em: base.copyWith(fontStyle: FontStyle.italic),
+      listBullet: base,
+      code: GoogleFonts.firaCode(
+        fontSize: 11,
+        color: muted,
+        backgroundColor:
+            isDark ? const Color(0xFF2C2C2E) : const Color(0xFFE5E5EA),
+      ),
+      codeblockDecoration: BoxDecoration(
+        color: isDark ? const Color(0xFF2C2C2E) : const Color(0xFFE5E5EA),
+        borderRadius: BorderRadius.circular(10),
+      ),
+    );
+  }
+
   String _formatGenTime(int ms) {
     if (ms < 1000) return '${ms}ms';
     if (ms < 60000) return '${(ms / 1000).toStringAsFixed(1)}s';
