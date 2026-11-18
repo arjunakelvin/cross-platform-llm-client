@@ -12,8 +12,6 @@ import '../core/api_origin.dart';
 import '../core/constants.dart';
 import 'admin_db_service.dart';
 import 'app_log_service.dart';
-import 'discord_loopback_io.dart'
-    if (dart.library.html) 'discord_loopback_stub.dart';
 import 'discord_oauth_stub.dart'
     if (dart.library.html) 'discord_oauth_web.dart' as dso;
 import 'hive_service.dart';
@@ -365,86 +363,55 @@ class DiscordService extends GetxService {
     }
     final state = '${DateTime.now().millisecondsSinceEpoch.toRadixString(36)}'
         '${Random().nextInt(0xFFFFFF).toRadixString(36)}';
-    final redirectUri =
-        'http://127.0.0.1:${DiscordLoopback.preferredPort}/auth/discord';
-
-    // 1) Bind server lokal DULU — kalau port terpakai, fallback ke alur web.
-    final started = await DiscordLoopback.start(state);
-    if (!started) return _openWebRedirectFlow(state);
-
-    // 2) Buka browser dengan redirect loopback.
+    // Pakai flow web yang sama: buka browser ke Discord OAuth (redirect URI
+    // tetap https://piercingblow.ai.id/auth/discord yang didaftarkan di
+    // Discord Portal). Setelah login selesai di browser, worker menyimpan
+    // claim singkat di KV (`desktop_claim:<state>`) — desktop lalu polling
+    // /api/auth/desktop-claim?state=... untuk mengambil tokennya dan
+    // menyimpan sesi di aplikasi (bukan hanya di browser).
+    await _hive.setSetting(AppConstants.keyDiscordOAuthState, state);
     final url = _buildAuthorizeUrl(state, redirectUri);
     try {
       final ok = await launchUrl(
         Uri.parse(url),
         mode: LaunchMode.externalApplication,
       );
-      if (!ok) {
-        await DiscordLoopback.close();
-        return false;
-      }
-      // 3) Tunggu callback dari browser, lalu tukar code -> token.
-      final result = await DiscordLoopback.wait(
-        expectedState: state,
-        timeout: const Duration(minutes: 3),
-      );
-      if (result == null) return false;
-      final code = result['code'] ?? '';
-      if (code.isEmpty) return false;
-      return await _exchangeCode(code, redirectUri);
-    } catch (e) {
-      _log('Discord loopback login failed', details: e, error: true);
-      await DiscordLoopback.close();
-      return false;
-    }
-  }
-
-  /// Fallback: buka alur https (Discord → /auth/discord di web).
-  Future<bool> _openWebRedirectFlow(String state) async {
-    final url = _buildAuthorizeUrl(state, redirectUri);
-    try {
-      final ok = await launchUrl(
-        Uri.parse(url),
-        mode: LaunchMode.externalApplication,
-      );
-      if (ok) {
-        await _hive.setSetting(AppConstants.keyDiscordOAuthState, state);
-      }
-      return ok;
+      if (!ok) return false;
     } catch (e) {
       _log('Discord web login failed', details: e, error: true);
       return false;
     }
-  }
-
-  Future<bool> _exchangeCode(String code, String redirectUri) async {
-    try {
-      final res = await http.post(
-        Uri.parse('$_apiBase/auth/discord'),
-        headers: {'Content-Type': 'application/json'},
-        body: jsonEncode({'code': code, 'redirectUri': redirectUri}),
-      ).timeout(const Duration(seconds: 20));
-      if (res.statusCode != 200) {
-        _log('Token exchange failed (HTTP ${res.statusCode})',
-            details: res.body);
-        return false;
+    // Polling worker — maks 2 menit (60 × 2 detik).
+    for (var attempt = 0; attempt < 60; attempt++) {
+      await Future.delayed(const Duration(seconds: 2));
+      try {
+        final res = await http
+            .get(
+              Uri.parse('$_apiBase/auth/desktop-claim?state=$state'),
+              headers: const {'Accept': 'application/json'},
+            )
+            .timeout(const Duration(seconds: 10));
+        if (res.statusCode != 200) continue;
+        final data = jsonDecode(res.body);
+        if (data is! Map) continue;
+        if (data['ok'] != true) continue;
+        final token = (data['token'] ?? '').toString();
+        final userMap = data['user'];
+        final account = data['account'];
+        if (token.isEmpty || userMap is! Map) continue;
+        await _saveSession(
+          DiscordUser.fromMap(userMap),
+          token,
+          account is Map ? Map<String, dynamic>.from(account) : null,
+        );
+        unawaited(recomputeAccess());
+        return true;
+      } catch (_) {
+        continue;
       }
-      final data = jsonDecode(res.body) as Map<String, dynamic>;
-      final token = (data['token'] ?? '').toString();
-      final userMap = data['user'];
-      final account = data['account'];
-      if (token.isEmpty || userMap is! Map) return false;
-      await _saveSession(
-        DiscordUser.fromMap(userMap),
-        token,
-        account is Map ? Map<String, dynamic>.from(account) : null,
-      );
-      unawaited(recomputeAccess());
-      return true;
-    } catch (e) {
-      _log('Token exchange error', details: e, error: true);
-      return false;
     }
+    _log('Discord login: timeout menunggu claim dari browser (120 dtk)');
+    return false;
   }
 
   /// On startup: if the browser URL contains an OAuth `code`, sends it to
@@ -468,7 +435,7 @@ class DiscordService extends GetxService {
           .post(
             Uri.parse('$_apiBase/auth/discord'),
             headers: {'Content-Type': 'application/json'},
-            body: jsonEncode({'code': code}),
+            body: jsonEncode({'code': code, 'state': state}),
           )
           .timeout(const Duration(seconds: 30));
       if (res.statusCode != 200) {

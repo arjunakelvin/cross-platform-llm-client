@@ -3013,6 +3013,29 @@ async function handleAuth(request, env, pathname) {
     await env.PB_KV.put(`session:${sessionToken}`, accountId, {
       expirationTtl: SESSION_TTL_SECONDS,
     });
+    // Simpan claim short-lived (TTL 5 menit) — dipakai aplikasi native (desktop)
+    // yang menunggu login selesai di browser. Desktop polling endpoint
+    // /api/auth/desktop-claim dengan state yang sama untuk mengambil token.
+    const clientState = body && body.state ? String(body.state).trim() : '';
+    if (clientState) {
+      try {
+        await env.PB_KV.put(
+          `desktop_claim:${clientState}`,
+          JSON.stringify({
+            token: sessionToken,
+            user: {
+              id: discordId,
+              username,
+              email: String(discordUser.email || ''),
+            },
+            account,
+          }),
+          { expirationTtl: 300 },
+        );
+      } catch (_) {
+        // Gagal menyimpan claim tidak membatalkan login.
+      }
+    }
     return jsonResponse(request, 200, {
       token: sessionToken,
       user: {
@@ -3021,6 +3044,43 @@ async function handleAuth(request, env, pathname) {
         email: String(discordUser.email || ''),
       },
       account,
+    });
+  }
+
+  // GET /api/auth/desktop-claim?state=... — desktop (aplikasi native) meng-claim
+  // token yang disimpan worker saat login selesai di browser. Tidak perlu
+  // otentikasi tambahan: `state` adalah string acak unik per percobaan login
+  // (pola yang sama seperti CSRF state), berlaku singkat & menghilang setelah
+  // diambil sekali.
+  if (pathname === '/api/auth/desktop-claim' && request.method === 'GET') {
+    const reqUrl = new URL(request.url);
+    const state = (reqUrl.searchParams.get('state') || '').trim();
+    if (!state) {
+      return jsonResponse(request, 400, { error: 'Missing state parameter.' });
+    }
+    const key = `desktop_claim:${state}`;
+    let claim = null;
+    try {
+      claim = await getJson(env.PB_KV, key, null);
+    } catch {
+      claim = null;
+    }
+    if (!claim || typeof claim !== 'object' || !claim.token) {
+      return jsonResponse(request, 404, {
+        ok: false,
+        error: 'Claim not found or expired.',
+      });
+    }
+    try {
+      await env.PB_KV.delete(key);
+    } catch {
+      // Gagal menghapus tidak fatal — TTL otomatis membersihkan.
+    }
+    return jsonResponse(request, 200, {
+      ok: true,
+      token: claim.token,
+      user: claim.user || null,
+      account: claim.account || null,
     });
   }
 
