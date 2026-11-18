@@ -130,6 +130,7 @@ class SettingsView extends GetView<SettingsController> {
             const SectionHeader('About'),
             AppGroup(dividerIndent: 60, children: [
               if (showUpdates) _buildUpdatesRow(context),
+              if (kIsWeb) _buildDownloadsRow(context),
               _navRow(
                 context,
                 icon: Icons.smartphone_rounded,
@@ -1055,6 +1056,71 @@ class SettingsView extends GetView<SettingsController> {
       onTap: () => Get.to(() => _SettingsPage(
           title: 'App updates', builder: (ctx) => _buildUpdatesGroup(ctx))),
     );
+  }
+
+  // ─── Download aplikasi (hanya web) — link di-set di dashboard admin ───
+
+  Widget _buildDownloadsRow(BuildContext context) {
+    final updates = Get.find<UpdateService>();
+    return Obx(() {
+      final version = updates.adminReleaseVersion.value;
+      return AppRow(
+        icon: Icons.download_rounded,
+        title: 'Download aplikasi',
+        subtitle: version.isNotEmpty
+            ? 'Versi terbaru: $version'
+            : 'Windows · Android · iOS',
+        chevron: true,
+        onTap: () => Get.to(() => _SettingsPage(
+            title: 'Download aplikasi',
+            builder: (ctx) => _buildDownloadsGroup(ctx))),
+      );
+    });
+  }
+
+  Widget _buildDownloadsGroup(BuildContext context) {
+    final updates = Get.find<UpdateService>();
+    final t = AppTokens.of(context);
+    Future<void> open(String url) async {
+      if (url.isEmpty) return;
+      await launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication);
+    }
+
+    return Obx(() {
+      final version = updates.adminReleaseVersion.value;
+      final windows = updates.releaseWindowsUrl.value;
+      final android = updates.releaseAndroidUrl.value;
+      final ios = updates.releaseIosUrl.value;
+
+      Widget platform(String iconKey, String label, String sub, String url) {
+        final enabled = url.isNotEmpty;
+        return AppRow(
+          icon: iconKey == 'android'
+              ? Icons.android_rounded
+              : iconKey == 'ios'
+                  ? Icons.phone_iphone_rounded
+                  : Icons.desktop_windows_rounded,
+          title: label,
+          subtitle: enabled ? sub : 'Link belum di-set di dashboard admin',
+          trailing: enabled
+              ? Icon(Icons.arrow_forward_rounded, color: t.muted, size: 20)
+              : Text('Segera', style: t.caption.copyWith(fontSize: 12)),
+          chevron: enabled,
+          onTap: enabled ? () => open(url) : null,
+        );
+      }
+
+      return AppGroup(dividerIndent: 60, children: [
+        if (version.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+            child: Text('Versi terbaru: $version', style: t.bodyStrong),
+          ),
+        platform('windows', 'Windows Desktop', 'File .zip portable', windows),
+        platform('android', 'Android', 'Install file APK', android),
+        platform('ios', 'iOS', 'TestFlight', ios),
+      ]);
+    });
   }
 
   Widget _buildUpdatesGroup(BuildContext context) {

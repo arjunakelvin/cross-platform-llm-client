@@ -120,47 +120,49 @@ class DiscordService extends GetxService {
   /// config (so startup can sync the AI server URL/key), or null when the
   /// backend is unreachable. Legacy device-local values are the fallback.
   Future<Map<String, dynamic>?> loadServerConfig() async {
-    if (kIsWeb) {
-      try {
-        final res = await http
-            .get(Uri.parse('$_apiBase/auth/config'))
-            .timeout(const Duration(seconds: 15));
-        if (res.statusCode == 200) {
-          final data = jsonDecode(res.body);
-          if (data is Map) {
-            final discord = data['discord'];
-            if (discord is Map) {
-              _enabled.value = discord['enabled'] == true;
-              _clientId.value = (discord['clientId'] ?? '').toString();
-              _redirectUri.value = (discord['redirectUri'] ?? '').toString();
-            }
-            if (data['tokenResetDays'] is num) {
-              serverTokenResetDays.value =
-                  (data['tokenResetDays'] as num).toInt();
-            }
-            if (data['guestTokenBalance'] is num) {
-              serverGuestTokenBalance.value =
-                  (data['guestTokenBalance'] as num).toInt();
-            }
-            if (data['loginTokenBalance'] is num) {
-              serverLoginTokenBalance.value =
-                  (data['loginTokenBalance'] as num).toInt();
-            }
-            configLoaded.value = true;
-            // Buang nilai lama dari perangkat supaya tidak pernah dipakai
-            // lagi sebagai redirect URI (link lama sudah tidak terdaftar).
-            await _hive.setSetting(AppConstants.keyDiscordRedirectUri, '');
-            if (Get.isRegistered<SettingsController>()) {
-              final sc = Get.find<SettingsController>();
-              sc.syncResetDays(serverTokenResetDays.value);
-              sc.syncTokenQuotaWithAuth();
-            }
-            return Map<String, dynamic>.from(data);
+    // Desktop & web: config publik Discord di-download dari worker. Di web
+    // dulu fetch ini dilewati supaya window tidak pernah crash (dulu
+    // `Uri.base.origin` melempar error); sekarang `resolveApiOrigin()` aman
+    // dipakai di semua platform, jadi desktop juga fetch config ini.
+    try {
+      final res = await http
+          .get(Uri.parse('$_apiBase/auth/config'))
+          .timeout(const Duration(seconds: 15));
+      if (res.statusCode == 200) {
+        final data = jsonDecode(res.body);
+        if (data is Map) {
+          final discord = data['discord'];
+          if (discord is Map) {
+            _enabled.value = discord['enabled'] == true;
+            _clientId.value = (discord['clientId'] ?? '').toString();
+            _redirectUri.value = (discord['redirectUri'] ?? '').toString();
           }
+          if (data['tokenResetDays'] is num) {
+            serverTokenResetDays.value =
+                (data['tokenResetDays'] as num).toInt();
+          }
+          if (data['guestTokenBalance'] is num) {
+            serverGuestTokenBalance.value =
+                (data['guestTokenBalance'] as num).toInt();
+          }
+          if (data['loginTokenBalance'] is num) {
+            serverLoginTokenBalance.value =
+                (data['loginTokenBalance'] as num).toInt();
+          }
+          configLoaded.value = true;
+          // Buang nilai lama dari perangkat supaya tidak pernah dipakai lagi
+          // sebagai redirect URI (link lama sudah tidak terdaftar).
+          await _hive.setSetting(AppConstants.keyDiscordRedirectUri, '');
+          if (Get.isRegistered<SettingsController>()) {
+            final sc = Get.find<SettingsController>();
+            sc.syncResetDays(serverTokenResetDays.value);
+            sc.syncTokenQuotaWithAuth();
+          }
+          return Map<String, dynamic>.from(data);
         }
-      } catch (e) {
-        _log('Discord config fetch failed', details: e);
       }
+    } catch (e) {
+      _log('Discord config fetch failed', details: e);
     }
     // Fallback: kalau server tidak bisa dihubungi, tetap pakai endpoint
     // callback sendiri — link lama yang sudah tidak terdaftar di Discord
@@ -344,6 +346,17 @@ class DiscordService extends GetxService {
   /// itu cuma masuk ke home dan tidak bisa login.
   Future<bool> openWebLogin() async {
     try {
+      // Config dimuat fire-and-forget di desktop — tunggu dulu supaya client
+      // ID & redirect URI terisi sebelum URL OAuth dibuka. Tanpa ini, URL
+      // dibangun dengan client_id kosong dan Discord menolaknya ("invalid…").
+      if (_clientId.value.isEmpty || _redirectUri.value.isEmpty) {
+        await loadServerConfig();
+      }
+      if (_clientId.value.isEmpty || !_enabled.value) {
+        _log('Discord login dibatalkan: config belum siap '
+            '(enabled=${_enabled.value}, clientIdkosong=${_clientId.value.isEmpty})');
+        return false;
+      }
       final state = '${DateTime.now().millisecondsSinceEpoch.toRadixString(36)}'
           '${Random().nextInt(0xFFFFFF).toRadixString(36)}';
       final url = buildAuthorizeUrl(state);

@@ -50,6 +50,14 @@ class UpdateService extends GetxService with WidgetsBindingObserver {
 
   final currentVersion = ''.obs;
   final availableUpdate = Rxn<AppRelease>();
+
+  /// Info release dari dashboard admin (`GET /api/release`): versi terbaru
+  /// yang diumumkan + link download per platform. Dipakai oleh UI user web
+  /// untuk tombol download.
+  final adminReleaseVersion = ''.obs;
+  final releaseWindowsUrl = ''.obs;
+  final releaseAndroidUrl = ''.obs;
+  final releaseIosUrl = ''.obs;
   final state = UpdateState.idle.obs;
   final progress = 0.0.obs;
   final downloadedBytes = 0.obs;
@@ -141,8 +149,14 @@ class UpdateService extends GetxService with WidgetsBindingObserver {
             )
             .timeout(const Duration(seconds: 15));
         if (res.statusCode == 200) {
-          final release = _parseReleaseResponse(
-              jsonDecode(res.body) as Map<String, dynamic>);
+          final data = jsonDecode(res.body) as Map<String, dynamic>;
+          adminReleaseVersion.value = (data['version'] as String? ?? '').trim();
+          releaseWindowsUrl.value =
+              (data['windowsUrl'] as String? ?? '').trim();
+          releaseAndroidUrl.value =
+              (data['androidUrl'] as String? ?? '').trim();
+          releaseIosUrl.value = (data['iosUrl'] as String? ?? '').trim();
+          final release = _parseReleaseResponse(data);
           if (release != null &&
               compareVersions(release.version, currentVersion.value) > 0) {
             update = release;
