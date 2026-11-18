@@ -1920,25 +1920,16 @@ class _ImageGenIndicatorState extends State<_ImageGenIndicator>
                       ),
                     ),
                   ),
-                // Bintang utama: berputar penuh + berdenyut.
+                // Bintang utama: berputar penuh + berdenyut. Tanpa ShaderMask
+                // (mask memakai shader → crash saat bounds mengecil ke 0).
                 Transform.rotate(
                   angle: angle,
                   child: Transform.scale(
                     scale: pulse,
-                    child: ShaderMask(
-                      shaderCallback: (bounds) => const LinearGradient(
-                        colors: [
-                          Color(0xFF4285F4),
-                          Color(0xFF9B72CB),
-                          Color(0xFFE2719B),
-                        ],
-                      ).createShader(bounds),
-                      blendMode: BlendMode.srcIn,
-                      child: const Icon(
-                        Icons.auto_awesome_rounded,
-                        size: 38,
-                        color: Colors.white,
-                      ),
+                    child: const Icon(
+                      Icons.auto_awesome_rounded,
+                      size: 38,
+                      color: Colors.white,
                     ),
                   ),
                 ),
@@ -2092,20 +2083,10 @@ class _MediaPendingShimmerState extends State<_MediaPendingShimmer>
                       angle: angle,
                       child: Transform.scale(
                         scale: pulse,
-                        child: ShaderMask(
-                          shaderCallback: (bounds) => const LinearGradient(
-                            colors: [
-                              Color(0xFF4285F4),
-                              Color(0xFF9B72CB),
-                              Color(0xFFE2719B),
-                            ],
-                          ).createShader(bounds),
-                          blendMode: BlendMode.srcIn,
-                          child: Icon(
-                            widget.icon,
-                            size: 36,
-                            color: Colors.white,
-                          ),
+                        child: Icon(
+                          widget.icon,
+                          size: 36,
+                          color: accent,
                         ),
                       ),
                     ),
