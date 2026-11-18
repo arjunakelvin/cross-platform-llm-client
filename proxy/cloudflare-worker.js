@@ -4805,7 +4805,7 @@ async function wikiSearch(q) {
   const seen = new Set();
   for (const host of ['id.wikipedia.org', 'en.wikipedia.org']) {
     try {
-      const url = host + '/w/api.php?action=query&list=search&srsearch='
+      const url = 'https://' + host + '/w/api.php?action=query&list=search&srsearch='
         + encodeURIComponent(q)
         + '&srlimit=6&format=json&srprop=snippet&srinfo=suggestion';
       const res = await fetch(url, {
@@ -4821,7 +4821,7 @@ async function wikiSearch(q) {
         const key = title.toLowerCase();
         if (seen.has(key)) continue;
         seen.add(key);
-        const pageUrl = host + '/wiki/' + encodeURIComponent(title.replace(/ /g, '_'));
+        const pageUrl = 'https://' + host + '/wiki/' + encodeURIComponent(title.replace(/ /g, '_'));
         const snippet = stripHtml(String(item.snippet || '')).slice(0, 400);
         results.push({ title, url: pageUrl, snippet });
         if (results.length >= 6) break;
