@@ -9,6 +9,7 @@ import 'package:google_fonts/google_fonts.dart';
 import '../controllers/home_controller.dart';
 import '../controllers/workspace_controller.dart';
 import '../core/ui.dart';
+import '../services/dashboard_config_service.dart';
 import '../models/workspace_models.dart';
 import '../utils/chat_links.dart';
 import '../utils/math_syntax.dart';
@@ -528,6 +529,33 @@ class _WorkspaceViewState extends State<WorkspaceView> {
             ],
           ),
         ),
+        Obx(
+          () => DropdownButtonHideUnderline(
+            child: DropdownButton<String>(
+              value: c.codeModel.value.isEmpty ? null : c.codeModel.value,
+              isDense: true,
+              items: [
+                for (final model in
+                    Get.find<DashboardConfigService>().models)
+                  DropdownMenuItem<String>(
+                    value: model.modelId,
+                    child: Text(
+                      model.modelId,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style:
+                          t.small.copyWith(fontSize: 12, color: t.muted),
+                    ),
+                  ),
+              ],
+              onChanged: (value) => c.setCodeModel(value ?? ''),
+              hint: Text('Model',
+                  style: t.small.copyWith(fontSize: 12, color: t.faint)),
+              style: TextStyle(fontSize: 12, color: t.muted),
+            ),
+          ),
+        ),
+        const SizedBox(width: 6),
         IconButton(
           tooltip: 'Tampilkan kode di samping chat',
           icon: Icon(Icons.vertical_split_rounded, size: 18, color: t.muted),
@@ -601,16 +629,26 @@ class _WorkspaceViewState extends State<WorkspaceView> {
 
   Widget _editorField(BuildContext context) {
     final t = AppTokens.of(context);
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
+    // Gaya editor ala VS Code: background lembap + monospace, tanpa border.
+    final background = t.isDark ? const Color(0xFF1E1E1E) : const Color(0xFFF7F7F8);
+    return Container(
+      margin: const EdgeInsets.fromLTRB(14, 10, 14, 10),
+      decoration: BoxDecoration(
+        color: background,
+        borderRadius: BorderRadius.circular(8),
+      ),
       child: TextField(
         controller: c.editorController,
         maxLines: null,
         expands: true,
         textAlignVertical: TextAlignVertical.top,
         keyboardType: TextInputType.multiline,
-        style: GoogleFonts.firaCode(fontSize: 12.5, height: 1.55, color: t.text),
-        decoration: const InputDecoration(
+        style: GoogleFonts.firaCode(
+          fontSize: 12.5,
+          height: 1.55,
+          color: t.isDark ? const Color(0xFFE6E6E6) : const Color(0xFF3B3B3B),
+        ),
+        decoration: InputDecoration(
           border: InputBorder.none,
           isCollapsed: true,
         ),

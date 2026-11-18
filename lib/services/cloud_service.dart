@@ -124,7 +124,12 @@ class CloudService extends GetxService {
     }
   }
 
+  String? _modelOverride;
+
   String get _model {
+    if (_modelOverride != null && _modelOverride!.isNotEmpty) {
+      return _modelOverride!;
+    }
     switch (_provider) {
       case 'local':
         return _hive.getSetting(AppConstants.keyLocalCloudModel) ?? 'local';
@@ -286,7 +291,38 @@ class CloudService extends GetxService {
   /// [textCapable] false untuk model khusus media (hanya gambar/video) —
   /// modalitas teks tidak dipaksa untuk model tersebut.
   /// [wantsImage] true kalau user memang meminta gambar/video dibuat.
+  /// [modelOverride] nama model untuk request ini (mis. dari tab Code);
+  /// `null` = pakai model aktif aplikasi (dari Model List / setting user).
   Future<String> sendMessage({
+    required List<Map<String, dynamic>> messages,
+    String? imageBase64,
+    double? temperature,
+    int? maxTokens,
+    void Function(String token)? onToken,
+    void Function(QueueStatus status)? onQueue,
+    bool imageCapable = false,
+    bool textCapable = true,
+    bool? wantsImage,
+    String? modelOverride,
+  }) async {
+    final previousModelOverride = _modelOverride;
+    _modelOverride = modelOverride;
+    final response = await _sendMessageInternal(
+      messages: messages,
+      imageBase64: imageBase64,
+      temperature: temperature,
+      maxTokens: maxTokens,
+      onToken: onToken,
+      onQueue: onQueue,
+      imageCapable: imageCapable,
+      textCapable: textCapable,
+      wantsImage: wantsImage,
+    );
+    _modelOverride = previousModelOverride;
+    return response;
+  }
+
+  Future<String> _sendMessageInternal({
     required List<Map<String, dynamic>> messages,
     String? imageBase64,
     double? temperature,

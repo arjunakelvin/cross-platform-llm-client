@@ -39,6 +39,10 @@ class WorkspaceController extends GetxController {
   /// File yang selalu ikut dikirim sebagai konteks ke model.
   final contextPaths = <String>{}.obs;
 
+  /// Model yang dipakai untuk aksi AI di tab Code (Agent / Build + Fix).
+  /// Kosong = pakai model aktif aplikasi (default dari Model List).
+  final codeModel = ''.obs;
+
   final messages = <WorkspaceMessage>[].obs;
   final streamingReply = ''.obs;
   final isThinking = false.obs;
@@ -61,6 +65,7 @@ class WorkspaceController extends GetxController {
   final editFlashTick = 0.obs;
 
   bool get isSupported => _service.isSupported;
+  void setCodeModel(String value) => codeModel.value = value;
   bool get hasWorkspace => (root.value ?? '').isNotEmpty;
   bool get isBusy => isThinking.value || isRunningCommand.value;
   String get projectLabel => detectProjectLabel(files);
@@ -433,6 +438,7 @@ class WorkspaceController extends GetxController {
         ],
         temperature: 0.25,
         maxTokens: 8192,
+        modelOverride: codeModel.value,
         onToken: (token) => streamingReply.value += token,
       );
 
