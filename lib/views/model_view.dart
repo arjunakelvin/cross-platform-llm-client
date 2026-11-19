@@ -50,25 +50,6 @@ class ModelView extends GetView<ModelController> {
       appBar: appScreenBar(
         context,
         title: 'Models',
-        actions: [
-          Obx(() {
-            // Import hanya relevan untuk tab Model List. Di web tombol ini
-            // disembunyikan; di desktop tab Model List menampilkannya.
-            // Tab My models & Browse sudah dihapus.
-            if (kIsWeb) return const SizedBox.shrink();
-            if (controller.modelScope.value != 'models') {
-              return const SizedBox.shrink();
-            }
-            return _TextAction(
-              icon: Icons.add_rounded,
-              label: 'Import',
-              color: t.accent,
-              onTap: controller.isImporting.value
-                  ? null
-                  : () => _showImportSheet(context),
-            );
-          }),
-        ],
       ),
       body: RefreshIndicator(
         onRefresh: () async {
