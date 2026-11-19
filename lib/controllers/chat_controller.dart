@@ -1292,17 +1292,17 @@ class ChatController extends GetxController {
           !rawResponse.startsWith('[VIDEO]') &&
           !rawResponse.startsWith('ERROR:') &&
           rawResponse.trim().isNotEmpty) {
-        pdfFileName = pdfFilenameFor(rawResponse);
-        // Seluruh isi dokumen hanya masuk ke berkas PDF — chat tidak
-        // menumpuk teks panjang; user cukup lihat ringkasan + kartu unduh.
-        pdfSource = rawResponse;
-        if (PdfIntent.looksLikeRefusal(rawResponse)) {
+        // Bersih dari <think>/artefak + H1 dokumen = judul permintaan user;
+        // nama berkas juga diambil dari permintaan user.
+        pdfSource = preparePdfSource(rawResponse, visibleText);
+        pdfFileName = pdfFilenameForRequest(visibleText);
+        if (PdfIntent.looksLikeRefusal(pdfSource)) {
           finalResponse =
-              'ℹ️ Model ini belum menyusun isi dokumen, jadi PDF dibuat dari '
+              'Dokumen belum tersusun dengan baik, jadi PDF dibuat dari '
               'balasannya. Untuk hasil terbaik, pilih model teks lain: '
               '[Buka Model List]($modelListLink).';
         } else {
-          finalResponse = _pdfChatNotice(pdfFileName, rawResponse);
+          finalResponse = _pdfChatNotice(pdfFileName, pdfSource);
         }
       }
 
@@ -1353,7 +1353,7 @@ class ChatController extends GetxController {
       if (pdfFileName != null && kIsWeb) {
         // Web: berkas langsung terunduh agar user tidak perlu tap lagi.
         // Perangkat lain: tombol "Unduh" di kartu PDF membuka share sheet.
-        unawaited(_autoDeliverPdf(rawResponse, pdfFileName));
+        unawaited(_autoDeliverPdf(pdfSource!, pdfFileName));
       }
       imageGenStartTime.value = null;
 

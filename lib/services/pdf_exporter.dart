@@ -148,6 +148,87 @@ String documentTitle(String text) {
   return words.isEmpty ? 'Dokumen AI' : words;
 }
 
+/// Bersihkan artefak model dari markdown sebelum dijadikan PDF:
+/// blok reasoning (`<think>…</think>`, `<thinking>…</thinking>`,
+/// `<reasoning>…</reasoning>` — termasuk yang tidak tertutup), blok tool
+/// agent, marker web search, dan baris kosong berlebih.
+String cleanPdfMarkdown(String markdown) {
+  var out = markdown;
+  // Blok reasoning tertutup (boleh multi-baris, case-insensitive).
+  out = out.replaceAll(
+      RegExp(r'<think(ing)?>.*?</think(ing)?>',
+          caseSensitive: false, dotAll: true),
+      '');
+  out = out.replaceAll(
+      RegExp(r'<reasoning>.*?</reasoning>',
+          caseSensitive: false, dotAll: true),
+      '');
+  // Reasoning tanpa tag penutup (mis. terpotong max tokens): buang sisanya.
+  out = out.replaceAll(
+      RegExp(r'<think(ing)?>.*$', caseSensitive: false, dotAll: true),
+      '');
+  // Blokir jebakan agent/tool yang kadang bocor ke balasan.
+  out = out.replaceAll(
+      RegExp(r'<tool_call>.*?</tool_call>',
+          caseSensitive: false, dotAll: true),
+      '');
+  out = out.replaceAll(
+      RegExp(r'\[\[websearch:[^\]]*\]\]', caseSensitive: false),
+      '');
+  // Rapikan spasi di ujung baris dan baris kosong berlebih.
+  out = out.replaceAll(RegExp(r'[ \t]+\n'), '\n');
+  out = out.replaceAll(RegExp(r'\n{3,}'), '\n\n');
+  return out.trim();
+}
+
+/// Stop-word dokumen (Bahasa Indonesia/Inggris + kata perintah) yang tidak
+/// ikut jadi bagian judul berkas/dokumen.
+const Set<String> _pdfTitleFillers = {
+  'buat', 'buatkan', 'bikinin', 'bikin', 'tolong', 'mohon', 'minta',
+  'generate', 'create', 'kirim', 'kirimkan', 'unduh', 'download', 'simpan',
+  'export', 'ekspor', 'jadikan', 'ubah', 'convert',
+  'pdf', 'file', 'berkas', 'dokumen', 'document',
+  'the', 'a', 'an', 'for', 'of', 'please',
+  'saya', 'aku', 'ingin', 'mau', 'perlu', 'dengan', 'yang', 'dan', 'dalam',
+  'untuk', 'tentang', 'di', 'ke', 'dari', 'ini', 'itu', 'apa', 'sebuah',
+  'satu', 'kepada', 'mereka', 'kami', 'kita',
+};
+
+/// Judul dokumen dari permintaan user — dipakai sebagai nama berkas dan
+/// judul (H1) dokumen. Mengambil beberapa kata pertama yang bermakna,
+/// mis. "buatkan rangkuman tentang penjualan q3 dalam pdf"
+///   -> "rangkuman penjualan q3"
+String pdfTitleFromRequest(String request) {
+  final words = request
+      .replaceAll(RegExp(r'[#*_`>|]'), ' ')
+      .split(RegExp(r'[\s,.!?;:()\[\]{}]+'))
+      .map((w) => w.replaceAll(RegExp(r'^[^A-Za-z0-9]+|[^A-Za-z0-9]+$'), ''))
+      .where((w) => w.isNotEmpty)
+      .where((w) => !_pdfTitleFillers.contains(w.toLowerCase()))
+      .take(6)
+      .toList();
+  if (words.isEmpty) return 'Dokumen';
+  final title = words.join(' ');
+  return title.length > 48 ? title.substring(0, 48).trimRight() : title;
+}
+
+/// Nama berkas PDF: judul singkat dari permintaan user (mis.
+/// `rangkuman_penjualan_q3.pdf`).
+String pdfFilenameForRequest(String request) =>
+    '${_filenameSafe(pdfTitleFromRequest(request))}.pdf';
+
+/// Siapkan teks dokumen: bersih + H1 pertama diganti judul permintaan user
+/// (kalau belum ada H1, judul disisipkan di atas dokumen).
+String preparePdfSource(String raw, String request) {
+  final cleaned = cleanPdfMarkdown(raw);
+  final title = pdfTitleFromRequest(request);
+  final h1 = RegExp(r'^#\s+.*$', multiLine: true).firstMatch(cleaned);
+  if (h1 != null) {
+    return cleaned.replaceRange(h1.start, h1.end, '# $title');
+  }
+  return '# $title\n\n$cleaned';
+}
+
 /// Nama berkas PDF dari isi jawaban AI (disanitasi).
 String pdfFilenameFor(String answer) =>
     '${_filenameSafe(documentTitle(answer))}.pdf';
@@ -157,15 +238,17 @@ String pdfFilenameFor(String answer) =>
 /// Di web berkas langsung terunduh; di perangkat lain muncul lembar
 /// berbagi/simpan. Dipakai tombol "Unduh PDF" dan kiriman otomatis.
 Future<void> downloadAssistantAsPdf(String answer, {String? filename}) async {
-  if (answer.trim().isEmpty) return;
-  final bytes = await _toPdfBytes(answer);
-  await saveAndOpenPdf(filename ?? pdfFilenameFor(answer), bytes);
+  final cleaned = cleanPdfMarkdown(answer);
+  if (cleaned.isEmpty) return;
+  final bytes = await _toPdfBytes(cleaned);
+  await saveAndOpenPdf(filename ?? pdfFilenameFor(cleaned), bytes);
 }
 
 /// Buat PDF dari teks (biasanya jawaban AI), lalu tawarkan unduh.
 Future<bool> shareAssistantAsPdf(String answer) async {
-  if (answer.trim().isEmpty) return false;
-  await downloadAssistantAsPdf(answer);
+  final cleaned = cleanPdfMarkdown(answer);
+  if (cleaned.isEmpty) return false;
+  await downloadAssistantAsPdf(cleaned, filename: pdfFilenameFor(cleaned));
   return true;
 }
 
@@ -176,17 +259,18 @@ String _filenameSafe(String value) {
 
 /// Buat bytes PDF dari teks — diekspor untuk pengujian.
 Future<Uint8List> buildPdfBytesForTest(String markdown) =>
-    _toPdfBytes(markdown);
+    _toPdfBytes(cleanPdfMarkdown(markdown));
 
 Future<Uint8List> _toPdfBytes(String markdown) async {
-  final blocks = _blocks(markdown);
+  final cleaned = cleanPdfMarkdown(markdown);
+  final blocks = _blocks(cleaned);
   final doc = _PdfDoc()..newPage();
 
   for (final block in blocks) {
     _renderBlock(doc, block);
   }
 
-  _addFooters(doc, documentTitle(markdown));
+  _addFooters(doc, documentTitle(cleaned));
 
   final out = StringBuffer('%PDF-1.4\n');
   final offsets = <int, int>{};

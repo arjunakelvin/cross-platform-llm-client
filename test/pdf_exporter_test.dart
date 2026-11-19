@@ -132,5 +132,51 @@ void main() {
           endsWith('.pdf'));
       expect(documentTitle('Halo dunia'), 'Halo dunia');
     });
+
+    test('cleanPdfMarkdown membuang blok think/reasoning/tool', () {
+      const raw = '<think>\nSaya menganalisis permintaan user dulu.\n</think>\n\n'
+          '# Laporan\n\nIsi laporan.\n\n'
+          '<tool_call>{"x":1}</tool_call>\n'
+          'Ringkasan akhir.\n\n'
+          '[[websearch: harga minuman]]\n';
+      final cleaned = cleanPdfMarkdown(raw);
+      expect(cleaned, contains('# Laporan'));
+      expect(cleaned, contains('Isi laporan.'));
+      expect(cleaned, contains('Ringkasan akhir.'));
+      expect(cleaned, isNot(contains('<think>')));
+      expect(cleaned, isNot(contains('menganalisis')));
+      expect(cleaned, isNot(contains('tool_call')));
+      expect(cleaned, isNot(contains('websearch')));
+    });
+
+    test('cleanPdfMarkdown membuang think tanpa tag penutup', () {
+      const raw = '# Judul\n\nIsi.\n\n<think>\nreasoning yang terpotong';
+      expect(cleanPdfMarkdown(raw), contains('Isi.'));
+      expect(cleanPdfMarkdown(raw), isNot(contains('terpotong')));
+    });
+
+    test('pdfTitleFromRequest mengambil beberapa kata bermakna', () {
+      expect(pdfTitleFromRequest('buatkan rangkuman tentang penjualan q3 dalam pdf'),
+          'rangkuman penjualan q3');
+      expect(pdfTitleFromRequest('tolong bikin laporan keuangan tahunan 2026 file pdf'),
+          'laporan keuangan tahunan 2026');
+      expect(pdfTitleFromRequest('pdf'), 'Dokumen');
+    });
+
+    test('preparePdfSource bersih + H1 diganti judul permintaan', () {
+      const raw = '<think>analisis</think>\n\n# Thinking Process\n\n'
+          '# Laporan Asli\n\nIsi dokumen.\n';
+      final prepared = preparePdfSource(raw, 'buatkan rangkuman penjualan q3 dalam pdf');
+      expect(prepared, startsWith('# rangkuman penjualan q3'));
+      expect(prepared, contains('# Laporan Asli'));
+      expect(prepared, isNot(contains('<think>')));
+    });
+
+    test('preparePdfSource menyisipkan H1 bila dokumen tidak punya judul', () {
+      const raw = '<think>x</think>\n\nIsi dokumen tanpa heading.\n';
+      final prepared = preparePdfSource(raw, 'rangkuman penjualan');
+      expect(prepared, startsWith('# rangkuman penjualan\n\n'));
+      expect(prepared, contains('Isi dokumen tanpa heading.'));
+    });
   });
 }
