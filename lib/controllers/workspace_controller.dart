@@ -54,6 +54,21 @@ class WorkspaceController extends GetxController {
   final pendingEdits = <WorkspaceEdit>[].obs;
   final suggestedCommands = <String>[].obs;
 
+  /// Log aktivitas agent (tool yang sedang/ sudah dijalankan), ditampilkan
+  /// live di panel chat supaya user tahu agent benar-benar bekerja.
+  final agentActivity = <String>[].obs;
+
+  /// Ronde agent saat ini (read → edit → verifikasi → …).
+  final agentRound = 0.obs;
+
+  /// Izinkan agent menjalankan perintah shell tanpa konfirmasi.
+  /// Default mati: perintah hanya diantrikan untuk disetujui user.
+  final autoRunCommands = false.obs;
+
+  /// File yang sudah "ditulis" agent di ronde ini (staged, belum ke disk).
+  /// Dipakai supaya `read` mengembalikan versi terbaru, bukan isi disk lama.
+  final _proposedFiles = <String, String>{};
+
   final commandOutput = ''.obs;
   final isRunningCommand = false.obs;
   final commandInput = TextEditingController();
@@ -128,8 +143,71 @@ class WorkspaceController extends GetxController {
           .toList();
     }
     final last = _hive.getSetting<String>(AppConstants.keyWorkspaceRoot) ?? '';
+    autoRunCommands.value =
+        _hive.getSetting<bool>(AppConstants.keyWorkspaceAutoRun) ?? false;
     if (last.trim().isNotEmpty) {
       await openWorkspace(last, addRecent: false);
+    }
+  }
+
+  /// Muat riwayat percakapan agent untuk folder project ini.
+  void _restoreMessages(String workspace) {
+    try {
+      final raw = _hive.getSetting<Map>(AppConstants.keyWorkspaceChat);
+      final stored = raw?[workspace];
+      if (stored is! List || stored.isEmpty) return;
+      final restored = <WorkspaceMessage>[];
+      for (final item in stored) {
+        if (item is! Map) continue;
+        final text = (item['text'] ?? '').toString();
+        if (text.trim().isEmpty) continue;
+        restored.add(WorkspaceMessage(
+          role: (item['role'] ?? 'assistant').toString(),
+          text: text,
+          time: DateTime.tryParse((item['time'] ?? '').toString()),
+          isError: item['error'] == true,
+        ));
+      }
+      if (restored.isEmpty) return;
+      messages.addAll(restored);
+    } catch (_) {
+      // Riwayat rusak / versi lama: mulai dari awal saja.
+    }
+  }
+
+  /// Simpan riwayat percakapan agent (per folder project) ke Hive supaya
+  /// tidak hilang saat pindah tab atau aplikasi ditutup.
+  Future<void> _persistMessages() async {
+    final workspace = root.value;
+    if (workspace == null) return;
+    try {
+      final raw = _hive.getSetting<Map>(AppConstants.keyWorkspaceChat);
+      final map = <String, dynamic>{};
+      if (raw != null) {
+        raw.forEach((key, value) => map[key.toString()] = value);
+      }
+      final history = messages.where((m) => m.role != 'system').toList();
+      final recent = history.length > 80
+          ? history.sublist(history.length - 80)
+          : history;
+      map[workspace] = [
+        for (final message in recent)
+          {
+            'role': message.role,
+            'text': message.text,
+            'time': message.time.toIso8601String(),
+            'error': message.isError,
+          }
+      ];
+      if (map.length > 6) {
+        final keys = map.keys.toList();
+        for (final key in keys.take(map.length - 6)) {
+          map.remove(key);
+        }
+      }
+      await _hive.setSetting(AppConstants.keyWorkspaceChat, map);
+    } catch (_) {
+      // Penyimpanan riwayat tidak boleh mengganggu alur agent.
     }
   }
 
@@ -157,6 +235,8 @@ class WorkspaceController extends GetxController {
     pendingEdits.clear();
     suggestedCommands.clear();
     streamingReply.value = '';
+    agentActivity.clear();
+    _proposedFiles.clear();
     fileQuery.value = '';
     commandOutput.value = '';
     lastCommand.value = null;
@@ -168,6 +248,7 @@ class WorkspaceController extends GetxController {
             'Pilih file di panel kiri, lalu minta AI menganalisa atau '
             'memperbaiki. Semua perubahan file menunggu persetujuanmu.',
       ));
+    _restoreMessages(path);
     if (addRecent) {
       recentRoots.remove(path);
       recentRoots.insert(0, path);
@@ -452,7 +533,12 @@ class WorkspaceController extends GetxController {
         'path=<file>. Jangan mengubah hal yang tidak berhubungan.');
   }
 
-  /// Kirim instruksi ke model + konteks workspace.
+  /// Jumlah maksimum ronde agent (tool → jawaban → tool → …).
+  static const int _maxAgentRounds = 8;
+
+  /// Kirim instruksi ke model + konteks workspace, lalu jalankan loop agent
+  /// gaya opencode: model boleh memanggil tool (read/list/grep/glob/bash),
+  /// hasilnya dikembalikan, dan model lanjut sampai selesai.
   Future<void> ask(String instruction) async {
     if (!isSupported) return;
     if (isThinking.value) {
@@ -471,10 +557,14 @@ class WorkspaceController extends GetxController {
     isThinking.value = true;
     pendingEdits.clear();
     suggestedCommands.clear();
+    agentActivity.clear();
+    agentRound.value = 0;
+    _proposedFiles.clear();
 
     try {
       final mentions = extractMentions(instruction);
-      final mentionPaths = mentions.expand((m) => resolveMentionPaths(workspace, m)).toSet();
+      final mentionPaths =
+          mentions.expand((m) => resolveMentionPaths(workspace, m)).toSet();
       final contextFiles = await _collectContextFiles(
         workspace,
         extra: mentionPaths,
@@ -484,71 +574,97 @@ class WorkspaceController extends GetxController {
         treeText: buildWorkspaceTreeText(files, pinned: contextPaths),
         contextFiles: contextFiles,
         commands: commandSuggestions,
+        projectLabel: projectLabel,
+        autoRunCommands: autoRunCommands.value,
       );
-      final history = <Map<String, dynamic>>[];
-      final recent = messages
-          .where((m) => m.role == 'user' || m.role == 'assistant')
-          .toList();
-      final start = recent.length > 8 ? recent.length - 8 : 0;
-      for (final message in recent.sublist(start)) {
-        final text = message.text.length > 3000
-            ? '${message.text.substring(0, 3000)}…'
-            : message.text;
-        history.add({'role': message.role, 'content': text});
-      }
-      // Pesan terakhir = instruksi baru; jangan dobel di history.
-      if (history.isNotEmpty &&
-          history.last['role'] == 'user' &&
-          history.last['content'] == instruction) {
-        history.removeLast();
-      }
 
       final cloud = Get.find<CloudService>();
-      final response = await cloud.sendMessage(
-        messages: [
-          {'role': 'system', 'content': systemPrompt},
-          ...history,
-          {'role': 'user', 'content': instruction},
-        ],
-        temperature: 0.25,
-        maxTokens: 8192,
-        modelOverride: codeModel.value,
-        onToken: (token) => streamingReply.value += token,
-      );
+      final conversation = <Map<String, dynamic>>[
+        {'role': 'system', 'content': systemPrompt},
+        ..._agentHistory(instruction),
+      ];
 
-      if (response.startsWith('ERROR:')) {
-        messages.add(WorkspaceMessage(
-          role: 'assistant',
-          text: response.replaceFirst('ERROR:', '').trim(),
-          isError: true,
-        ));
-        return;
+      final responses = <String>[];
+      var rounds = 0;
+      while (rounds < _maxAgentRounds) {
+        rounds++;
+        agentRound.value = rounds;
+        streamingReply.value = '';
+        final response = await cloud.sendMessage(
+          messages: conversation,
+          temperature: 0.25,
+          maxTokens: 8192,
+          modelOverride: codeModel.value,
+          onToken: (token) => streamingReply.value += token,
+        );
+
+        if (response.startsWith('ERROR:')) {
+          messages.add(WorkspaceMessage(
+            role: 'assistant',
+            text: response.replaceFirst('ERROR:', '').trim(),
+            isError: true,
+          ));
+          return;
+        }
+
+        responses.add(response);
+        conversation.add({'role': 'assistant', 'content': response});
+
+        // Terapkan patch <edit> dulu supaya ronde berikutnya (read/grep)
+        // melihat versi file yang sudah diperbarui.
+        await _applyAgentPatches(response, workspace);
+
+        final calls = parseAgentToolCalls(response);
+        final visible = stripAgentFileBlocks(
+                stripAgentPatches(stripAgentToolCalls(response)))
+            .trim();
+        if (visible.isNotEmpty) {
+          messages.add(WorkspaceMessage(role: 'assistant', text: visible));
+        }
+        if (calls.isEmpty) break;
+
+        final toolOutput = StringBuffer();
+        for (final call in calls) {
+          toolOutput.writeln(await _runAgentTool(call, workspace));
+        }
+        conversation.add({
+          'role': 'user',
+          'content': '<tool_result>\n${toolOutput.toString().trim()}\n'
+              '</tool_result>\n'
+              'Lanjutkan tugasnya. Panggil <tool_call> lagi hanya kalau masih '
+              'butuh informasi; kalau sudah cukup, selesaikan dengan blok '
+              '`path=` dan jawaban singkat.',
+        });
       }
 
-      messages.add(WorkspaceMessage(role: 'assistant', text: response));
-      final blocks = parseAgentEdits(response);
+      // Kumpulkan semua file yang diusulkan (tool `write` + blok `path=`).
+      final combined = responses.join('\n\n');
+      for (final block in parseAgentEdits(combined)) {
+        _proposedFiles.putIfAbsent(block.path, () => block.content);
+      }
       final edits = <WorkspaceEdit>[];
-      for (final block in blocks) {
-        final abs = _service.absolute(workspace, block.path);
+      for (final entry in _proposedFiles.entries) {
+        final abs = _service.absolute(workspace, entry.key);
         final original = await _service.readText(abs);
-        final stats = lineDiffStats(original, block.content);
+        final stats = lineDiffStats(original, entry.value);
         edits.add(WorkspaceEdit(
-          path: block.path,
-          content: block.content,
+          path: entry.key,
+          content: entry.value,
           original: original,
-          language: block.language.isEmpty
-              ? languageForPath(block.path)
-              : block.language,
+          language: languageForPath(entry.key),
           added: stats.added,
           removed: stats.removed,
         ));
       }
       pendingEdits.value = edits;
-      suggestedCommands.value = parseSuggestedCommands(response);
+      final commands = parseSuggestedCommands(combined);
+      for (final command in commands) {
+        if (!suggestedCommands.contains(command)) suggestedCommands.add(command);
+      }
       if (edits.isNotEmpty) {
         messages.add(WorkspaceMessage(
           role: 'system',
-          text: 'AI mengusulkan ${edits.length} file. Periksa kartu '
+          text: 'Agent mengusulkan ${edits.length} file. Periksa kartu '
               '"Usulan perubahan" lalu tekan Terapkan.',
         ));
       }
@@ -561,7 +677,346 @@ class WorkspaceController extends GetxController {
     } finally {
       isThinking.value = false;
       streamingReply.value = '';
+      agentRound.value = 0;
+      await _persistMessages();
     }
+  }
+
+  /// History percakapan untuk model (tanpa instruksi terbaru, karena
+  /// instruksi itu dikirim terpisah di akhir).
+  List<Map<String, dynamic>> _agentHistory(String instruction) {
+    final history = <Map<String, dynamic>>[];
+    final recent =
+        messages.where((m) => m.role == 'user' || m.role == 'assistant').toList();
+    final start = recent.length > 8 ? recent.length - 8 : 0;
+    for (final message in recent.sublist(start)) {
+      final text = message.text.length > 3000
+          ? '${message.text.substring(0, 3000)}…'
+          : message.text;
+      history.add({'role': message.role, 'content': text});
+    }
+    if (history.isNotEmpty &&
+        history.last['role'] == 'user' &&
+        history.last['content'] == instruction) {
+      history.removeLast();
+    }
+    return history;
+  }
+
+  // ── Tool agent ────────────────────────────────────────────────────────
+
+  void _pushActivity(String text) {
+    agentActivity.add(text);
+    if (agentActivity.length > 8) {
+      agentActivity.removeRange(0, agentActivity.length - 8);
+    }
+  }
+
+  String _toolLabel(AgentToolCall call) {
+    switch (call.name) {
+      case 'read':
+        return 'Baca ${call.str('path')}';
+      case 'list':
+        final path = call.str('path');
+        return 'Lihat ${path.isEmpty ? 'root project' : path}';
+      case 'grep':
+        return 'Cari "${call.str('pattern')}"';
+      case 'glob':
+        return 'Cocokkan ${call.str('pattern')}';
+      case 'bash':
+        final command = call.str('command');
+        return autoRunCommands.value
+            ? 'Jalankan: $command'
+            : 'Saran perintah: $command';
+      case 'write':
+        return 'Tulis ${call.str('path')}';
+      default:
+        return '';
+    }
+  }
+
+  Future<String> _runAgentTool(AgentToolCall call, String workspace) async {
+    final label = _toolLabel(call);
+    if (label.isNotEmpty) _pushActivity(label);
+    try {
+      switch (call.name) {
+        case 'read':
+          return await _toolRead(call, workspace);
+        case 'list':
+          return _toolList(call);
+        case 'grep':
+          return await _toolGrep(call, workspace);
+        case 'glob':
+          return _toolGlob(call);
+        case 'bash':
+          return await _toolBash(call, workspace);
+        case 'write':
+          return _toolWrite(call);
+        default:
+          return 'Error: tool "${call.name}" tidak dikenal. Tool yang ada: '
+              '${agentToolNames.join(', ')}.';
+      }
+    } catch (error) {
+      return 'Error menjalankan ${call.name}: $error';
+    }
+  }
+
+  Future<String> _toolRead(AgentToolCall call, String workspace) async {
+    final rel = normalizeWorkspacePath(call.str('path'));
+    if (rel.isEmpty) return 'Error: `read` butuh "path" relatif.';
+    final staged = _proposedFiles[rel];
+    final text = staged ??
+        await _service.readText(_service.absolute(workspace, rel));
+    if (text == null) {
+      return 'Error: "$rel" tidak bisa dibaca (biner/terkunci). Pakai `list` '
+          'atau `glob` untuk menemukan path yang benar.';
+    }
+    final lines = text.split('\n');
+    var offset = call.intOr('offset', 1);
+    if (offset < 1) offset = 1;
+    var limit = call.intOr('limit', 200);
+    if (limit < 1) limit = 200;
+    if (limit > 400) limit = 400;
+    final startIdx = offset - 1;
+    if (startIdx >= lines.length) {
+      return 'Error: offset $offset di luar file ($rel punya ${lines.length} '
+          'baris).';
+    }
+    var endIdx = startIdx + limit;
+    if (endIdx > lines.length) endIdx = lines.length;
+    final buffer = StringBuffer()
+      ..writeln('File: $rel (${lines.length} baris)'
+          '${staged != null ? ' [staged, belum ditulis ke disk]' : ''}');
+    for (var i = startIdx; i < endIdx; i++) {
+      buffer.writeln('${(i + 1).toString().padLeft(5)}| ${lines[i]}');
+    }
+    if (endIdx < lines.length) {
+      buffer.writeln('… ${lines.length - endIdx} baris lagi. '
+          'Lanjut dengan offset=${endIdx + 1}.');
+    }
+    return buffer.toString();
+  }
+
+  String _toolList(AgentToolCall call) {
+    final prefix = normalizeWorkspacePath(call.str('path'));
+    final needle = prefix.isEmpty
+        ? ''
+        : (prefix.endsWith('/') ? prefix : '$prefix/');
+    final matches = files
+        .where((f) =>
+            prefix.isEmpty ||
+            f.relativePath == prefix ||
+            f.relativePath.startsWith(needle))
+        .toList();
+    if (matches.isEmpty) {
+      return 'Tidak ada file di "${prefix.isEmpty ? '.' : prefix}". '
+          'Coba `glob` untuk mencari berdasarkan pola.';
+    }
+    const cap = 250;
+    final buffer = StringBuffer(
+        'Folder: ${prefix.isEmpty ? '.' : prefix} (${matches.length} file)\n');
+    for (final file in matches.take(cap)) {
+      buffer.writeln(file.relativePath);
+    }
+    if (matches.length > cap) {
+      buffer.writeln('… ${matches.length - cap} file lagi (persempit "path").');
+    }
+    return buffer.toString();
+  }
+
+  Future<String> _toolGrep(AgentToolCall call, String workspace) async {
+    final pattern = call.str('pattern');
+    if (pattern.isEmpty) return 'Error: `grep` butuh "pattern".';
+    final ignoreCase = call.boolOr('ignoreCase', true);
+    RegExp regex;
+    try {
+      regex = RegExp(pattern, caseSensitive: !ignoreCase);
+    } catch (_) {
+      regex = RegExp(RegExp.escape(pattern), caseSensitive: !ignoreCase);
+    }
+    final prefix = normalizeWorkspacePath(call.str('path'));
+    final needle = prefix.isEmpty
+        ? ''
+        : (prefix.endsWith('/') ? prefix : '$prefix/');
+    final candidates = files
+        .where((f) =>
+            (prefix.isEmpty ||
+                f.relativePath == prefix ||
+                f.relativePath.startsWith(needle)) &&
+            f.size <= 400000)
+        .take(150)
+        .toList();
+    final hits = <String>[];
+    for (final file in candidates) {
+      if (hits.length >= 120) break;
+      final text = _proposedFiles[file.relativePath] ??
+          await _service.readText(
+            _service.absolute(workspace, file.relativePath),
+            maxBytes: 400000,
+          );
+      if (text == null || text.isEmpty) continue;
+      final lines = text.split('\n');
+      for (var i = 0; i < lines.length; i++) {
+        if (!regex.hasMatch(lines[i])) continue;
+        final preview = lines[i].trim();
+        hits.add('${file.relativePath}:${i + 1}: '
+            '${preview.length > 160 ? '${preview.substring(0, 160)}…' : preview}');
+        if (hits.length >= 120) break;
+      }
+    }
+    if (hits.isEmpty) {
+      return 'Tidak ada hasil untuk /$pattern/ di '
+          '${prefix.isEmpty ? 'workspace' : prefix}.';
+    }
+    return 'Hasil /$pattern/ (${hits.length}${hits.length >= 120 ? '+' : ''}):\n'
+        '${hits.join('\n')}';
+  }
+
+  String _toolGlob(AgentToolCall call) {
+    final pattern = call.str('pattern').trim();
+    if (pattern.isEmpty) return 'Error: `glob` butuh "pattern".';
+    final regex = _globToRegExp(pattern);
+    final matches = files
+        .where((f) => regex.hasMatch(f.relativePath))
+        .take(300)
+        .toList();
+    if (matches.isEmpty) return 'Tidak ada file cocok "$pattern".';
+    return 'Cocok "$pattern" (${matches.length}):\n'
+        '${matches.map((f) => f.relativePath).join('\n')}';
+  }
+
+  RegExp _globToRegExp(String glob) {
+    final normalized = glob.replaceAll('\\', '/');
+    final buffer = StringBuffer('^');
+    for (var i = 0; i < normalized.length; i++) {
+      final ch = normalized[i];
+      if (ch == '*') {
+        if (i + 1 < normalized.length && normalized[i + 1] == '*') {
+          i++;
+          if (i + 1 < normalized.length && normalized[i + 1] == '/') {
+            i++;
+            buffer.write('(?:.*/)?');
+          } else {
+            buffer.write('.*');
+          }
+        } else {
+          buffer.write('[^/]*');
+        }
+      } else if (ch == '?') {
+        buffer.write('[^/]');
+      } else {
+        buffer.write(RegExp.escape(ch));
+      }
+    }
+    buffer.write(r'$');
+    return RegExp(buffer.toString(), caseSensitive: false);
+  }
+
+  Future<String> _toolBash(AgentToolCall call, String workspace) async {
+    final command = call.str('command').trim();
+    if (command.isEmpty) return 'Error: `bash` butuh "command".';
+    if (!autoRunCommands.value) {
+      if (!suggestedCommands.contains(command)) {
+        suggestedCommands.add(command);
+      }
+      return 'Perintah "$command" diantrikan untuk disetujui user di panel '
+          'terminal. Kamu TIDAK menerima output-nya di sesi ini — jangan '
+          'mengklaim hasilnya.';
+    }
+    isRunningCommand.value = true;
+    commandOutput.value = '> $command\n';
+    try {
+      final result = await _service.run(
+        workspace,
+        command,
+        onOutput: (chunk) {
+          if (commandOutput.value.length > 200000) return;
+          commandOutput.value += chunk;
+        },
+      );
+      lastCommand.value = result;
+      commandOutput.value += '\n${result.summary}\n';
+      await refreshFiles();
+      final output = result.output.length > 8000
+          ? '${result.output.substring(0, 8000)}\n… (dipotong)'
+          : result.output;
+      return 'Perintah: $command\nexit ${result.exitCode}\n$output';
+    } finally {
+      isRunningCommand.value = false;
+    }
+  }
+
+  String _toolWrite(AgentToolCall call) {
+    final rel = normalizeWorkspacePath(call.str('path'));
+    final content = call.str('content');
+    if (rel.isEmpty) return 'Error: `write` butuh "path".';
+    if (content.isEmpty) {
+      return 'Error: `write` butuh "content" berisi isi file lengkap.';
+    }
+    _proposedFiles[rel] = content;
+    return 'Staged $rel (${content.split('\n').length} baris). User akan '
+        'menyetujui sebelum ditulis ke disk.';
+  }
+
+  /// Terapkan semua blok `<edit>` pada jawaban model ke buffer staged.
+  ///
+  /// Pencocokan berbasis baris + `trimRight` supaya toleran terhadap spasi
+  /// di akhir baris (penyebab paling umum patch gagal di agent coding).
+  Future<void> _applyAgentPatches(String response, String workspace) async {
+    final patches = parseAgentPatches(response);
+    if (patches.isEmpty) return;
+    for (final patch in patches) {
+      var current = _proposedFiles[patch.path];
+      current ??= await _service.readText(
+        _service.absolute(workspace, patch.path),
+      );
+      if (current == null) {
+        _pushActivity('Patch gagal: ${patch.path} tidak bisa dibaca');
+        continue;
+      }
+      final result = _applyPatchToText(current, patch);
+      if (!result.ok) {
+        _pushActivity('Patch gagal: SEARCH tidak cocok di ${patch.path}');
+        continue;
+      }
+      _proposedFiles[patch.path] = result.text;
+      _pushActivity('Patch ${patch.path}');
+    }
+  }
+
+  ({String text, bool ok}) _applyPatchToText(String text, AgentPatch patch) {
+    final sourceLines = text.split('\n');
+    final needle = patch.search
+        .split('\n')
+        .map((line) => line.trimRight())
+        .toList();
+    while (needle.isNotEmpty && needle.last.trim().isEmpty) {
+      needle.removeLast();
+    }
+    if (needle.isEmpty) return (text: text, ok: false);
+    final haystack = sourceLines.map((line) => line.trimRight()).toList();
+    for (var i = 0; i + needle.length <= haystack.length; i++) {
+      var matches = true;
+      for (var j = 0; j < needle.length; j++) {
+        if (haystack[i + j] != needle[j]) {
+          matches = false;
+          break;
+        }
+      }
+      if (!matches) continue;
+      final replacement = patch.replace.split('\n');
+      // Buang baris kosong terakhir yang biasanya artefak format blok.
+      if (replacement.isNotEmpty && replacement.last.trim().isEmpty) {
+        replacement.removeLast();
+      }
+      final merged = <String>[
+        ...sourceLines.sublist(0, i),
+        ...replacement,
+        ...sourceLines.sublist(i + needle.length),
+      ];
+      return (text: merged.join('\n'), ok: true);
+    }
+    return (text: text, ok: false);
   }
 
   /// Ambil token `@path` dari instruksi pengguna. Mention ini dipakai untuk
@@ -659,6 +1114,7 @@ class WorkspaceController extends GetxController {
         await Future<void>.delayed(const Duration(milliseconds: 260));
       }
       pendingEdits.clear();
+      _proposedFiles.clear();
       messages.add(WorkspaceMessage(
         role: 'system',
         text: 'Menerapkan $applied file. Backup asli ada di '
@@ -671,6 +1127,7 @@ class WorkspaceController extends GetxController {
       }
       showToast('Perubahan diterapkan', '$applied file ditulis.',
           tone: ToastTone.success);
+      await _persistMessages();
     } catch (error) {
       showToast('Gagal menerapkan', '$error', tone: ToastTone.error);
     } finally {
@@ -682,10 +1139,12 @@ class WorkspaceController extends GetxController {
 
   void discardEdits() {
     pendingEdits.clear();
+    _proposedFiles.clear();
     messages.add(WorkspaceMessage(
       role: 'system',
       text: 'Usulan perubahan dibatalkan. Tidak ada file yang diubah.',
     ));
+    _persistMessages();
   }
 
   // ── Terminal / build ──────────────────────────────────────────────────
@@ -752,10 +1211,21 @@ class WorkspaceController extends GetxController {
     streamingReply.value = '';
     pendingEdits.clear();
     suggestedCommands.clear();
+    agentActivity.clear();
+    agentRound.value = 0;
+    _proposedFiles.clear();
     messages.add(WorkspaceMessage(
       role: 'system',
       text: 'Sesi baru. Pilih file atau minta AI menganalisa project.',
     ));
+    _persistMessages();
+  }
+
+  /// Aktif/nonaktifkan eksekusi perintah otomatis oleh agent.
+  /// Disimpan di Hive supaya pilihan user tidak hilang setelah restart.
+  Future<void> setAutoRunCommands(bool value) async {
+    autoRunCommands.value = value;
+    await _hive.setSetting(AppConstants.keyWorkspaceAutoRun, value);
   }
 
   void copySuggestionsToInput(String command) {

@@ -9,6 +9,8 @@
 /// 4. Mendeteksi perintah build/test yang relevan untuk project.
 library;
 
+import 'dart:convert';
+
 import '../models/workspace_models.dart';
 
 /// Blok file yang diusulkan model.
@@ -22,6 +24,225 @@ class ParsedFileBlock {
   final String path;
   final String content;
   final String language;
+}
+
+/// Satu panggilan tool dari model.
+///
+/// Protokolnya sengaja berbasis teks (bukan function calling native) supaya
+/// jalan di semua provider yang dipakai aplikasi (OpenAI, Anthropic, Google,
+/// gateway). Model menulis:
+///
+/// ```
+/// <tool_call>{"name":"read","path":"lib/main.dart","limit":120}</tool_call>
+/// ```
+class AgentToolCall {
+  const AgentToolCall({required this.name, this.args = const {}});
+
+  final String name;
+  final Map<String, dynamic> args;
+
+  String str(String key, [String fallback = '']) {
+    final value = args[key];
+    if (value == null) return fallback;
+    return value.toString();
+  }
+
+  int intOr(String key, int fallback) {
+    final value = args[key];
+    if (value is int) return value;
+    if (value is num) return value.toInt();
+    return int.tryParse(value?.toString() ?? '') ?? fallback;
+  }
+
+  bool boolOr(String key, bool fallback) {
+    final value = args[key];
+    if (value is bool) return value;
+    if (value is String) {
+      final lower = value.toLowerCase();
+      if (lower == 'true' || lower == '1' || lower == 'yes') return true;
+      if (lower == 'false' || lower == '0' || lower == 'no') return false;
+    }
+    return fallback;
+  }
+}
+
+/// Nama tool yang dikenali agent.
+const Set<String> agentToolNames = {
+  'read',
+  'list',
+  'grep',
+  'glob',
+  'bash',
+  'write',
+};
+
+/// Satu patch search/replace untuk file yang sudah ada.
+class AgentPatch {
+  const AgentPatch({
+    required this.path,
+    required this.search,
+    required this.replace,
+  });
+
+  final String path;
+  final String search;
+  final String replace;
+}
+
+/// Cari blok `<edit path="...">` berisi pasangan SEARCH/REPLACE.
+///
+/// Format (sama seperti yang dipakai agent coding populer, hemat token):
+///
+/// ```
+/// <edit path="lib/a.dart">
+/// <<<<<<< SEARCH
+/// baris lama
+/// =======
+/// baris baru
+/// >>>>>>> REPLACE
+/// </edit>
+/// ```
+List<AgentPatch> parseAgentPatches(String response) {
+  final out = <AgentPatch>[];
+  final tag = RegExp(
+    r'<edit\s+path\s*=\s*["\u0027]([^"\u0027]+)["\u0027]\s*>([\s\S]*?)</edit>',
+    caseSensitive: false,
+  );
+  final block = RegExp(
+    r'<{5,}\s*SEARCH[^\n]*\n([\s\S]*?)\n?={5,}[^\n]*\n([\s\S]*?)\n?>{5,}\s*REPLACE',
+    caseSensitive: false,
+  );
+  for (final match in tag.allMatches(response)) {
+    final path = normalizeWorkspacePath(match.group(1) ?? '');
+    if (path.isEmpty) continue;
+    final body = match.group(2) ?? '';
+    for (final part in block.allMatches(body)) {
+      final search = part.group(1) ?? '';
+      if (search.isEmpty) continue;
+      out.add(AgentPatch(
+        path: path,
+        search: search,
+        replace: part.group(2) ?? '',
+      ));
+    }
+  }
+  return out;
+}
+
+/// Buang blok `<edit>` dari teks yang ditampilkan ke user.
+String stripAgentPatches(String response) => response.replaceAll(
+      RegExp(
+        r'<edit\s+path\s*=\s*["\u0027][^"\u0027]+["\u0027]\s*>[\s\S]*?</edit>',
+        caseSensitive: false,
+      ),
+      '',
+    );
+
+/// Cari semua `<tool_call>{json}</tool_call>` di jawaban model.
+///
+/// Sebagai fallback, blok ```json yang berisi `{"name": <tool>}` juga
+/// dikenali — sebagian model membungkus tool call dengan cara itu.
+/// JSON rusak dilewati (lebih baik agent jalan tanpa tool daripada crash).
+List<AgentToolCall> parseAgentToolCalls(String response) {
+  final out = <AgentToolCall>[];
+  final pattern = RegExp(
+    r'<tool_call>\s*([\s\S]*?)\s*</tool_call>',
+    caseSensitive: false,
+  );
+  for (final match in pattern.allMatches(response)) {
+    final call = _callFromJson(match.group(1) ?? '');
+    if (call != null) out.add(call);
+  }
+  if (out.isNotEmpty) return out;
+
+  final fence = RegExp(r'```(?:json|jsonc)?\s*\n([\s\S]*?)```',
+      caseSensitive: false);
+  for (final match in fence.allMatches(response)) {
+    final call = _callFromJson(match.group(1) ?? '');
+    if (call != null) out.add(call);
+  }
+  return out;
+}
+
+AgentToolCall? _callFromJson(String raw) {
+  final text = raw.trim();
+  if (!text.startsWith('{')) return null;
+  final decoded = _tryDecodeToolJson(text);
+  if (decoded == null) return null;
+  final name = (decoded['name'] ?? decoded['tool'] ?? '').toString().trim();
+  if (name.isEmpty || !agentToolNames.contains(name.toLowerCase())) return null;
+  final args = <String, dynamic>{};
+  final rawArgs = decoded['arguments'] ?? decoded['args'];
+  if (rawArgs is Map) {
+    rawArgs.forEach((key, value) => args[key.toString()] = value);
+  }
+  // Argumen juga boleh ditulis sejajar dengan "name".
+  decoded.forEach((key, value) {
+    final k = key.toString();
+    if (k == 'name' || k == 'tool' || k == 'arguments' || k == 'args') return;
+    args[k] = value;
+  });
+  return AgentToolCall(name: name.toLowerCase(), args: args);
+}
+
+Map<String, dynamic>? _tryDecodeToolJson(String raw) {
+  var text = raw.trim();
+  // Model kadang membungkus JSON dengan ```json ... ```
+  text = text.replaceAll(RegExp(r'^```[a-zA-Z]*\s*'), '');
+  text = text.replaceAll(RegExp(r'\s*```$'), '');
+  try {
+    final decoded = jsonDecode(text);
+    if (decoded is Map) return Map<String, dynamic>.from(decoded);
+  } catch (_) {}
+  return null;
+}
+
+/// Buang blok tool dari teks yang ditampilkan ke user (tetap disimpan untuk
+/// history model).
+String stripAgentToolCalls(String response) {
+  var text = response
+      .replaceAll(
+          RegExp(r'<tool_call>[\s\S]*?</tool_call>', caseSensitive: false), '')
+      .replaceAll(
+          RegExp(r'<tool_result>[\s\S]*?</tool_result>', caseSensitive: false),
+          '');
+  final fence = RegExp(r'```(?:json|jsonc)?\s*\n([\s\S]*?)```',
+      caseSensitive: false);
+  text = text.replaceAllMapped(
+    fence,
+    (match) => _callFromJson(match.group(1) ?? '') == null
+        ? (match.group(0) ?? '')
+        : '',
+  );
+  // Saat streaming, tag bisa belum tertutup. Jangan tampilkan sisa mentahnya.
+  final dangling = text.indexOf('<tool_call>');
+  if (dangling >= 0) text = text.substring(0, dangling);
+  final danglingEdit = text.indexOf('<edit ');
+  if (danglingEdit >= 0) text = text.substring(0, danglingEdit);
+  return text.trim();
+}
+
+/// Buang blok kode yang punya header `path=` (isi file utuh) dari teks chat.
+///
+/// Di opencode, isi file tidak di-dump ke percakapan — yang muncul hanya
+/// ringkasan + diff. Kartu "Usulan perubahan" sudah menampilkan diff, jadi
+/// chat tidak perlu ikut menampilkan ratusan baris kode.
+String stripAgentFileBlocks(String response) {
+  final fence = RegExp(r'```([^\n`]*)\n([\s\S]*?)```');
+  return response.replaceAllMapped(fence, (match) {
+    final info = (match.group(1) ?? '').trim();
+    final hasPath = RegExp(
+      r'(?:path|file)\s*=\s*["\u0027]?[^"\u0027\s]+',
+      caseSensitive: false,
+    ).hasMatch(info);
+    if (!hasPath) return match.group(0) ?? '';
+    final header = RegExp(
+      r'(?:path|file)\s*=\s*["\u0027]?([^"\u0027\s]+)',
+      caseSensitive: false,
+    ).firstMatch(info);
+    final path = header?.group(1) ?? '';
+    return path.isEmpty ? '' : '`$path` (isi file di kartu perubahan)';
+  });
 }
 
 /// Batas ukuran konteks yang dikirim ke model (karakter, bukan token).
@@ -123,56 +344,109 @@ String buildWorkspaceTreeText(
   return buffer.toString().trimRight();
 }
 
-/// System prompt agent coding.
+/// System prompt agent coding (gaya opencode: tool-first, jawaban terse,
+/// perubahan sekecil mungkin).
 ///
-/// Model diminta menulis file **utuh** (bukan patch potongan) dengan header
-/// `path=` supaya aplikasi bisa menulisnya dengan aman setelah user setuju.
+/// Model diminta:
+/// 1. Membaca repo lewat tool (`read`/`list`/`grep`/`glob`/`bash`) — bukan
+///    menebak isi file.
+/// 2. Menulis file **utuh** dengan header `path=` hanya untuk file yang
+///    benar-benar berubah.
+/// 3. Berhenti memanggil tool kalau informasi sudah cukup.
 String buildCodeAgentSystemPrompt({
   required String rootName,
   required String treeText,
   required Map<String, String> contextFiles,
   List<WorkspaceCommandSuggestion> commands = const [],
+  String projectLabel = '',
+  bool autoRunCommands = false,
 }) {
   final buffer = StringBuffer()
-    ..writeln('You are PiercingBlow Code, an expert coding agent running '
-        'inside a Windows desktop app.')
-    ..writeln('Workspace project: $rootName')
+    ..writeln('You are PiercingBlow Code — a coding agent that works inside a '
+        'Windows desktop app, in the style of opencode.')
+    ..writeln('Project: $rootName${projectLabel.isEmpty ? '' : ' ($projectLabel)'}')
     ..writeln()
-    ..writeln('Your job: analyze the user\'s code, find the real cause of a '
-        'bug, and produce concrete file changes.')
+    ..writeln('## HOW YOU WORK')
+    ..writeln('- Inspect first, then edit. Read the real file before you change '
+        'it; never guess code that might already exist.')
+    ..writeln('- Make the smallest change that fixes the actual root cause. '
+        'Do not refactor unrelated code, do not rename things nobody asked '
+        'about, do not add comments explaining the diff.')
+    ..writeln('- Keep going until the task is done. Do not stop halfway to ask '
+        '"should I continue?" — continue.')
+    ..writeln('- If something is genuinely ambiguous, do the most reasonable '
+        'thing and state the assumption in one line.')
     ..writeln()
-    ..writeln('RULES')
-    ..writeln('1. Answer in Indonesian (the user writes Indonesian), short and '
-        'direct. No filler.')
-    ..writeln('2. When you create or modify a file, output the COMPLETE new '
-        'file content in one fenced block whose info string is '
-        'path=<relative path>. Example:')
+    ..writeln('## TOOLS')
+    ..writeln('Call a tool by emitting one JSON object inside <tool_call> tags. '
+        'You may emit several calls in one reply; results come back and you '
+        'continue. Example:')
+    ..writeln('<tool_call>{"name":"read","path":"lib/main.dart","limit":120}'
+        '</tool_call>')
+    ..writeln()
+    ..writeln('- `read`  {"path": string, "offset"?: int, "limit"?: int} — file '
+        'content with line numbers. Read big files in chunks.')
+    ..writeln('- `list`  {"path"?: string} — files under a folder.')
+    ..writeln('- `grep`  {"pattern": string (regex), "path"?: string, '
+        '"ignoreCase"?: bool} — search file contents.')
+    ..writeln('- `glob`  {"pattern": string} — match file paths, e.g. '
+        '"lib/**/*.dart".')
+    ..writeln('- `bash`  {"command": string} — run a shell command in the '
+        'project root.');
+  buffer.writeln(autoRunCommands
+      ? '  Commands you request are executed immediately; you get the real '
+          'output and exit code. Use this for build/test/analyze.'
+      : '  Commands are queued for the user to approve; you will NOT see the '
+          'output. Never claim you ran something you did not run.');
+  buffer
+    ..writeln()
+    ..writeln('## EDITS')
+    ..writeln('To create a file, or rewrite one completely, output the COMPLETE '
+        'new content in one fenced block whose info string is '
+        '`path=<relative path>`. Example:')
     ..writeln('```dart path=lib/example.dart')
-    ..writeln('// full file content here')
+    ..writeln('// full file content')
     ..writeln('```')
-    ..writeln('3. Never output a partial patch, never use "..." as a shortcut, '
-        'and never repeat a file you did not change.')
-    ..writeln('4. Paths must be relative to the workspace root and use forward '
-        'slashes. Only touch files that are necessary.')
-    ..writeln('5. If information is missing, say which file(s) you need '
-        'instead of guessing.')
-    ..writeln('6. When a terminal command would help (build, test, install), '
-        'write it on its own line starting with "\$ ", e.g. "\$ flutter test". '
-        'The user runs it; never claim you already ran it.');
+    ..writeln('To change part of an existing file, prefer a patch — it is '
+        'cheaper and safer:')
+    ..writeln('<edit path="lib/a.dart">')
+    ..writeln('<<<<<<< SEARCH')
+    ..writeln('exact lines that are in the file right now')
+    ..writeln('=======')
+    ..writeln('replacement lines')
+    ..writeln('>>>>>>> REPLACE')
+    ..writeln('</edit>')
+    ..writeln('SEARCH must match the file byte-for-byte (copy from `read` '
+        'output, without the line-number prefix). One <edit> tag may contain '
+        'several SEARCH/REPLACE pairs.')
+    ..writeln('Rules:')
+    ..writeln('- Always the full file when you use a `path=` block, never a '
+        'partial patch, never "...".')
+    ..writeln('- Never rewrite a file you did not change.')
+    ..writeln('- Paths are relative to the project root, forward slashes only.')
+    ..writeln('- Edits are staged and applied after the user approves, so do '
+        'not ask for permission in text — just emit them.')
+    ..writeln()
+    ..writeln('## ANSWER STYLE')
+    ..writeln('- Indonesian, terse, no filler and no "Baik, saya akan..." '
+        'preamble.')
+    ..writeln('- Explain the cause and the fix in a few short lines. The diff '
+        'card already shows the code, so do not repeat file contents in the '
+        'chat.');
   if (commands.isNotEmpty) {
     buffer
       ..writeln()
-      ..writeln('Commands detected in this project:')
-      ..writeln(commands.map((c) => '- ${c.command} (${c.label})').join('\n'));
+      ..writeln('## PROJECT COMMANDS')
+      ..writeln(commands.map((c) => '- `${c.command}` (${c.label})').join('\n'));
   }
   buffer
     ..writeln()
-    ..writeln('WORKSPACE FILES')
-    ..writeln(treeText.isEmpty ? '(kosong)' : treeText);
+    ..writeln('## WORKSPACE FILES')
+    ..writeln(treeText.isEmpty ? '(empty)' : treeText);
   if (contextFiles.isNotEmpty) {
     buffer
       ..writeln()
-      ..writeln('FILE CONTENTS (current, on disk)');
+      ..writeln('## FILES THE USER PUT IN CONTEXT (current, on disk)');
     for (final entry in contextFiles.entries) {
       buffer
         ..writeln()

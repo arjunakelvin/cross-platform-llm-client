@@ -122,7 +122,8 @@ Jalankan:
       expect(detectProjectLabel([_file('README.md')]), 'Project');
     });
 
-    test('buildCodeAgentSystemPrompt memuat aturan path= dan isi file', () {
+    test('buildCodeAgentSystemPrompt memuat aturan path=, tool, dan isi file',
+        () {
       final prompt = buildCodeAgentSystemPrompt(
         rootName: 'demo',
         treeText: '  lib/main.dart',
@@ -131,11 +132,109 @@ Jalankan:
           WorkspaceCommandSuggestion(
               label: 'Analyze', command: 'flutter analyze'),
         ],
+        projectLabel: 'Flutter / Dart',
       );
       expect(prompt.contains('path=<relative path>'), isTrue);
       expect(prompt.contains('lib/main.dart'), isTrue);
       expect(prompt.contains('flutter analyze'), isTrue);
-      expect(prompt.contains('COMPLETE new file content'), isTrue);
+      expect(prompt.contains('COMPLETE'), isTrue);
+      // Protokol tool harus dijelaskan supaya model tahu cara memakainya.
+      expect(prompt.contains('<tool_call>'), isTrue);
+      expect(prompt.contains('`read`'), isTrue);
+      expect(prompt.contains('<edit path='), isTrue);
+      // Auto-run mati → prompt melarang mengklaim sudah menjalankan perintah.
+      expect(prompt.contains('queued for the user'), isTrue);
+    });
+
+    test('parseAgentToolCalls membaca JSON di dalam <tool_call>', () {
+      const response = '''
+Saya baca dulu filenya.
+<tool_call>{"name":"read","path":"lib/main.dart","limit":80}</tool_call>
+<tool_call>{"name": "grep", "arguments": {"pattern": "class .*Controller"}}
+</tool_call>
+''';
+      final calls = parseAgentToolCalls(response);
+      expect(calls, hasLength(2));
+      expect(calls.first.name, 'read');
+      expect(calls.first.str('path'), 'lib/main.dart');
+      expect(calls.first.intOr('limit', 0), 80);
+      expect(calls.last.name, 'grep');
+      expect(calls.last.str('pattern'), 'class .*Controller');
+    });
+
+    test('parseAgentToolCalls mengenali blok ```json dan mengabaikan JSON lain',
+        () {
+      const response = '''
+```json
+{"name":"list","path":"lib/views"}
+```
+
+```json
+{"hello":"world"}
+```
+''';
+      final calls = parseAgentToolCalls(response);
+      expect(calls, hasLength(1));
+      expect(calls.single.name, 'list');
+      expect(calls.single.str('path'), 'lib/views');
+    });
+
+    test('parseAgentToolCalls mengabaikan JSON rusak', () {
+      const response = '<tool_call>{not json</tool_call>';
+      expect(parseAgentToolCalls(response), isEmpty);
+    });
+
+    test('stripAgentToolCalls + stripAgentFileBlocks membersihkan tampilan', () {
+      const response = '''
+Saya perbaiki dua hal.
+
+<tool_call>{"name":"read","path":"lib/a.dart"}</tool_call>
+
+```dart path=lib/a.dart
+void main() {}
+```
+
+```dart
+final x = 1; // snippet biasa tetap tampil
+```
+''';
+      final cleaned =
+          stripAgentFileBlocks(stripAgentToolCalls(response));
+      expect(cleaned.contains('tool_call'), isFalse);
+      expect(cleaned.contains('void main()'), isFalse);
+      expect(cleaned.contains('snippet biasa tetap tampil'), isTrue);
+      expect(cleaned.contains('`lib/a.dart`'), isTrue);
+    });
+
+    test('parseAgentPatches membaca pasangan SEARCH/REPLACE', () {
+      const response = '''
+<edit path="lib/a.dart">
+<<<<<<< SEARCH
+final x = 1;
+=======
+final x = 2;
+>>>>>>> REPLACE
+</edit>
+''';
+      final patches = parseAgentPatches(response);
+      expect(patches, hasLength(1));
+      expect(patches.single.path, 'lib/a.dart');
+      expect(patches.single.search.trim(), 'final x = 1;');
+      expect(patches.single.replace.trim(), 'final x = 2;');
+      expect(stripAgentPatches(response).trim(), isEmpty);
+    });
+
+    test('parseAgentPatches menolak path keluar workspace', () {
+      const response = '''
+<edit path="../evil.dart">
+<<<<<<< SEARCH
+a
+=======
+b
+>>>>>>> REPLACE
+</edit>
+''';
+      expect(parseAgentPatches(response), isEmpty);
     });
 
     test('buildWorkspaceTreeText menyebut file yang dipilih user', () {

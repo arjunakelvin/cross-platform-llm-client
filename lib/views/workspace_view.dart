@@ -12,10 +12,13 @@ import '../core/ui.dart';
 import '../services/dashboard_config_service.dart';
 import '../models/workspace_models.dart';
 import '../services/code_diagnostics.dart';
+import '../services/workspace_agent.dart';
 import '../utils/chat_links.dart';
 import '../utils/math_syntax.dart';
+import '../utils/thought_parser.dart';
 import '../widgets/math_builder.dart';
 import '../widgets/chat_bubble.dart';
+import '../widgets/thought_disclosure.dart';
 import '../widgets/code_block.dart';
 
 /// Tab **Code** (desktop): workspace ala opencode — pilih folder project,
@@ -43,6 +46,7 @@ class _WorkspaceViewState extends State<WorkspaceView> {
   int _lastMessages = 0;
   int _lastStreamLen = 0;
   int _lastOutputLen = 0;
+  bool _showJumpToBottom = false;
 
   @override
   void dispose() {
@@ -51,11 +55,17 @@ class _WorkspaceViewState extends State<WorkspaceView> {
     super.dispose();
   }
 
-  void _scrollChatToEnd() {
+  /// Auto-scroll ke bawah **hanya** kalau user sedang berada di bawah.
+  /// Sebelumnya setiap token memaksa lompat ke dasar, jadi bubble lama
+  /// seolah hilang saat user mencoba membaca ke atas.
+  void _scrollChatToEnd({bool force = false}) {
     if (!_chatScroll.hasClients) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!_chatScroll.hasClients) return;
-      _chatScroll.jumpTo(_chatScroll.position.maxScrollExtent);
+      final position = _chatScroll.position;
+      final distanceToBottom = position.maxScrollExtent - position.pixels;
+      if (!force && distanceToBottom > 160) return;
+      _chatScroll.jumpTo(position.maxScrollExtent);
     });
   }
 
@@ -1279,9 +1289,10 @@ class _WorkspaceViewState extends State<WorkspaceView> {
     ];
     if (c.messages.length != _lastMessages ||
         c.streamingReply.value.length != _lastStreamLen) {
+      final newMessage = c.messages.length != _lastMessages;
       _lastMessages = c.messages.length;
       _lastStreamLen = c.streamingReply.value.length;
-      _scrollChatToEnd();
+      _scrollChatToEnd(force: newMessage);
     }
     return Container(
       decoration: BoxDecoration(
@@ -1300,7 +1311,10 @@ class _WorkspaceViewState extends State<WorkspaceView> {
                   Text('AI Agent', style: t.bodyStrong.copyWith(fontSize: 14)),
                   Text(
                     c.isThinking.value
-                        ? 'Menganalisa workspace…'
+                        ? (c.agentRound.value > 1
+                            ? 'Langkah ${c.agentRound.value} · '
+                                '${c.agentActivity.isEmpty ? 'bekerja…' : c.agentActivity.last}'
+                            : 'Menganalisa workspace…')
                         : 'Konteks: ${c.contextPaths.length} file + file aktif',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
@@ -1309,6 +1323,43 @@ class _WorkspaceViewState extends State<WorkspaceView> {
                 ],
               ),
             ),
+            Obx(() => Tooltip(
+                  message: c.autoRunCommands.value
+                      ? 'Agent boleh menjalankan perintah build/test otomatis'
+                      : 'Perintah agent hanya diantrikan. Klik untuk izinkan '
+                          'dijalankan otomatis.',
+                  child: InkWell(
+                    onTap: () =>
+                        c.setAutoRunCommands(!c.autoRunCommands.value),
+                    borderRadius: BorderRadius.circular(8),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 6, vertical: 6),
+                      child: Row(mainAxisSize: MainAxisSize.min, children: [
+                        Icon(
+                          c.autoRunCommands.value
+                              ? Icons.terminal_rounded
+                              : Icons.terminal_outlined,
+                          size: 15,
+                          color:
+                              c.autoRunCommands.value ? t.accent : t.faint,
+                        ),
+                        const SizedBox(width: 4),
+                        Text(
+                          'Auto-run',
+                          style: t.small.copyWith(
+                            fontSize: 10.5,
+                            color:
+                                c.autoRunCommands.value ? t.accent : t.faint,
+                            fontWeight: c.autoRunCommands.value
+                                ? FontWeight.w700
+                                : FontWeight.w500,
+                          ),
+                        ),
+                      ]),
+                    ),
+                  ),
+                )),
             IconButton(
               tooltip: 'Sesi baru',
               icon: Icon(Icons.restart_alt_rounded, size: 18, color: t.muted),
@@ -1318,10 +1369,46 @@ class _WorkspaceViewState extends State<WorkspaceView> {
         ),
         Container(height: 0.5, color: t.hairline),
         Expanded(
-          child: ListView(
-            controller: _chatScroll,
-            padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
-            children: children,
+          child: NotificationListener<ScrollNotification>(
+            onNotification: (note) {
+              final metrics = note.metrics;
+              final shouldShow =
+                  metrics.maxScrollExtent - metrics.pixels > 240;
+              if (shouldShow != _showJumpToBottom) {
+                setState(() => _showJumpToBottom = shouldShow);
+              }
+              return false;
+            },
+            child: Stack(children: [
+              ListView.builder(
+                controller: _chatScroll,
+                padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+                itemCount: children.length,
+                itemBuilder: (_, index) => children[index],
+              ),
+              if (_showJumpToBottom)
+                Positioned(
+                  right: 12,
+                  bottom: 8,
+                  child: Material(
+                    color: t.accent,
+                    shape: const CircleBorder(),
+                    elevation: 2,
+                    child: InkWell(
+                      customBorder: const CircleBorder(),
+                      onTap: () {
+                        setState(() => _showJumpToBottom = false);
+                        _scrollChatToEnd(force: true);
+                      },
+                      child: const Padding(
+                        padding: EdgeInsets.all(6),
+                        child: Icon(Icons.arrow_downward_rounded,
+                            size: 16, color: Colors.white),
+                      ),
+                    ),
+                  ),
+                ),
+            ]),
           ),
         ),
         _composer(context),
@@ -1375,6 +1462,10 @@ class _WorkspaceViewState extends State<WorkspaceView> {
         ),
       );
     }
+    final parts = splitThoughtTags(
+      stripAgentPatches(
+          stripAgentFileBlocks(stripAgentToolCalls(message.text))),
+    );
     return Padding(
       padding: const EdgeInsets.only(top: 10),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -1389,17 +1480,23 @@ class _WorkspaceViewState extends State<WorkspaceView> {
         Padding(
           padding: const EdgeInsets.fromLTRB(20, 0, 20, 4),
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            MarkdownBody(
-              data: unwrapUrlCode(message.text),
-              selectable: true,
-              styleSheet: ChatBubble.answerStyle(context),
-              extensionSet: piercingExtensionSet,
-              onTapLink: (text, href, title) => openChatLink(context, href),
-              builders: {
-                'pre': CodeBlockBuilder(t.isDark),
-                'math': MathInlineBuilder(),
-              },
-            ),
+            if (parts.hasThought)
+              ThoughtDisclosure(
+                thought: parts.thought,
+                styleSheet: ChatBubble.answerStyle(context),
+              ),
+            if (parts.answer.trim().isNotEmpty)
+              MarkdownBody(
+                data: unwrapUrlCode(parts.answer.trim()),
+                selectable: true,
+                styleSheet: ChatBubble.answerStyle(context),
+                extensionSet: piercingExtensionSet,
+                onTapLink: (text, href, title) => openChatLink(context, href),
+                builders: {
+                  'pre': CodeBlockBuilder(t.isDark),
+                  'math': MathInlineBuilder(),
+                },
+              ),
           ]),
         ),
         const SizedBox(height: 2),
@@ -1425,11 +1522,63 @@ class _WorkspaceViewState extends State<WorkspaceView> {
     final t = AppTokens.of(context);
     final isDark = t.isDark;
     return Obx(() {
-      final live = c.streamingReply.value.trimLeft();
+      final live = c.streamingReply.value;
+      final parts = splitThoughtTags(live);
+      final answer = stripAgentFileBlocks(
+              stripAgentPatches(stripAgentToolCalls(parts.answer)))
+          .trimLeft();
+      final activity = c.agentActivity.toList();
+      final round = c.agentRound.value;
+      final waiting = answer.isEmpty && !parts.hasThought;
       return Padding(
         padding: const EdgeInsets.only(top: 10),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          if (live.isEmpty)
+          if (activity.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 2, 20, 8),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  for (final line in activity)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 3),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Padding(
+                            padding: const EdgeInsets.only(top: 3),
+                            child: Icon(Icons.chevron_right_rounded,
+                                size: 13, color: t.accent.withValues(alpha: 0.8)),
+                          ),
+                          const SizedBox(width: 3),
+                          Expanded(
+                            child: Text(
+                              line,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: t.small.copyWith(
+                                fontSize: 11.5,
+                                fontFamily: 'monospace',
+                                color: t.muted,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          if (parts.hasThought)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 0, 20, 0),
+              child: ThoughtDisclosure(
+                thought: parts.thought,
+                isThinking: parts.isThinking,
+                styleSheet: ChatBubble.answerStyle(context),
+              ),
+            ),
+          if (waiting)
             Row(children: [
               SizedBox(
                 width: 14,
@@ -1437,13 +1586,18 @@ class _WorkspaceViewState extends State<WorkspaceView> {
                 child: CircularProgressIndicator(strokeWidth: 2, color: t.accent),
               ),
               const SizedBox(width: 8),
-              Text('Membaca file & menyusun jawaban…', style: t.small),
+              Text(
+                round > 1
+                    ? 'Langkah $round · agent masih bekerja…'
+                    : 'Membaca file & menyusun jawaban…',
+                style: t.small,
+              ),
             ])
-          else ...[
+          else if (answer.isNotEmpty) ...[
             Padding(
               padding: const EdgeInsets.fromLTRB(20, 0, 20, 4),
               child: MarkdownBody(
-                data: unwrapUrlCode(live),
+                data: unwrapUrlCode(answer),
                 selectable: true,
                 styleSheet: ChatBubble.answerStyle(context),
                 extensionSet: piercingExtensionSet,

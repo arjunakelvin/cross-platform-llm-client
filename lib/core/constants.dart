@@ -68,6 +68,12 @@ class AppConstants {
   /// Daftar folder project terakhir (maksimal 8).
   static const String keyWorkspaceRecentRoots = 'workspace_recent_roots';
 
+  /// Izinkan agent Code menjalankan perintah shell otomatis.
+  static const String keyWorkspaceAutoRun = 'workspace_auto_run_commands';
+
+  /// Riwayat percakapan agent Code per folder project.
+  static const String keyWorkspaceChat = 'workspace_agent_chat';
+
   /// GitHub repository whose releases ship the Android APKs.
   static const String githubRepo = 'orailnoor/cross-platform-llm-client';
   static const String keyServerApiKey = 'server_api_key';
