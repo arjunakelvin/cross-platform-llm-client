@@ -55,6 +55,9 @@ class MembershipPlanCard extends StatelessWidget {
   final int tokenLimit;
   final int tokenUsed;
   final bool isLoggedIn;
+  /// Teks jeda reset saat kuota habis (mis. "Kuota habis · tersedia lagi
+  /// 20 Nov 2026, 14:00"); null/kosong = fallback bawaan.
+  final String? resetLabel;
 
   const MembershipPlanCard({
     super.key,
@@ -63,6 +66,7 @@ class MembershipPlanCard extends StatelessWidget {
     this.tokenLimit = 0,
     this.tokenUsed = 0,
     this.isLoggedIn = false,
+    this.resetLabel,
   });
 
   static const _freeGradient = [
@@ -223,7 +227,9 @@ class MembershipPlanCard extends StatelessWidget {
               Expanded(
                 child: Text(
                   remaining <= 0
-                      ? 'Kuota habis · reset otomatis saat kuota habis'
+                      ? (resetLabel?.isNotEmpty ?? false
+                          ? resetLabel!
+                          : 'Kuota habis · jeda reset berjalan')
                       : 'Sisa ${_fmtTokensShort(remaining)} token · '
                           '$usedPct% terpakai',
                   style: GoogleFonts.inter(
@@ -659,6 +665,13 @@ class AccountInfoSheet extends StatelessWidget {
                   tokenLimit: maxTokens,
                   tokenUsed: used,
                   isLoggedIn: isLoggedIn,
+                  resetLabel: (maxTokens - used) <= 0
+                      ? (settings.tokenResetAvailableLabel.isNotEmpty
+                          ? 'Kuota habis · tersedia lagi '
+                              '${settings.tokenResetAvailableLabel}'
+                          : 'Kuota habis · jeda '
+                              '${settings.effectiveResetDays} hari berjalan')
+                      : null,
                 ),
                 const SizedBox(height: 14),
 

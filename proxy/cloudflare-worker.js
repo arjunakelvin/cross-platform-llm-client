@@ -2702,8 +2702,10 @@ async function applyPlanExpiry(env, account) {
   return account;
 }
 
-/// Reset kuota HANYA saat token sudah habis (used >= balance). Tidak ada
-/// reset berbasis waktu: kuota baru diberikan ketika siklus sebelumnya habis.
+/// Reset kuota HANYA setelah jeda `tokenResetDays` sejak token habis,
+/// persis seperti RPM: saat token pertama kali habis waktunya dicatat di
+/// `tokenExhaustedAt`; selama jeda berjalan kuota belum diisi ulang dan
+/// request ditolak (402); setelah jeda lewat kuota di-reset otomatis.
 /// `tokenBalance` (total kuota akun) tidak pernah dinaikkan di sini, jadi
 /// reset tidak bisa membuat saldo melebihi batas akun (mis. 50M -> 54M).
 async function resetExhaustedToken(env, account) {
@@ -2712,13 +2714,48 @@ async function resetExhaustedToken(env, account) {
     Math.floor(Number(account.tokenBalance) || 0));
   const tokenUsed = Math.max(0,
     Math.floor(Number(account.tokenUsed) || 0));
+  const now = Date.now();
+  const exhaustedAt = Math.max(0,
+    Math.floor(Number(account.tokenExhaustedAt) || 0));
+
   // Kuota 0 = tidak punya jatah; jangan "reset" menjadi tak terbatas.
-  if (tokenBalance <= 0 || tokenUsed < tokenBalance) return account;
+  // Belum habis (atau di-refill admin/dashboard): bersihkan penanda jeda.
+  if (tokenBalance <= 0 || tokenUsed < tokenBalance) {
+    if (exhaustedAt > 0) {
+      const next = { ...account, tokenExhaustedAt: 0 };
+      await env.PB_KV.put(`account:${next.id}`, JSON.stringify(next));
+      return next;
+    }
+    return account;
+  }
+
+  // Jeda per akun; 0 = ikut global config (bisa diubah di dashboard).
+  let days = Math.floor(Number(account.tokenResetDays) || 0);
+  if (days <= 0) {
+    const config = await getConfig(env);
+    days = Math.max(
+      1,
+      Math.floor(Number(config && config.tokenResetDays) ||
+        DEFAULT_CONFIG.tokenResetDays || 1),
+    );
+  }
+
+  // Baru habis untuk pertama kalinya: catat waktunya, kuota belum reset.
+  if (exhaustedAt <= 0) {
+    const next = { ...account, tokenExhaustedAt: now };
+    await env.PB_KV.put(`account:${next.id}`, JSON.stringify(next));
+    return next;
+  }
+
+  // Jeda belum lewat: tetap nol sampai waktunya tiba.
+  if (now - exhaustedAt < days * MS_PER_DAY) return account;
+
   const next = {
     ...account,
     tokenBalance,
     tokenUsed: 0,
-    lastReset: Date.now(),
+    lastReset: now,
+    tokenExhaustedAt: 0,
   };
   await env.PB_KV.put(`account:${next.id}`, JSON.stringify(next));
   return next;
@@ -5795,15 +5832,29 @@ async function handleGateway(request, env, pathname) {
         });
       }
     } else {
-      // Reset otomatis saat kuota habis (bukan berdasarkan waktu). Kalau
-      // akun belum punya kuota sama sekali (balance 0), tetap tolak.
+      // Reset otomatis setelah jeda tokenResetDays sejak token habis (ala
+      // RPM). Kalau akun belum punya kuota sama sekali (balance 0), tetap tolak.
       if ((Number(account.tokenBalance) || 0) -
         (Number(account.tokenUsed) || 0) <= 0) {
         account = await resetExhaustedToken(env, account);
       }
       if ((Number(account.tokenBalance) || 0) -
         (Number(account.tokenUsed) || 0) <= 0) {
-        const message = 'Token quota exhausted. Please refill or upgrade.';
+        let days = Math.floor(Number(account.tokenResetDays) || 0);
+        if (days <= 0) {
+          days = Math.max(
+            1,
+            Math.floor(Number(config.tokenResetDays) ||
+              DEFAULT_CONFIG.tokenResetDays || 1),
+          );
+        }
+        const exhaustedAt = Math.max(0,
+          Math.floor(Number(account.tokenExhaustedAt) || 0));
+        const resetAt = exhaustedAt > 0
+          ? exhaustedAt + days * MS_PER_DAY
+          : Date.now() + days * MS_PER_DAY;
+        const message = 'Token quota exhausted. Kuota token tersedia lagi ' +
+          `setelah jeda ${days} hari sejak kuota habis.`;
         await recordAccountUsage(env, account, {
           modelId,
           modelName: modelConfig.name || modelId,
@@ -5822,7 +5873,10 @@ async function handleGateway(request, env, pathname) {
             (Number(account.tokenBalance) || 0) -
               (Number(account.tokenUsed) || 0),
           ),
-          billing: priced ? 'token' : 'free',
+          billing: 'token',
+          resetAt,
+          resetDays: days,
+          tokenExhaustedAt: exhaustedAt,
         });
       }
     }

@@ -84,7 +84,10 @@ class SettingsController extends GetxController {
   double _pendingGatewayCredits = 0;
   final tokenLastReset = 0.obs;
   final tokenResetDays = AppConstants.tokenResetDays.obs;
+  final tokenExhaustedAt = 0.obs;
   bool _tokenResetInFlight = false;
+
+  static const int _msPerDay = 24 * 60 * 60 * 1000;
   final localServerUrl = AppConstants.defaultLocalServerUrl.obs;
   final localCloudModel = 'local'.obs;
   final localCloudKey = ''.obs;
@@ -277,6 +280,10 @@ class SettingsController extends GetxController {
     tokenResetDays.value = _hive.getSetting<int>(AppConstants.keyTokenResetDays,
             defaultValue: AppConstants.tokenResetDays) ??
         AppConstants.tokenResetDays;
+    tokenExhaustedAt.value = _hive.getSetting<int>(
+            AppConstants.keyTokenExhaustedAt,
+            defaultValue: 0) ??
+        0;
     unawaited(_checkTokenReset());
     localServerUrl.value = _hive.getSetting<String>(
             AppConstants.keyLocalServerUrl,
@@ -704,18 +711,71 @@ class SettingsController extends GetxController {
         AppConstants.keyCustomCloudProfileIndex, customCloudProfileIndex.value);
   }
 
-  /// Token hanya di-reset ketika kuota benar-benar habis, bukan setiap
-  /// periode waktu. Untuk user login, reset dilakukan server (authoritative)
-  /// lewat `/api/auth/me`; guest di-reset lokal.
+  /// Token hanya di-reset setelah jeda `tokenResetDays` sejak kuota habis
+  /// (persis seperti RPM), bukan langsung. Untuk user login, jeda & reset
+  /// dilakukan server (authoritative) lewat `/api/auth/me`; guest di-reset
+  /// setelah jeda berlalu, di perangkat ini.
   bool get tokenQuotaExhausted {
     final max = maxTokenBalance;
     return max > 0 && tokenUsed.value >= max;
+  }
+
+  /// Hari jeda efektif: akun login pakai `tokenResetDays` akun (0 = ikut
+  /// global config yang sudah disinkronkan ke [tokenResetDays]); guest pakai
+  /// [tokenResetDays] (global config, default 1).
+  int get effectiveResetDays {
+    final ds =
+        Get.isRegistered<DiscordService>() ? Get.find<DiscordService>() : null;
+    if (ds != null && (ds.isLoggedIn || _hasStoredSession)) {
+      final accDays = ds.sessionAccount.value?.tokenResetDays ?? 0;
+      if (accDays > 0) return accDays;
+    }
+    final days = tokenResetDays.value;
+    return days > 0 ? days : 1;
+  }
+
+  /// Waktu kuota token pertama kali habis (epoch ms). 0 = belum habis /
+  /// sudah di-reset. Login: dari baris akun server; guest: dari perangkat.
+  int get effectiveExhaustedAtMs {
+    final ds =
+        Get.isRegistered<DiscordService>() ? Get.find<DiscordService>() : null;
+    if (ds != null && (ds.isLoggedIn || _hasStoredSession)) {
+      return ds.sessionAccount.value?.tokenExhaustedAt ?? 0;
+    }
+    return tokenExhaustedAt.value;
+  }
+
+  /// Kapan kuota token tersedia lagi (epoch ms). 0 = tidak sedang menunggu.
+  int get tokenResetAvailableAtMs {
+    if (!tokenQuotaExhausted) return 0;
+    final exhausted = effectiveExhaustedAtMs;
+    if (exhausted <= 0) return 0;
+    return exhausted + effectiveResetDays * _msPerDay;
   }
 
   Future<void> _checkTokenReset() async {
     if (_tokenResetInFlight || !tokenQuotaExhausted) return;
     _tokenResetInFlight = true;
     try {
+      final ds = Get.isRegistered<DiscordService>()
+          ? Get.find<DiscordService>()
+          : null;
+      final loggedIn = ds != null && (ds.isLoggedIn || _hasStoredSession);
+      // User login: server yang mencatat waktu habis & menunggu jeda;
+      // recomputeAccess memicu reset hanya setelah jeda lewat.
+      if (loggedIn) {
+        await resetToken();
+        return;
+      }
+      final now = DateTime.now().millisecondsSinceEpoch;
+      // Baru habis: catat waktunya, kuota belum reset.
+      if (tokenExhaustedAt.value <= 0) {
+        tokenExhaustedAt.value = now;
+        await _hive.setSetting(AppConstants.keyTokenExhaustedAt, now);
+        return;
+      }
+      // Jeda belum lewat: belum reset.
+      if (now < tokenResetAvailableAtMs) return;
       await resetToken();
     } finally {
       _tokenResetInFlight = false;
@@ -801,6 +861,10 @@ class SettingsController extends GetxController {
           _hive.setSetting(AppConstants.keyLocalTokenUsed, 0);
           _hive.setSetting(
               AppConstants.keyTokenLastReset, tokenLastReset.value);
+        }
+        if (tokenExhaustedAt.value != 0) {
+          tokenExhaustedAt.value = 0;
+          unawaited(_hive.setSetting(AppConstants.keyTokenExhaustedAt, 0));
         }
         final total = _serverTokenUsed + localTokenUsed.value;
         if (tokenUsed.value != total) {
@@ -896,6 +960,8 @@ class SettingsController extends GetxController {
     localTokenUsed.value = 0;
     tokenUsed.value = 0;
     tokenBalance.value = max;
+    tokenExhaustedAt.value = 0;
+    await _hive.setSetting(AppConstants.keyTokenExhaustedAt, 0);
     await _hive.setSetting(AppConstants.keyTokenBalance, tokenBalance.value);
     await _hive.setSetting(AppConstants.keyTokenUsed, 0);
     await _hive.setSetting(AppConstants.keyLocalTokenUsed, 0);
@@ -916,8 +982,44 @@ class SettingsController extends GetxController {
   int get tokenRemaining =>
       tokenBalance.value.clamp(0, maxTokenBalance).toInt();
 
-  /// Kuota token di-reset otomatis saat habis — bukan berdasarkan waktu.
-  String get tokenResetLabel => 'Reset otomatis saat kuota habis';
+  /// Deskripsi jeda reset kuota token (dipakai di UI).
+  ///
+  /// Menunggu jeda setelah kuota habis — seperti RPM, kuota tidak langsung
+  /// terisi: token baru tersedia lagi `effectiveResetDays` hari SETELAH
+  /// kuota habis. Kalau belum habis, label menjelaskan aturan jedanya.
+  String get tokenResetLabel {
+    if (!tokenQuotaExhausted) {
+      final days = effectiveResetDays;
+      return 'Kuota token baru tersedia $days hari setelah kuota habis';
+    }
+    final available = tokenResetAvailableAtMs;
+    if (available <= 0) {
+      return 'Jeda reset token sedang berjalan';
+    }
+    final diffMs = available - DateTime.now().millisecondsSinceEpoch;
+    if (diffMs <= 0) return 'Kuota token akan segera tersedia';
+    final d = Duration(milliseconds: diffMs);
+    final days = d.inDays;
+    final hours = d.inHours % 24;
+    final minutes = d.inMinutes % 60;
+    if (days > 0) return 'Reset token dalam $days hari $hours jam';
+    if (hours > 0) return 'Reset token dalam $hours jam $minutes menit';
+    return 'Reset token dalam kurang dari 1 menit';
+  }
+
+  /// Tanggal/jam tersedianya kuota token lagi (untuk notice di UI), mis.
+  /// `20 Nov 2026, 14:00`. Kosong kalau tidak sedang menunggu jeda.
+  String get tokenResetAvailableLabel {
+    final available = tokenResetAvailableAtMs;
+    if (available <= 0) return '';
+    final t = DateTime.fromMillisecondsSinceEpoch(available);
+    const months = [
+      'Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun',
+      'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des',
+    ];
+    String two(int v) => v.toString().padLeft(2, '0');
+    return '${t.day} ${months[t.month - 1]} ${t.year}, ${two(t.hour)}:${two(t.minute)}';
+  }
 
   Future<void> setLocalServerUrl(String url) async {
     final normalized = url.trim();

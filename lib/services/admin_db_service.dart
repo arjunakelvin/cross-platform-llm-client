@@ -61,6 +61,7 @@ class AdminAccount {
   final double creditUsed; // credit already spent by this account
   final int tokenResetDays; // 0 = follow global default
   final int lastReset; // epoch ms
+  final int tokenExhaustedAt; // epoch ms — kapan token habis (0 = belum)
   final String status; // 'active' | 'banned'
   final String discordId; // Discord (DS) account id, '' when unlinked
   final int createdAt; // epoch ms
@@ -77,6 +78,7 @@ class AdminAccount {
     this.creditUsed = 0,
     this.tokenResetDays = 0,
     this.lastReset = 0,
+    this.tokenExhaustedAt = 0,
     this.status = 'active',
     this.discordId = '',
     required this.createdAt,
@@ -94,6 +96,7 @@ class AdminAccount {
         'creditUsed': creditUsed,
         'tokenResetDays': tokenResetDays,
         'lastReset': lastReset,
+        'tokenExhaustedAt': tokenExhaustedAt,
         'status': status,
         'discordId': discordId,
         'createdAt': createdAt,
@@ -111,6 +114,7 @@ class AdminAccount {
         creditUsed: (m['creditUsed'] as num?)?.toDouble() ?? 0.0,
         tokenResetDays: (m['tokenResetDays'] as num?)?.toInt() ?? 0,
         lastReset: (m['lastReset'] as num?)?.toInt() ?? 0,
+        tokenExhaustedAt: (m['tokenExhaustedAt'] as num?)?.toInt() ?? 0,
         status: (m['status'] ?? 'active').toString(),
         discordId: (m['discordId'] ?? '').toString(),
         createdAt: (m['createdAt'] as num?)?.toInt() ?? 0,
@@ -128,6 +132,7 @@ class AdminAccount {
     double? creditUsed,
     int? tokenResetDays,
     int? lastReset,
+    int? tokenExhaustedAt,
     String? status,
     String? discordId,
     PlanInfo? plan,
@@ -143,6 +148,7 @@ class AdminAccount {
         creditUsed: creditUsed ?? this.creditUsed,
         tokenResetDays: tokenResetDays ?? this.tokenResetDays,
         lastReset: lastReset ?? this.lastReset,
+        tokenExhaustedAt: tokenExhaustedAt ?? this.tokenExhaustedAt,
         status: status ?? this.status,
         discordId: discordId ?? this.discordId,
         createdAt: createdAt,

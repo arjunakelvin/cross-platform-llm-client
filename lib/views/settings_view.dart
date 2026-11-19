@@ -470,8 +470,14 @@ class SettingsView extends GetView<SettingsController> {
                 if (remaining <= 0) ...[
                   const SizedBox(height: 10),
                   AppNotice(
-                    'Kuota token sudah habis. Kuota di-reset otomatis saat '
-                    'habis tanpa menambah batas akun.',
+                    controller.tokenResetAvailableLabel.isEmpty
+                        ? 'Kuota token sudah habis. Jeda reset berjalan — '
+                            'kuota baru tersedia setelah '
+                            '${controller.effectiveResetDays} hari sejak '
+                            'kuota habis.'
+                        : 'Kuota token sudah habis. Kuota baru tersedia lagi '
+                            '${controller.tokenResetAvailableLabel} '
+                            '(jeda ${controller.effectiveResetDays} hari).',
                     icon: Icons.warning_amber_rounded,
                     color: t.red,
                   ),

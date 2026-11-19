@@ -134,6 +134,7 @@ class AppConstants {
   static const String keyLocalTokenUsed = 'local_token_used';
   static const String keyTokenLastReset = 'token_last_reset';
   static const String keyTokenResetDays = 'token_reset_days';
+  static const String keyTokenExhaustedAt = 'token_exhausted_at';
   static const int defaultTokenBalance = 10000000; // 10M guest (tanpa login)
   // Login Discord menambah 10M sehingga total 20M.
   static const int defaultLoginTokenBalance = 20000000; // 20M

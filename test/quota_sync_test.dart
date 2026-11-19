@@ -162,4 +162,35 @@ void main() {
     expect(controller.localTokenUsed.value, 0);
     expect(controller.tokenRemaining, 1000000);
   });
+
+  test('guest: kuota habis tidak langsung di-reset, menunggu jeda', () async {
+    // Guest: tidak ada sesi login.
+    discord.sessionUser.value = null;
+    discord.sessionAccount.value = null;
+    await hive.setSetting(AppConstants.keyDiscordSessionUser, const {});
+    controller.tokenResetDays.value = 1;
+
+    controller.tokenUsed.value = AppConstants.defaultTokenBalance;
+    controller.tokenBalance.value = 0;
+    controller.localTokenUsed.value = AppConstants.defaultTokenBalance;
+
+    // Konsumsi token saat kuota habis: penanda jeda dicatat, kuota TIDAK
+    // langsung terisi lagi.
+    await controller.consumeTokens(1);
+    expect(controller.tokenExhaustedAt.value, greaterThan(0));
+    expect(controller.tokenUsed.value, greaterThanOrEqualTo(0));
+    expect(controller.tokenQuotaExhausted, isTrue);
+    expect(controller.tokenResetAvailableAtMs,
+        greaterThan(controller.tokenExhaustedAt.value));
+
+    // Masih di dalam jeda: konsumsi lagi tidak mengisi kuota.
+    final before = controller.tokenExhaustedAt.value;
+    await controller.consumeTokens(1);
+    expect(controller.tokenUsed.value,
+        greaterThanOrEqualTo(AppConstants.defaultTokenBalance));
+    expect(controller.tokenExhaustedAt.value, before);
+
+    // Kuotanya nol supaya memang terdeteksi habis.
+    expect(controller.tokenBalance.value, 0);
+  });
 }

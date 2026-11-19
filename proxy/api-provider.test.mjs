@@ -590,7 +590,7 @@ test('RPM per model: tiap model punya jatah sendiri', async () => {
   }
 });
 
-test('reset token hanya saat kuota habis, tanpa menambah batas akun', async () => {
+test('reset token hanya setelah jeda sejak kuota habis, tanpa menambah batas akun', async () => {
   const { store, env } = makeEnv();
   seedAccount(store);
   const account = JSON.parse(store.get('account:u1'));
@@ -603,11 +603,30 @@ test('reset token hanya saat kuota habis, tanpa menambah batas akun', async () =
   });
   const body = await res.json();
   assert.equal(res.status, 200);
-  assert.equal(body.account.tokenUsed, 0, 'token habis → direset');
+  // Jeda belum lewat: kuota belum di-reset, hanya dicatat waktunya habis.
+  assert.equal(body.account.tokenUsed, 100000, 'token habis menunggu jeda');
+  assert.ok(body.account.tokenExhaustedAt > 0, 'waktu habis tercatat');
   assert.equal(body.account.tokenBalance, 100000, 'batas akun tidak bertambah');
   const saved = JSON.parse(store.get('account:u1'));
   assert.equal(saved.tokenBalance, 100000);
-  assert.equal(saved.tokenUsed, 0);
+  assert.equal(saved.tokenUsed, 100000);
+  assert.ok(saved.tokenExhaustedAt > 0);
+
+  // Setelah jeda lewat, auth/me mereset kuota tanpa menambah batas akun.
+  saved.tokenExhaustedAt = Date.now() - 2 * 24 * 60 * 60 * 1000;
+  saved.tokenResetDays = 1;
+  store.set('account:u1', JSON.stringify(saved));
+
+  const res2 = await call(env, '/api/auth/me', {
+    headers: { Authorization: `Bearer ${SESSION}` },
+  });
+  const body2 = await res2.json();
+  assert.equal(body2.account.tokenUsed, 0, 'jeda lewat direset');
+  assert.equal(body2.account.tokenExhaustedAt, 0);
+  assert.equal(body2.account.tokenBalance, 100000, 'batas akun tidak bertambah');
+  const saved2 = JSON.parse(store.get('account:u1'));
+  assert.equal(saved2.tokenUsed, 0);
+  assert.equal(saved2.tokenBalance, 100000);
 });
 
 test('token yang belum habis tidak direset', async () => {
