@@ -9,6 +9,7 @@ import '../controllers/model_controller.dart';
 import '../controllers/settings_controller.dart';
 import '../core/ui.dart';
 import '../models/ai_model.dart';
+import '../models/usage_stats.dart';
 import '../services/dashboard_config_service.dart';
 import '../services/model_capability.dart';
 import '../services/discord_service.dart';
@@ -920,7 +921,7 @@ class ModelView extends GetView<ModelController> {
     final quotaRemaining = quota?.remainingFor(model.modelId);
 
     return InkWell(
-      onTap: () => _selectAdminModel(context, model),
+      onTap: () => _showAdminModelDetails(context, model),
       splashFactory: NoSplash.splashFactory,
       highlightColor: t.surfacePressed,
       child: Padding(
@@ -1138,6 +1139,374 @@ class ModelView extends GetView<ModelController> {
     final server = model.serverName.isEmpty ? 'Local AI' : model.serverName;
     showToast('Model active', '$server · ${model.displayName}',
         tone: ToastTone.success);
+  }
+
+  /// Modal detail model — header + ID, ringkasan 24 jam, timeline cache,
+  /// detail per jam, dan spesifikasi. Gaya mengikuti dashboard uptime.
+  Future<void> _showAdminModelDetails(
+    BuildContext context,
+    AdminModelInfo model,
+  ) async {
+    final config = Get.find<DashboardConfigService>();
+    final settings = Get.find<SettingsController>();
+    await showAppSheet<void>(
+      context,
+      title: '24-hour Uptime Details',
+      builder: (ctx) {
+        final t = AppTokens.of(ctx);
+        return Obx(() {
+          final stat = config.modelStats[model.modelId];
+          final usage = settings.usageStats.value;
+          UsageModelStat? usageModel;
+          if (usage != null) {
+            for (final m in usage.models) {
+              if (m.modelId == model.modelId) {
+                usageModel = m;
+                break;
+              }
+            }
+          }
+          final requests = usageModel?.requests ?? stat?.requests ?? 0;
+          final errors = usageModel?.errors ?? 0;
+          final uptime = requests > 0
+              ? ((requests - errors) / requests * 100).clamp(0.0, 100.0)
+              : null;
+          final errorRate = requests > 0
+              ? (errors / requests * 100).clamp(0.0, 100.0)
+              : null;
+          final speed = stat?.tokensPerSec ?? 0;
+          final hitRate = stat?.hitRate ?? 0;
+          final activeHours =
+              stat?.hourly.where((h) => h.total > 0).length ?? 0;
+          final events = usage?.events
+                  .where((e) =>
+                      e.modelId == model.modelId &&
+                      e.ok &&
+                      e.durationMs > 0)
+                  .toList() ??
+              const <UsageEvent>[];
+          final latency = events.isEmpty
+              ? null
+              : events.map((e) => e.durationMs).reduce((a, b) => a + b) /
+                  events.length;
+          final quota = config.requestQuota.value;
+          final isActive = settings.cloudProvider.value == 'local' &&
+              settings.localCloudModel.value == model.modelId;
+          final hourly = stat?.hourly ?? const <CacheHourStat>[];
+
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Container(
+                padding: const EdgeInsets.fromLTRB(14, 14, 6, 14),
+                decoration: BoxDecoration(
+                  color: t.isDark ? const Color(0xFF232326) : t.fill,
+                  borderRadius: BorderRadius.circular(18),
+                  border: Border.all(color: t.hairline),
+                ),
+                child: Row(children: [
+                  _ModelAvatar(name: model.displayName, size: 52),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(children: [
+                          Flexible(
+                            child: Text(
+                              model.displayName,
+                              style: t.bodyStrong.copyWith(fontSize: 19),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                          if (isActive) ...[
+                            const SizedBox(width: 8),
+                            AppTag('Active', color: t.accent),
+                          ],
+                        ]),
+                        const SizedBox(height: 5),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 9, vertical: 4),
+                          decoration: BoxDecoration(
+                            color: t.fill,
+                            borderRadius: BorderRadius.circular(999),
+                          ),
+                          child: Text(
+                            model.modelId,
+                            style:
+                                t.mono.copyWith(fontSize: 12, color: t.muted),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: 'Tutup',
+                    icon: Icon(Icons.close_rounded, size: 20, color: t.muted),
+                    onPressed: () => Navigator.pop(ctx),
+                  ),
+                ]),
+              ),
+              const SizedBox(height: 18),
+              Row(children: [
+                Expanded(
+                  child: Text(
+                    '24-HOUR OVERVIEW',
+                    style: t.label.copyWith(fontSize: 12, letterSpacing: 0.8),
+                  ),
+                ),
+                Text('$activeHours/24 jam aktif',
+                    style: t.small.copyWith(color: t.muted)),
+              ]),
+              const SizedBox(height: 8),
+              LayoutBuilder(builder: (context, constraints) {
+                final two = constraints.maxWidth >= 360;
+                final width = two
+                    ? (constraints.maxWidth - 10) / 2
+                    : constraints.maxWidth;
+                return Wrap(
+                  spacing: 10,
+                  runSpacing: 10,
+                  children: [
+                    SizedBox(
+                      width: width,
+                      child: _modelDetailStatCard(
+                        ctx,
+                        label: 'Uptime',
+                        value: uptime == null
+                            ? '—'
+                            : '${uptime.toStringAsFixed(0)}%',
+                        subtitle: 'Tingkat ketersediaan',
+                        icon: Icons.check_circle_rounded,
+                        color: t.green,
+                      ),
+                    ),
+                    SizedBox(
+                      width: width,
+                      child: _modelDetailStatCard(
+                        ctx,
+                        label: 'Generation Speed',
+                        value: speed > 0 ? '$speed tok/s' : '—',
+                        subtitle: 'Kecepatan token terakhir',
+                        icon: Icons.bolt_rounded,
+                        color: t.orange,
+                      ),
+                    ),
+                    SizedBox(
+                      width: width,
+                      child: _modelDetailStatCard(
+                        ctx,
+                        label: 'Error Rate',
+                        value: errorRate == null
+                            ? '—'
+                            : '${errorRate.toStringAsFixed(1)}%',
+                        subtitle: 'Request gagal',
+                        icon: Icons.cancel_rounded,
+                        color: t.red,
+                      ),
+                    ),
+                    SizedBox(
+                      width: width,
+                      child: _modelDetailStatCard(
+                        ctx,
+                        label: 'Response Latency',
+                        value: latency == null
+                            ? '—'
+                            : '${latency.toStringAsFixed(0)} ms',
+                        subtitle: 'Rata-rata durasi request',
+                        icon: Icons.schedule_rounded,
+                        color: t.orange,
+                      ),
+                    ),
+                    SizedBox(
+                      width: width,
+                      child: _modelDetailStatCard(
+                        ctx,
+                        label: 'Cache Hit',
+                        value: stat == null || !stat.used
+                            ? '—'
+                            : '${hitRate.toStringAsFixed(1)}%',
+                        subtitle: stat == null
+                            ? 'Belum ada data'
+                            : '${_fmtThousands(stat.hits)} hit · '
+                                '${_fmtThousands(stat.misses)} miss',
+                        icon: Icons.storage_rounded,
+                        color: t.accent,
+                      ),
+                    ),
+                    SizedBox(
+                      width: width,
+                      child: _modelDetailStatCard(
+                        ctx,
+                        label: 'Monitored Window',
+                        value: '$activeHours / 24',
+                        subtitle: 'Jam dengan trafik',
+                        icon: Icons.bar_chart_rounded,
+                        color: t.green,
+                      ),
+                    ),
+                  ],
+                );
+              }),
+              const SizedBox(height: 20),
+              _ModelHourTimeline(
+                hours: hourly,
+                speed: speed,
+                latency: latency,
+              ),
+              const SizedBox(height: 20),
+              Text('SPESIFIKASI',
+                  style: t.label.copyWith(fontSize: 12, letterSpacing: 0.8)),
+              const SizedBox(height: 8),
+              _modelDetailRow(
+                ctx,
+                'Server',
+                model.serverName.isEmpty
+                    ? model.serverBaseUrl
+                    : model.serverName,
+              ),
+              if (model.runtime.isNotEmpty)
+                _modelDetailRow(ctx, 'Runtime', model.runtime),
+              if (model.contextSize > 0)
+                _modelDetailRow(
+                    ctx, 'Context', _fmtThousands(model.contextSize)),
+              if (model.maxOutput > 0)
+                _modelDetailRow(
+                    ctx, 'Max output', _fmtThousands(model.maxOutput)),
+              _modelDetailRow(ctx, 'Harga input', model.inputPriceLabel),
+              _modelDetailRow(ctx, 'Harga output', model.outputPriceLabel),
+              _modelDetailRow(
+                ctx,
+                'Tier',
+                model.tierAccess.isEmpty
+                    ? 'Semua tier'
+                    : model.tierAccess.join(', '),
+              ),
+              _modelDetailRow(
+                ctx,
+                'Billing',
+                model.usesTokens ? 'Token quota' : 'Kredit',
+              ),
+              _modelDetailRow(
+                ctx,
+                'RPM',
+                quota == null
+                    ? 'Login Discord untuk melihat sisa RPM'
+                    : _quotaLabel(quota, model.modelId),
+              ),
+              if (model.addedAt != null)
+                _modelDetailRow(
+                    ctx, 'Ditambahkan', _addedDateLabel(model.addedAt!)),
+              if (model.capabilities.isNotEmpty)
+                _modelDetailRow(
+                  ctx,
+                  'Kemampuan',
+                  model.capabilities.map(capabilityLabel).join(', '),
+                ),
+              const SizedBox(height: 18),
+              Row(children: [
+                Expanded(
+                  child: PrimaryButton(
+                    label: 'Pakai model ini',
+                    icon: Icons.check_circle_outline_rounded,
+                    onPressed: () {
+                      Navigator.pop(ctx);
+                      _selectAdminModel(context, model);
+                    },
+                  ),
+                ),
+                const SizedBox(width: 10),
+                IconButton.filledTonal(
+                  tooltip: 'Copy model ID',
+                  onPressed: () {
+                    Clipboard.setData(ClipboardData(text: model.modelId));
+                    showToast('Model ID copied', model.displayName,
+                        tone: ToastTone.info);
+                  },
+                  icon: const Icon(Icons.copy_rounded, size: 20),
+                ),
+              ]),
+            ],
+          );
+        });
+      },
+    );
+  }
+
+  Widget _modelDetailStatCard(
+    BuildContext context, {
+    required String label,
+    required String value,
+    required String subtitle,
+    required IconData icon,
+    required Color color,
+  }) {
+    final t = AppTokens.of(context);
+    return Container(
+      padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+      decoration: BoxDecoration(
+        color: t.isDark ? const Color(0xFF232326) : t.surface,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: t.hairline),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(children: [
+            Expanded(
+              child: Text(label,
+                  style: t.small.copyWith(color: t.muted),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis),
+            ),
+            Icon(icon, size: 16, color: color),
+          ]),
+          const SizedBox(height: 6),
+          Text(
+            value,
+            style: GoogleFonts.inter(
+              fontSize: 22,
+              fontWeight: FontWeight.w700,
+              letterSpacing: -0.6,
+              color: color,
+            ),
+          ),
+          const SizedBox(height: 2),
+          Text(subtitle,
+              style: t.small.copyWith(fontSize: 11, color: t.muted),
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis),
+        ],
+      ),
+    );
+  }
+
+  Widget _modelDetailRow(
+      BuildContext context, String label, String value) {
+    final t = AppTokens.of(context);
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SizedBox(
+            width: 116,
+            child: Text(label, style: t.small.copyWith(color: t.muted)),
+          ),
+          Expanded(
+            child: Text(
+              value,
+              style: t.small.copyWith(color: t.text),
+              textAlign: TextAlign.right,
+            ),
+          ),
+        ],
+      ),
+    );
   }
 
   // ── Online providers ──────────────────────────────────────────────────
@@ -3159,6 +3528,254 @@ class _ModelAvatar extends StatelessWidget {
 /// Tiap batang = satu jam; tinggi batang mengikuti persentase prompt yang
 /// dilayani dari cache, warnanya hijau (>=50%) / oranye (<50%). Jam tanpa
 /// pemakaian tampil sebagai garis tipis netral supaya grafik tetap stabil.
+/// Timeline 24 jam interaktif untuk modal detail model. Bar mengikuti status
+/// cache per jam; klik bar untuk melihat rincian jam tersebut.
+/// Chip legenda kecil (kotak warna + label) untuk timeline/chart.
+class _LegendChip extends StatelessWidget {
+  const _LegendChip({required this.t, required this.color, required this.label});
+
+  final AppTokens t;
+  final Color color;
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(mainAxisSize: MainAxisSize.min, children: [
+      Container(
+        width: 8,
+        height: 8,
+        decoration: BoxDecoration(
+          color: color,
+          borderRadius: BorderRadius.circular(2),
+        ),
+      ),
+      const SizedBox(width: 5),
+      Text(label, style: t.small.copyWith(fontSize: 11)),
+    ]);
+  }
+}
+
+class _ModelHourTimeline extends StatefulWidget {
+  const _ModelHourTimeline({
+    required this.hours,
+    required this.speed,
+    required this.latency,
+  });
+
+  final List<CacheHourStat> hours;
+  final int speed;
+  final double? latency;
+
+  @override
+  State<_ModelHourTimeline> createState() => _ModelHourTimelineState();
+}
+
+class _ModelHourTimelineState extends State<_ModelHourTimeline> {
+  int? _selected;
+
+  int get _latestActive {
+    for (var i = widget.hours.length - 1; i >= 0; i--) {
+      if (widget.hours[i].total > 0) return i;
+    }
+    return widget.hours.isEmpty ? -1 : widget.hours.length - 1;
+  }
+
+  Color _barColor(AppTokens t, CacheHourStat bucket) {
+    if (bucket.total == 0) {
+      return t.isDark ? const Color(0xFFE9E9EE) : const Color(0xFFD8D8DE);
+    }
+    return Color.lerp(
+      t.orange,
+      t.green,
+      (bucket.hitRate / 100).clamp(0.0, 1.0),
+    )!;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = AppTokens.of(context);
+    final hours = widget.hours;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(children: [
+          Expanded(
+            child: Text(
+              '24-HOUR TIMELINE',
+              style: t.label.copyWith(fontSize: 12, letterSpacing: 0.8),
+            ),
+          ),
+          Icon(Icons.info_outline_rounded, size: 13, color: t.muted),
+          const SizedBox(width: 4),
+          Flexible(
+            child: Text(
+              'Klik bar untuk detail',
+              style: t.small.copyWith(fontSize: 11, color: t.muted),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+        ]),
+        const SizedBox(height: 8),
+        if (hours.isEmpty)
+          Container(
+            height: 54,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              color: t.fill,
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: Text('Belum ada data 24 jam',
+                style: t.small.copyWith(color: t.muted)),
+          )
+        else ...[
+          SizedBox(
+            height: 56,
+            child: LayoutBuilder(builder: (context, constraints) {
+              final index = (_selected ?? _latestActive)
+                  .clamp(0, hours.length - 1);
+              return Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  for (var i = 0; i < hours.length; i++)
+                    Expanded(
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 1.5),
+                        child: Tooltip(
+                          message: '${hours[i].label} · '
+                              '${hours[i].hitRate.toStringAsFixed(0)}% cache · '
+                              '${hours[i].total} request',
+                          child: GestureDetector(
+                            onTap: () => setState(() => _selected = i),
+                            child: Container(
+                              decoration: BoxDecoration(
+                                color: _barColor(t, hours[i]),
+                                borderRadius: BorderRadius.circular(5),
+                                border: i == index
+                                    ? Border.all(
+                                        color: t.text.withValues(alpha: 0.85),
+                                        width: 1.6,
+                                      )
+                                    : null,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
+              );
+            }),
+          ),
+          const SizedBox(height: 6),
+          Row(children: [
+            Text('24 jam lalu',
+                style: t.small.copyWith(fontSize: 11, color: t.muted)),
+            const Spacer(),
+            Text('Sekarang',
+                style: t.small.copyWith(fontSize: 11, color: t.muted)),
+          ]),
+          const SizedBox(height: 10),
+          Wrap(
+            spacing: 12,
+            runSpacing: 4,
+            children: [
+              _LegendChip(t: t, color: t.green, label: 'Fast / cache tinggi'),
+              _LegendChip(t: t, color: t.orange, label: 'Slow / cache rendah'),
+              _LegendChip(
+                  t: t,
+                  color: const Color(0xFFE9E9EE),
+                  label: 'Tanpa trafik'),
+            ],
+          ),
+          const SizedBox(height: 16),
+          _hourDetailCard(t, hours[(_selected ?? _latestActive)
+              .clamp(0, hours.length - 1)]),
+        ],
+      ],
+    );
+  }
+
+  Widget _hourDetailCard(AppTokens t, CacheHourStat bucket) {
+    return Container(
+      padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+      decoration: BoxDecoration(
+        color: t.isDark ? const Color(0xFF232326) : t.surface,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: t.hairline),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(children: [
+            Icon(Icons.schedule_rounded, size: 15, color: t.muted),
+            const SizedBox(width: 6),
+            Text(bucket.label,
+                style: t.small.copyWith(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w700,
+                    color: t.text)),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text('${bucket.total} request',
+                  style: t.small.copyWith(fontSize: 11, color: t.muted)),
+            ),
+          ]),
+          const SizedBox(height: 10),
+          Row(children: [
+            Expanded(
+              child: _hourMetric(t, 'Cache Hit',
+                  '${bucket.hitRate.toStringAsFixed(1)}%', t.green),
+            ),
+            Expanded(
+              child: _hourMetric(t, 'Requests', '${bucket.total}', t.text),
+            ),
+          ]),
+          const SizedBox(height: 8),
+          Row(children: [
+            Expanded(
+              child: _hourMetric(t, 'Hits', '${bucket.hits}', t.green),
+            ),
+            Expanded(
+              child: _hourMetric(t, 'Misses', '${bucket.misses}', t.orange),
+            ),
+          ]),
+          const SizedBox(height: 8),
+          Row(children: [
+            Expanded(
+              child: _hourMetric(t, 'Speed',
+                  widget.speed > 0 ? '${widget.speed} tok/s' : '—', t.text),
+            ),
+            Expanded(
+              child: _hourMetric(
+                  t,
+                  'Latency',
+                  widget.latency == null
+                      ? '—'
+                      : '${widget.latency!.toStringAsFixed(0)} ms',
+                  t.text),
+            ),
+          ]),
+        ],
+      ),
+    );
+  }
+
+  Widget _hourMetric(AppTokens t, String label, String value, Color color) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(label, style: t.small.copyWith(fontSize: 11, color: t.muted)),
+        const SizedBox(height: 2),
+        Text(value,
+            style: t.small.copyWith(
+                fontSize: 14, fontWeight: FontWeight.w700, color: color)),
+      ],
+    );
+  }
+}
+
 class _ModelCacheChart extends StatelessWidget {
   const _ModelCacheChart({required this.hours});
 
