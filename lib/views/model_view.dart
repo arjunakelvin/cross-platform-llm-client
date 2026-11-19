@@ -50,11 +50,13 @@ class ModelView extends GetView<ModelController> {
         title: 'Models',
         actions: [
           Obx(() {
-            final scope = controller.modelScope.value;
-            // Import hanya relevan untuk tab Model List. Di web perilaku lama
-            // dipertahankan (tombol muncul di tab Model List); di desktop/tab
-            // Model List juga tampil. Tab My models & Browse sudah dihapus.
-            if (scope != 'models') return const SizedBox.shrink();
+            // Import hanya relevan untuk tab Model List. Di web tombol ini
+            // disembunyikan; di desktop tab Model List menampilkannya.
+            // Tab My models & Browse sudah dihapus.
+            if (kIsWeb) return const SizedBox.shrink();
+            if (controller.modelScope.value != 'models') {
+              return const SizedBox.shrink();
+            }
             return _TextAction(
               icon: Icons.add_rounded,
               label: 'Import',

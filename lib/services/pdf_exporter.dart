@@ -106,14 +106,46 @@ class _TableBlock extends _Block {
   final List<List<String>> rows;
 }
 
+/// Banner judul dokumen (latar aksen + teks putih bold) — H1.
+class _TitleBannerBlock extends _Block {
+  _TitleBannerBlock(this.text);
+  final String text;
+}
+
+/// Kelompok baris `STAT: Label | Nilai` — dirender sebagai kartu statistik.
+class _StatGroupBlock extends _Block {
+  _StatGroupBlock(this.stats);
+
+  /// Pasangan (label, nilai).
+  final List<(String, String)> stats;
+}
+
+/// Blockquote (`> ...`) — kotak catatan/callout dengan bar kiri aksen.
+class _CalloutBlock extends _Block {
+  _CalloutBlock(this.text);
+  final String text;
+}
+
 /// Judul dokumen akan dipakai sebagai nama berkas (disanitasi).
 String documentTitle(String text) {
-  final firstLine = text.replaceAll('\n', ' ').split(' ')
+  final cleaned = <String>[];
+  for (final raw in text.split('\n')) {
+    final line = raw
+        .replaceAll(RegExp(r'^#{1,6}\s*'), '')
+        .replaceAll(RegExp(r'[*_`|]'), '')
+        .trim();
+    if (line.isNotEmpty) {
+      cleaned.add(line);
+      break;
+    }
+  }
+  if (cleaned.isEmpty) return 'Dokumen AI';
+  final words = cleaned.single
+      .split(' ')
       .where((w) => w.trim().isNotEmpty)
       .take(6)
-      .join(' ')
-      .trim();
-  return firstLine.isEmpty ? 'Dokumen AI' : firstLine;
+      .join(' ');
+  return words.isEmpty ? 'Dokumen AI' : words;
 }
 
 /// Nama berkas PDF dari isi jawaban AI (disanitasi).
@@ -154,7 +186,7 @@ Future<Uint8List> _toPdfBytes(String markdown) async {
     _renderBlock(doc, block);
   }
 
-  _addFooters(doc);
+  _addFooters(doc, documentTitle(markdown));
 
   final out = StringBuffer('%PDF-1.4\n');
   final offsets = <int, int>{};
@@ -204,16 +236,17 @@ Future<Uint8List> _toPdfBytes(String markdown) async {
 }
 
 /// Tambah footer ke semua halaman (dipanggil setelah konten selesai).
-void _addFooters(_PdfDoc doc) {
+void _addFooters(_PdfDoc doc, String title) {
   final total = doc.pages.length;
+  final leftLabel = title.length > 46 ? '${title.substring(0, 46)}…' : title;
   for (var i = 0; i < total; i++) {
     final page = doc.pages[i];
     // Garis tipis di atas footer.
     page.fillRect(_pdfMargin, 30, _pdfPageWidth - _pdfMargin * 2, 0.5,
         _grid);
-    page.text('PiercingBlow AI',
-        x: _pdfMargin, yOverride: 19, size: 7.5, font: 1, color: _muted);
-    final label = 'Halaman ${i + 1} / $total';
+    page.text(leftLabel,
+        x: _pdfMargin, yOverride: 19, size: 7.5, font: 2, color: _muted);
+    final label = 'PiercingBlow AI · Halaman ${i + 1} / $total';
     // Perkiraan lebar teks dengan rata-rata 0.5 em.
     final w = label.length * 7.5 * 0.5;
     page.text(label,
@@ -262,6 +295,12 @@ void _renderBlock(_PdfDoc doc, _Block block) {
       doc.current.y -= b.height;
     case _TableBlock b:
       _renderTable(doc, b);
+    case _TitleBannerBlock b:
+      _renderTitleBanner(doc, b);
+    case _StatGroupBlock b:
+      _renderStatGroup(doc, b);
+    case _CalloutBlock b:
+      _renderCallout(doc, b);
   }
 }
 
@@ -287,6 +326,77 @@ void _renderText(_PdfDoc doc, _TextBlock b) {
     p.y -= lineH;
     if (i == lines.length - 1) p.y -= b.afterGap;
   }
+}
+
+/// Banner judul dokumen: latar aksen penuh, teks putih bold.
+void _renderTitleBanner(_PdfDoc doc, _TitleBannerBlock b) {
+  final usable = _pdfPageWidth - _pdfMargin * 2;
+  const size = 17.0;
+  final lines = _wrapText(b.text, usable - 28, size);
+  final h = lines.length * 21.0 + 16;
+  _ensureSpace(doc, h + 10);
+  final page = doc.current;
+  final top = page.y;
+  page.fillRect(_pdfMargin, top - h, usable, h, _accent);
+  var ty = top - 12 - size * 0.72;
+  for (final line in lines) {
+    page.text(line,
+        x: _pdfMargin + 14, yOverride: ty, size: size, font: 2, color: [1, 1, 1]);
+    ty -= 21.0;
+  }
+  page.y = top - h - 10;
+}
+
+/// Kartu statistik: nilai besar aksen + label kecil muted, dalam kotak
+/// dengan strip atas aksen. Maks 4 kartu per baris.
+void _renderStatGroup(_PdfDoc doc, _StatGroupBlock b) {
+  final usable = _pdfPageWidth - _pdfMargin * 2;
+  const gap = 8.0;
+  const cardH = 54.0;
+  const maxCols = 4;
+  final stats = b.stats;
+  for (var start = 0; start < stats.length; start += maxCols) {
+    final chunk = stats.skip(start).take(maxCols).toList();
+    _ensureSpace(doc, cardH + 10);
+    final page = doc.current;
+    final cardW = (usable - gap * (chunk.length - 1)) / chunk.length;
+    final top = page.y - 2;
+    for (var i = 0; i < chunk.length; i++) {
+      final x = _pdfMargin + i * (cardW + gap);
+      page.fillRect(x, top - cardH, cardW, cardH, _lightRow);
+      page.fillRect(x, top - 2.2, cardW, 2.2, _accent);
+      final label = chunk[i].$1;
+      final value = chunk[i].$2;
+      final valueLines = _wrapText(value, cardW - 16, 15);
+      page.text(valueLines.isEmpty ? '' : valueLines.first,
+          x: x + 8, yOverride: top - 22, size: 15, font: 2, color: _accent);
+      final labelLines = _wrapText(label, cardW - 16, 7.5);
+      page.text(labelLines.isEmpty ? '' : labelLines.first,
+          x: x + 8, yOverride: top - 39, size: 7.5, font: 1, color: _muted);
+    }
+    page.y = top - cardH - 8;
+  }
+}
+
+/// Kotak catatan (blockquote): latar biru sangat muda + bar kiri aksen.
+void _renderCallout(_PdfDoc doc, _CalloutBlock b) {
+  final usable = _pdfPageWidth - _pdfMargin * 2;
+  const size = 9.5;
+  final innerWidth = usable - 12 - 12 - 3.5;
+  final lines = _wrapText(b.text, innerWidth, size);
+  final h = lines.length * 12.6 + 14;
+  _ensureSpace(doc, h + 8);
+  final page = doc.current;
+  final top = page.y;
+  page.fillRect(_pdfMargin, top - h, usable, h, const [0.935, 0.957, 0.982]);
+  page.fillRect(_pdfMargin, top - h, 3.5, h, _accent);
+  var ty = top - 7 - size;
+  for (final line in lines) {
+    page.text(line, x: _pdfMargin + 12, yOverride: ty, size: size,
+        font: 1, color: _text);
+    ty -= 12.6;
+  }
+  page.y = top - h - 6;
 }
 
 void _renderRule(_PdfDoc doc, _RuleBlock b) {
@@ -334,8 +444,8 @@ void _renderTable(_PdfDoc doc, _TableBlock b) {
   }
 
   const cellSize = 9.0;
-  const padV = 4.0;
-  const lineH = 12.4;
+  const padV = 5.0;
+  const lineH = 12.8;
 
   void drawRow(List<String> cells,
       {required bool header, required bool evenRow}) {
@@ -351,8 +461,13 @@ void _renderTable(_PdfDoc doc, _TableBlock b) {
     }
     final rowH = maxLines * lineH + padV * 2;
 
-    // Pindah halaman bila baris tidak muat; gambar ulang header.
+    // Pindah halaman bila baris tidak muat; header digambar ulang di atas
+    // halaman baru supaya tabel tetap terbaca.
+    final before = doc.pages.length;
     _ensureSpace(doc, rowH);
+    if (!header && doc.pages.length != before) {
+      drawRow(b.headers, header: true, evenRow: false);
+    }
     final page = doc.current;
 
     if (header) {
@@ -399,6 +514,8 @@ List<_Block> _blocks(String markdown) {
   var inCode = false;
   final codeBuffer = <String>[];
   var tableBuffer = <String>[];
+  var quoteBuffer = <String>[];
+  final statBuffer = <(String, String)>[];
 
   void flushTable() {
     if (tableBuffer.isEmpty) return;
@@ -415,6 +532,18 @@ List<_Block> _blocks(String markdown) {
     tableBuffer = <String>[];
   }
 
+  void flushQuote() {
+    if (quoteBuffer.isEmpty) return;
+    blocks.add(_CalloutBlock(_normalize(quoteBuffer.join(' '))));
+    quoteBuffer = <String>[];
+  }
+
+  void flushStat() {
+    if (statBuffer.isEmpty) return;
+    blocks.add(_StatGroupBlock(List<(String, String)>.from(statBuffer)));
+    statBuffer.clear();
+  }
+
   void flushCode() {
     if (codeBuffer.isEmpty) return;
     for (final c in codeBuffer) {
@@ -424,10 +553,17 @@ List<_Block> _blocks(String markdown) {
     codeBuffer.clear();
   }
 
+  /// Flush "inline" artifacts (tabel/quote/stat) — dipakai sebelum baris lain.
+  void flushInline() {
+    flushTable();
+    flushQuote();
+    flushStat();
+  }
+
   for (final raw in lines) {
     final fence = RegExp(r'^\s*```').firstMatch(raw);
     if (fence != null) {
-      flushTable();
+      flushInline();
       if (inCode) {
         flushCode();
       }
@@ -440,24 +576,37 @@ List<_Block> _blocks(String markdown) {
     }
     final line = raw.trimRight();
     if (line.trim().isEmpty) {
-      flushTable();
+      flushInline();
       blocks.add(_SpacerBlock(5));
+      continue;
+    }
+    // Baris statistik: `STAT: Label | Nilai` (berturut-turut jadi 1 kartu).
+    final statMatch = RegExp(r'^STAT:\s*', caseSensitive: false).firstMatch(line);
+    if (statMatch != null) {
+      final rest = line.substring(statMatch.end).trim();
+      final sep = rest.indexOf('|');
+      if (sep > 0) {
+        statBuffer.add(
+            (rest.substring(0, sep).trim(), rest.substring(sep + 1).trim()));
+      } else {
+        statBuffer.add((rest, ''));
+      }
       continue;
     }
     // Tabel markdown: baris yang diawali '|' (atau mengandung '|'ganda).
     if (_isTableLine(line)) {
+      flushQuote();
+      flushStat();
       tableBuffer.add(line);
       continue;
     }
-    flushTable();
+    flushInline();
     final headingMatch = RegExp(r'^(#{1,6})\s+(.*)$').firstMatch(line);
     if (headingMatch != null) {
       final level = headingMatch.group(1)!.length;
       final text = _normalize(headingMatch.group(2)!);
       if (level == 1) {
-        blocks.add(_TextBlock(text,
-            size: 19, font: 2, color: _accent, topGap: 6, afterGap: 6));
-        blocks.add(_RuleBlock(thickness: 1.4, color: _accent));
+        blocks.add(_TitleBannerBlock(text));
       } else if (level == 2) {
         blocks.add(_TextBlock(text,
             size: 15, font: 2, color: _accent, topGap: 10, afterGap: 4));
@@ -493,13 +642,12 @@ List<_Block> _blocks(String markdown) {
     }
     final quote = line.startsWith('>') ? line.substring(1).trim() : null;
     if (quote != null && quote.isNotEmpty) {
-      blocks.add(_TextBlock(_normalize(quote),
-          size: 9.5, font: 1, color: _muted, afterGap: 3));
+      quoteBuffer.add(quote);
       continue;
     }
     blocks.add(_TextBlock(_normalize(line), size: 10, afterGap: 2.5));
   }
-  flushTable();
+  flushInline();
   flushCode();
   return blocks;
 }

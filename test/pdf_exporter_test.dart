@@ -59,6 +59,55 @@ void main() {
       }
     });
 
+    test('STAT lines dirender sebagai kartu statistik', () async {
+      const answer = '# Laporan Kinerja\n\n'
+          'Ringkasan kondisi semester ini.\n\n'
+          'STAT: Pendapatan | Rp 2,4 miliar\n'
+          'STAT: Pertumbuhan | +33%\n'
+          'STAT: Pelanggan | 1.250\n\n'
+          'Penjelasan lengkap bagian ini.';
+      final bytes = await buildPdfBytesForTest(answer);
+      final document = PdfDocument(inputBytes: bytes);
+      try {
+        final text = PdfTextExtractor(document).extractText();
+        expect(text, contains('Pendapatan'));
+        expect(text, contains('Rp 2,4 miliar'));
+        expect(text, contains('+33%'));
+        expect(text, contains('Pelanggan'));
+        expect(text, contains('Ringkasan kondisi'));
+      } finally {
+        document.dispose();
+      }
+    });
+
+    test('blockquote dirender sebagai kartu catatan', () async {
+      const answer = '# Catatan\n\n'
+          'Paragraf biasa.\n\n'
+          '> Catatan penting: angka di atas diverifikasi per Desember 2026.\n\n'
+          'Penutup.';
+      final bytes = await buildPdfBytesForTest(answer);
+      final document = PdfDocument(inputBytes: bytes);
+      try {
+        final text = PdfTextExtractor(document).extractText();
+        expect(text, contains('Catatan penting'));
+        expect(text, contains('diverifikasi'));
+      } finally {
+        document.dispose();
+      }
+    });
+
+    test('judul H1 muncul (banner) dan metadata footer berisi judul', () async {
+      final bytes = await buildPdfBytesForTest('# Rencana Strategis 2027\n\nIsi.');
+      final document = PdfDocument(inputBytes: bytes);
+      try {
+        final text = PdfTextExtractor(document).extractText();
+        expect(text, contains('Rencana Strategis 2027'));
+        expect(text, contains('PiercingBlow AI'));
+      } finally {
+        document.dispose();
+      }
+    });
+
     test('ukuran PDF masuk akal untuk dokumen besar', () async {
       final answer = '# Dokumen Panjang\n\n${'Paragraf isi dokumen yang cukup panjang untuk diuji. ' * 400}'
           '\n\n| Kolom A | Kolom B |\n| --- | --- |\n| 1 | 2 |';
