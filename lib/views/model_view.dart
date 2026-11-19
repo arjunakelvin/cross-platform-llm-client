@@ -64,25 +64,31 @@ class ModelView extends GetView<ModelController> {
         color: t.accent,
         child: Obx(() {
           final scope = controller.modelScope.value;
-          return ListView(
-            primary: false,
-            padding: const EdgeInsets.fromLTRB(16, 4, 16, 32),
+          return Column(
             children: [
-              _buildScopeToggle(context),
-              const SizedBox(height: 16),
-              _buildActiveModelBanner(context),
-              _buildActiveDownloadsBanner(context),
-              if (scope == 'local') ...[
-                _buildImportingProgress(context),
-                ..._buildLibrary(context),
-              ] else if (scope == 'browse') ...[
-                _buildFeatured(context),
-                _buildLocalFilterChips(context),
-                ..._buildBrowse(context),
-              ] else if (scope == 'models') ...[
-                _buildModelList(context),
-              ] else
-                _buildOnlineProviders(context),
+              Expanded(
+                child: ListView(
+                  primary: false,
+                  padding: const EdgeInsets.fromLTRB(16, 4, 16, 32),
+                  children: [
+                    _buildScopeToggle(context),
+                    const SizedBox(height: 16),
+                    _buildActiveModelBanner(context),
+                    _buildActiveDownloadsBanner(context),
+                    if (scope == 'local') ...[
+                      _buildImportingProgress(context),
+                      ..._buildLibrary(context),
+                    ] else if (scope == 'browse') ...[
+                      _buildFeatured(context),
+                      _buildLocalFilterChips(context),
+                      ..._buildBrowse(context),
+                    ] else if (scope == 'models') ...[
+                      _buildModelList(context),
+                    ] else
+                      _buildOnlineProviders(context),
+                  ],
+                ),
+              ),
             ],
           );
         }),
