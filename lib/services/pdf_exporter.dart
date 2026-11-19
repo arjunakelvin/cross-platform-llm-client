@@ -178,6 +178,15 @@ String cleanPdfMarkdown(String markdown) {
   // Rapikan spasi di ujung baris dan baris kosong berlebih.
   out = out.replaceAll(RegExp(r'[ \t]+\n'), '\n');
   out = out.replaceAll(RegExp(r'\n{3,}'), '\n\n');
+  // Emoji & simbol dekoratif di luar Latin-1 (akan jadi '?' di PDF) — buang.
+  out = String.fromCharCodes(out.runes.where((r) =>
+      !(r >= 0x1F000 && r <= 0x1FAFF) && // emoji & pictographs
+      !(r >= 0x2600 && r <= 0x27BF) &&   // misc symbols & dingbats
+      !(r >= 0x2300 && r <= 0x23FF) &&   // misc technical
+      !(r >= 0x2B00 && r <= 0x2BFF) &&   // misc symbols & arrows
+      !(r >= 0x1F1E6 && r <= 0x1F1FF) && // regional indicators
+      r != 0xFE0F && // variation selector
+      r != 0x200D)); // zero-width joiner
   return out.trim();
 }
 
@@ -758,6 +767,19 @@ String _normalize(String value) {
       .replaceAllMapped(RegExp(r'\*\*([^*]+)\*\*'), (m) => m.group(1)!)
       .replaceAllMapped(RegExp(r'\*([^*]+)\*'), (m) => m.group(1)!)
       .replaceAll(RegExp(r'[*_`]'), '')
+      // Simbol umum -> setara ASCII (WinAnsi tidak punya simbol ini).
+      .replaceAll('→', '->')
+      .replaceAll('←', '<-')
+      .replaceAll('↔', '<->')
+      .replaceAll('⇒', '=>')
+      .replaceAll('≥', '>=')
+      .replaceAll('≤', '<=')
+      .replaceAll('≠', '!=')
+      .replaceAll('≈', '~')
+      .replaceAll('×', 'x')
+      .replaceAll('÷', '/')
+      .replaceAll('·', '-')
+      .replaceAll('•', '-')
       .replaceAll(RegExp(r'\s+'), ' ')
       .trim();
 }
