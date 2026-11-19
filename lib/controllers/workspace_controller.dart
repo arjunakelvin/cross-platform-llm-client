@@ -540,7 +540,12 @@ class WorkspaceController extends GetxController {
   /// gaya opencode: model boleh memanggil tool (read/list/grep/glob/bash),
   /// hasilnya dikembalikan, dan model lanjut sampai selesai.
   Future<void> ask(String instruction) async {
-    if (!isSupported) return;
+    if (!isSupported) {
+      showToast('Code tab hanya untuk desktop',
+          'Buka aplikasi Windows untuk memakai agent ini.',
+          tone: ToastTone.warning);
+      return;
+    }
     if (isThinking.value) {
       showToast('Masih bekerja', 'Tunggu jawaban sebelumnya selesai.',
           tone: ToastTone.warning);
@@ -590,13 +595,15 @@ class WorkspaceController extends GetxController {
         rounds++;
         agentRound.value = rounds;
         streamingReply.value = '';
-        final response = await cloud.sendMessage(
-          messages: conversation,
-          temperature: 0.25,
-          maxTokens: 8192,
-          modelOverride: codeModel.value,
-          onToken: (token) => streamingReply.value += token,
-        );
+        final response = await cloud
+            .sendMessage(
+              messages: conversation,
+              temperature: 0.25,
+              maxTokens: 8192,
+              modelOverride: codeModel.value,
+              onToken: (token) => streamingReply.value += token,
+            )
+            .timeout(const Duration(minutes: 3));
 
         if (response.startsWith('ERROR:')) {
           messages.add(WorkspaceMessage(

@@ -840,7 +840,11 @@ class ChatController extends GetxController {
     final basePrompt = pdfRequested
         ? '${_effectiveSystemPrompt}\n\n${PdfIntent.systemInstruction}'
         : _effectiveSystemPrompt;
-    final systemPromptForSend = '$basePrompt\n\n$_webSearchInstruction';
+    final systemPromptForSend = '$basePrompt\n\n$_webSearchInstruction'
+        '\n\nBefore answering, put your private reasoning inside a think block '
+        '(the think tags the app shows as the live reasoning panel). Write '
+        'that reasoning in English, even when the final answer is in '
+        'Indonesian. Keep it short and practical.';
 
     // Check token/credit depletion before generating
     if (kIsWeb) {

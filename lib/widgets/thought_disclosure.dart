@@ -35,6 +35,7 @@ class _ThoughtDisclosureState extends State<ThoughtDisclosure>
   int _liveSeconds = 0;
   bool _expanded = false;
   late final AnimationController _pulse;
+  final ScrollController _thoughtScroll = ScrollController();
 
   static const _geminiBlue = Color(0xFF4285F4);
 
@@ -51,6 +52,14 @@ class _ThoughtDisclosureState extends State<ThoughtDisclosure>
         setState(() => _liveSeconds += 1);
       }
     });
+    WidgetsBinding.instance.addPostFrameCallback((_) => _scrollThoughtToEnd());
+  }
+
+  /// Ikuti teks reasoning yang terus bertambah supaya bagian terbaru selalu
+  /// terlihat saat model masih berpikir (seperti AI lain).
+  void _scrollThoughtToEnd() {
+    if (!mounted || !widget.isThinking || !_thoughtScroll.hasClients) return;
+    _thoughtScroll.jumpTo(_thoughtScroll.position.maxScrollExtent);
   }
 
   @override
@@ -59,12 +68,17 @@ class _ThoughtDisclosureState extends State<ThoughtDisclosure>
     if (oldWidget.isThinking != widget.isThinking && !widget.isThinking) {
       _timer?.cancel();
     }
+    if (widget.isThinking && oldWidget.thought != widget.thought) {
+      WidgetsBinding.instance
+          .addPostFrameCallback((_) => _scrollThoughtToEnd());
+    }
   }
 
   @override
   void dispose() {
     _timer?.cancel();
     _pulse.dispose();
+    _thoughtScroll.dispose();
     super.dispose();
   }
 
@@ -107,8 +121,8 @@ class _ThoughtDisclosureState extends State<ThoughtDisclosure>
         ? _liveSeconds
         : (widget.durationSeconds ?? 0);
     final label = widget.isThinking
-        ? (seconds > 0 ? 'Sedang berpikir… ${seconds}s' : 'Sedang berpikir…')
-        : (seconds > 0 ? 'Berpikir · ${seconds} dtk' : 'Berpikir');
+        ? (seconds > 0 ? 'Thinking… ${seconds}s' : 'Thinking…')
+        : (seconds > 0 ? 'Thought for ${seconds}s' : 'Thought');
 
     return Padding(
       padding: const EdgeInsets.only(bottom: 10),
@@ -125,14 +139,16 @@ class _ThoughtDisclosureState extends State<ThoughtDisclosure>
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  // Sparkle berdenyut (opacity halus, tanpa shader).
+                  // Lampu: menyala saat berpikir, garis saat sudah selesai.
                   FadeTransition(
                     opacity: CurvedAnimation(
                       parent: _pulse,
                       curve: Curves.easeInOut,
                     ).drive(Tween(begin: 0.35, end: 1.0)),
                     child: Icon(
-                      Icons.auto_awesome_rounded,
+                      widget.isThinking
+                          ? Icons.lightbulb_rounded
+                          : Icons.lightbulb_outline_rounded,
                       size: 15,
                       color: accent,
                     ),
@@ -165,8 +181,31 @@ class _ThoughtDisclosureState extends State<ThoughtDisclosure>
               ),
             ),
           ),
-          // Isi thought — hanya setelah selesai & dibuka (AnimatedSize).
-          if (!widget.isThinking)
+          // Saat masih berpikir: isi thought ditampilkan live (auto-scroll),
+          // seperti AI lain. Setelah selesai: ringkas jadi satu baris dan
+          // dibuka saat diketuk.
+          if (widget.isThinking)
+            Padding(
+              padding: const EdgeInsets.only(top: 6, bottom: 4),
+              child: _thoughtBox(
+                isDark: isDark,
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxHeight: 260),
+                  child: SingleChildScrollView(
+                    controller: _thoughtScroll,
+                    primary: false,
+                    child: MarkdownBody(
+                      data: widget.thought.trim().isEmpty
+                          ? '…'
+                          : widget.thought.trim(),
+                      selectable: false,
+                      styleSheet: widget.styleSheet,
+                    ),
+                  ),
+                ),
+              ),
+            )
+          else
             AnimatedSize(
               duration: const Duration(milliseconds: 220),
               curve: Curves.easeInOut,
@@ -174,20 +213,8 @@ class _ThoughtDisclosureState extends State<ThoughtDisclosure>
               child: _expanded
                   ? Padding(
                       padding: const EdgeInsets.only(top: 6, bottom: 4),
-                      child: Container(
-                        margin: const EdgeInsets.only(bottom: 2),
-                        padding: const EdgeInsets.fromLTRB(12, 10, 14, 12),
-                        decoration: BoxDecoration(
-                          color: isDark
-                              ? Colors.white.withValues(alpha: 0.04)
-                              : Colors.black.withValues(alpha: 0.03),
-                          borderRadius: BorderRadius.circular(14),
-                          border: Border.all(
-                            color: isDark
-                                ? Colors.white.withValues(alpha: 0.06)
-                                : Colors.black.withValues(alpha: 0.06),
-                          ),
-                        ),
+                      child: _thoughtBox(
+                        isDark: isDark,
                         child: MarkdownBody(
                           data: widget.thought.trim(),
                           selectable: true,
@@ -199,6 +226,26 @@ class _ThoughtDisclosureState extends State<ThoughtDisclosure>
             ),
         ],
       ),
+    );
+  }
+
+  /// Kotak isi thought (dipakai saat live maupun saat dibuka).
+  Widget _thoughtBox({required bool isDark, required Widget child}) {
+    return Container(
+      margin: const EdgeInsets.only(bottom: 2),
+      padding: const EdgeInsets.fromLTRB(12, 10, 14, 12),
+      decoration: BoxDecoration(
+        color: isDark
+            ? Colors.white.withValues(alpha: 0.04)
+            : Colors.black.withValues(alpha: 0.03),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(
+          color: isDark
+              ? Colors.white.withValues(alpha: 0.06)
+              : Colors.black.withValues(alpha: 0.06),
+        ),
+      ),
+      child: child,
     );
   }
 }

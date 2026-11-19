@@ -377,6 +377,13 @@ String buildCodeAgentSystemPrompt({
     ..writeln('- If something is genuinely ambiguous, do the most reasonable '
         'thing and state the assumption in one line.')
     ..writeln()
+    ..writeln('## THINKING')
+    ..writeln('- Before answering, reason inside a think block — the same '
+        'think tags the app renders as the live reasoning panel. Write that '
+        'reasoning in English, even when the answer is Indonesian.')
+    ..writeln('- Keep it short: what you know, what you need to check, and '
+        'what you will change. Do not repeat the plan in the final answer.')
+    ..writeln()
     ..writeln('## TOOLS')
     ..writeln('Call a tool by emitting one JSON object inside <tool_call> tags. '
         'You may emit several calls in one reply; results come back and you '

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_highlight/flutter_highlight.dart';
 import 'package:flutter_highlight/themes/atom-one-dark.dart';
 import 'package:flutter_highlight/themes/atom-one-light.dart';
@@ -35,6 +36,8 @@ class _WorkspaceViewState extends State<WorkspaceView> {
   final WorkspaceController c = Get.find<WorkspaceController>();
   final ScrollController _chatScroll = ScrollController();
   final ScrollController _terminalScroll = ScrollController();
+  late final FocusNode _composerFocus =
+      FocusNode(onKeyEvent: _onComposerKey);
   final Set<String> _expandedEdits = <String>{};
   /// Folder yang di-collapse (relatif dari root workspace). Default: semua
   /// terbuka, jadi tree tampil penuh saat pertama dibuka.
@@ -52,7 +55,26 @@ class _WorkspaceViewState extends State<WorkspaceView> {
   void dispose() {
     _chatScroll.dispose();
     _terminalScroll.dispose();
+    _composerFocus.dispose();
     super.dispose();
+  }
+
+  /// Enter mengirim, Shift+Enter menambah baris baru — sama seperti chat
+  /// utama. Tanpa ini, TextField multiline menelan Enter dan pesan tidak
+  /// pernah terkirim.
+  KeyEventResult _onComposerKey(FocusNode node, KeyEvent event) {
+    if (event is! KeyDownEvent) return KeyEventResult.ignored;
+    final key = event.logicalKey;
+    if (key != LogicalKeyboardKey.enter &&
+        key != LogicalKeyboardKey.numpadEnter) {
+      return KeyEventResult.ignored;
+    }
+    if (HardwareKeyboard.instance.isShiftPressed) {
+      return KeyEventResult.ignored;
+    }
+    if (c.isThinking.value) return KeyEventResult.handled;
+    c.send();
+    return KeyEventResult.handled;
   }
 
   /// Auto-scroll ke bawah **hanya** kalau user sedang berada di bawah.
@@ -146,11 +168,13 @@ class _WorkspaceViewState extends State<WorkspaceView> {
           final wide = constraints.maxWidth >= 1140;
           if (wide) {
             return Row(children: [
-              SizedBox(width: 290, child: _buildFilesPane(context)),
+              SizedBox(
+                  width: 290, child: Obx(() => _buildFilesPane(context))),
               _divider(t),
-              Expanded(child: _buildEditorPane(context)),
+              Expanded(child: Obx(() => _buildEditorPane(context))),
               _divider(t),
-              SizedBox(width: 400, child: _buildAgentPane(context)),
+              SizedBox(
+                  width: 400, child: Obx(() => _buildAgentPane(context))),
             ]);
           }
           return Column(children: [
@@ -167,11 +191,11 @@ class _WorkspaceViewState extends State<WorkspaceView> {
               ),
             ),
             Expanded(
-              child: switch (_pane) {
-                'files' => _buildFilesPane(context),
-                'agent' => _buildAgentPane(context),
-                _ => _buildEditorPane(context),
-              },
+              child: Obx(() => switch (_pane) {
+                    'files' => _buildFilesPane(context),
+                    'agent' => _buildAgentPane(context),
+                    _ => _buildEditorPane(context),
+                  }),
             ),
           ]);
         });
@@ -1281,18 +1305,36 @@ class _WorkspaceViewState extends State<WorkspaceView> {
 
   Widget _buildAgentPane(BuildContext context) {
     final t = AppTokens.of(context);
-    final children = <Widget>[
-      for (final message in c.messages) _messageBubble(context, message),
-      if (c.isThinking.value) _streamingBubble(context),
-      if (c.pendingEdits.isNotEmpty) _pendingEditsCard(context),
-      if (c.suggestedCommands.isNotEmpty) _suggestedCommandsCard(context),
-    ];
-    if (c.messages.length != _lastMessages ||
+    final messageCount = c.messages.length;
+    final thinking = c.isThinking.value;
+    final hasEdits = c.pendingEdits.isNotEmpty;
+    final hasCommands = c.suggestedCommands.isNotEmpty;
+    final extraCount =
+        (thinking ? 1 : 0) + (hasEdits ? 1 : 0) + (hasCommands ? 1 : 0);
+    if (messageCount != _lastMessages ||
         c.streamingReply.value.length != _lastStreamLen) {
-      final newMessage = c.messages.length != _lastMessages;
-      _lastMessages = c.messages.length;
+      final newMessage = messageCount != _lastMessages;
+      _lastMessages = messageCount;
       _lastStreamLen = c.streamingReply.value.length;
       _scrollChatToEnd(force: newMessage);
+    }
+
+    Widget itemAt(int index) {
+      if (index < messageCount) {
+        final list = c.messages;
+        if (index >= list.length) return const SizedBox.shrink();
+        return _messageBubble(context, list[index]);
+      }
+      var slot = index - messageCount;
+      if (thinking) {
+        if (slot == 0) return _streamingBubble(context);
+        slot--;
+      }
+      if (hasEdits) {
+        if (slot == 0) return _pendingEditsCard(context);
+        slot--;
+      }
+      return _suggestedCommandsCard(context);
     }
     return Container(
       decoration: BoxDecoration(
@@ -1383,8 +1425,8 @@ class _WorkspaceViewState extends State<WorkspaceView> {
               ListView.builder(
                 controller: _chatScroll,
                 padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
-                itemCount: children.length,
-                itemBuilder: (_, index) => children[index],
+                itemCount: messageCount + extraCount,
+                itemBuilder: (_, index) => itemAt(index),
               ),
               if (_showJumpToBottom)
                 Positioned(
@@ -1804,10 +1846,10 @@ class _WorkspaceViewState extends State<WorkspaceView> {
           Expanded(
             child: TextField(
               controller: c.chatInput,
+              focusNode: _composerFocus,
               minLines: 1,
               maxLines: 5,
               style: t.body.copyWith(fontSize: 13.5),
-              onSubmitted: (_) => c.send(),
               decoration: appInputDecoration(
                 context,
                 hint: 'Minta AI memperbaiki kode… (@file.dart atau @folders ikut jadi konteks)',
@@ -1832,8 +1874,8 @@ class _WorkspaceViewState extends State<WorkspaceView> {
         ]),
         const SizedBox(height: 4),
         Text(
-          'Enter mengirim · perubahan file tidak pernah otomatis tanpa '
-          'persetujuan.',
+          'Enter mengirim · Shift+Enter baris baru · perubahan file tidak '
+          'pernah otomatis tanpa persetujuan.',
           style: t.small.copyWith(fontSize: 10, color: t.faint),
         ),
       ]),
