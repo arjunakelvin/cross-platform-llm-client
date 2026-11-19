@@ -1205,6 +1205,53 @@ function sanitizeCapabilities(value) {
   return clean.length ? clean : ['text'];
 }
 
+/// Vendor/perusahaan pembuat model — dipilih admin di dashboard, dipakai
+/// aplikasi untuk menampilkan logo brand & filter vendor di Model List.
+const KNOWN_VENDORS = [
+  'anthropic', 'openai', 'deepseek', 'google', 'meta', 'mistral', 'xai',
+  'qwen', 'moonshot', 'zhipu', 'minimax', 'cohere', 'groq', 'nvidia',
+  'nous', 'bytedance', 'other',
+];
+
+/// Normalisasi input vendor admin ('auto' = deteksi dari nama model).
+function sanitizeVendor(value) {
+  return String(value || '').trim().toLowerCase().replace(/[^a-z0-9-]/g, '');
+}
+
+/// Deteksi vendor dari nama model/backend ('nama vendor' heuristik).
+function detectModelVendor(model) {
+  const haystack =
+    `${model && model.modelId || ''} ${model && model.backendModelId || ''} ` +
+    `${model && model.name || ''}`.toLowerCase();
+  if (/(groq)/.test(haystack)) return 'groq';
+  if (/(claude|anthropic|fable)/.test(haystack)) return 'anthropic';
+  if (/(gpt|o1|o3|o4|chatgpt|openai|gpt-image)/.test(haystack)) return 'openai';
+  if (/deepseek/.test(haystack)) return 'deepseek';
+  if (/(gemini|gemma|imagen|veo|lyria|aqa)/.test(haystack)) return 'google';
+  if (/(llama|codellama|meta)/.test(haystack)) return 'meta';
+  if (/(mistral|codestral|ministral|devstral|mixtral)/.test(haystack)) {
+    return 'mistral';
+  }
+  if (/(grok)/.test(haystack)) return 'xai';
+  if (/(qwen|qwq|tongyi|qwen-vl)/.test(haystack)) return 'qwen';
+  if (/(kimi|moonshot)/.test(haystack)) return 'moonshot';
+  if (/(glm|chatglm|zhipu)/.test(haystack)) return 'zhipu';
+  if (/(minimax|abab)/.test(haystack)) return 'minimax';
+  if (/(command|cohere)/.test(haystack)) return 'cohere';
+  if (/(nvidia|nemotron)/.test(haystack)) return 'nvidia';
+  if (/(nous|hermes)/.test(haystack)) return 'nous';
+  if (/(doubao|seed|skylark)/.test(haystack)) return 'bytedance';
+  return 'other';
+}
+
+/// Resolve vendor: pilihan eksplisit admin menang; 'auto'/kosong/tidak
+/// dikenal -> deteksi dari nama model.
+function resolveVendor(value, model) {
+  const v = sanitizeVendor(value);
+  if (v && v !== 'auto' && KNOWN_VENDORS.includes(v)) return v;
+  return detectModelVendor(model);
+}
+
 /// Satu model di dalam provider. Admin bisa mengatur context, max output,
 /// limit harian, harga, dan on/off per model.
 function cleanProviderModel(raw, index, defaults) {
@@ -1236,6 +1283,8 @@ function cleanProviderModel(raw, index, defaults) {
     // Kemampuan model (dipakai sebagai filter di aplikasi). Isi otomatis
     // dari metadata/nama provider kalau masih bawaan ['text'].
     capabilities: sanitizeCapabilities(source.capabilities),
+    // Vendor/perusahaan pembuat model — 'auto' = deteksi dari nama model.
+    vendor: resolveVendor(source.vendor ?? 'auto', { modelId, name }),
     capabilitiesAuto: source.capabilitiesAuto === undefined
       ? undefined
       : !!source.capabilitiesAuto,
@@ -1641,11 +1690,11 @@ async function fetchProviderModelMetadata(provider) {
   return new Map();
 }
 
-/// Isi otomatis kemampuan model (teks/gambar/audio/video) dari metadata
-/// provider + deteksi nama model. Admin tidak perlu mencentang manual:
-/// nilai bawaan ['text'] (atau flag capabilitiesAuto) ditimpa deteksi;
-/// kemampuan yang diset eksplisit oleh admin dipertahankan.
-function detectProviderModelCapabilities(model, outputModalities) {
+/// Isi otomatis kemampuan model (teks/gambar/vision/audio/video) dari
+/// output_modalities provider + deteksi nama model. Admin tidak perlu
+/// mencentang manual: nilai bawaan ['text'] (atau flag capabilitiesAuto)
+/// ditimpa deteksi; kemampuan yang diset eksplisit oleh admin dipertahankan.
+function detectModelCapabilities(model, outputModalities) {
   if (Array.isArray(outputModalities) && outputModalities.length) {
     const clean = [...new Set(outputModalities
       .map((v) => String(v || '').trim().toLowerCase())
@@ -1664,6 +1713,10 @@ function detectProviderModelCapabilities(model, outputModalities) {
   }
   if (/(whisper|tts-1|gpt-4o-mini-tts|suno|elevenlabs|musicgen|stable-audio|speech-02)/.test(haystack)) {
     return ['audio'];
+  }
+  // Multimodal (text + vision): model yang bisa "melihat" gambar.
+  if (/(omni|gpt-4o|vision|[-_/]vl[-_/]|qwen2(\.5)?-vl|llava|bakllava|moondream|internvl|minicpm-v|yi-vl|pixtral|glm-4v|gemma-3|kimi-latest|gpt-4.1)/.test(haystack)) {
+    return ['text', 'vision'];
   }
   return ['text'];
 }
@@ -1696,7 +1749,7 @@ async function enrichApiProviderLimits(provider) {
   provider.models = (provider.models || []).map((model) => {
     if (!model || !model.modelId) return model;
     const found = metadata.get(String(model.modelId).toLowerCase()) || {};
-    const detected = detectProviderModelCapabilities(
+    const detected = detectModelCapabilities(
       model, found.outputModalities || []);
     if (!detected.length) return model;
     if (model.capabilitiesAuto === false) return model; // diset admin
@@ -2389,6 +2442,8 @@ function apiProviderModelEntry(provider, model, total) {
     dailyRequestLimit: Number(model.dailyRequestLimit) || 0,
     provider: 'external',
     capabilities: sanitizeCapabilities(model.capabilities),
+    // Vendor/perusahaan pembuat model (logo di aplikasi).
+    vendor: resolveVendor(model.vendor, model),
     // Tanggal model ditambahkan ke provider (diisi server saat disimpan).
     createdAt: Number(model.createdAt) || 0,
     // Aplikasi menyembunyikan baris "Sisa RPM" untuk model ini - kuotanya
@@ -2874,6 +2929,8 @@ async function handleAuth(request, env, pathname) {
             maxOutput: Number(m.maxOutput) || 0,
             pricing: m.pricing || {},
             capabilities: sanitizeCapabilities(m.capabilities),
+            // Vendor/perusahaan pembuat model (logo di aplikasi).
+            vendor: resolveVendor(m.vendor, m),
             // Tanggal model ditambahkan — ditampilkan di daftar model app.
             createdAt: Number(m.createdAt) || 0,
             // Aplikasi tidak menampilkan sisa RPM untuk model yang bebas RPM.
@@ -4232,11 +4289,29 @@ async function syncDetectedModels(env, server, detected, daemons = []) {
         (existing ? (Number(existing.maxOutput) || 0) : 0),
       detected: true,
       active: true,
-      // Pertahankan preferensi RPM & kemampuan yang sudah diatur admin.
+      // Kapabilitas terdeteksi otomatis dari nama model — admin tidak
+      // perlu (dan tidak bisa) mencentang manual di dashboard. Kemampuan
+      // yang sudah diset eksplisit oleh admin (capabilitiesAuto === false)
+      // dipertahankan; sisanya di-refresh dari deteksi setiap deteksi ulang.
+      capabilities: (() => {
+        if (existing && existing.capabilitiesAuto === false &&
+            Array.isArray(existing.capabilities) &&
+            existing.capabilities.length) {
+          return existing.capabilities;
+        }
+        return detectModelCapabilities({
+          modelId: backendId,
+          backendModelId: backendId,
+          name: displayName,
+        }, []);
+      })(),
+      // RPM per model: preferensi admin (default: aktif) dipertahankan.
       rpmEnabled: existing ? existing.rpmEnabled !== false : true,
-      capabilities: existing && Array.isArray(existing.capabilities)
-        ? existing.capabilities
-        : ['text'],
+      capabilitiesAuto: !(existing && existing.capabilitiesAuto === false),
+      vendor: resolveVendor(
+        existing && existing.vendor,
+        { modelId: backendId, name: displayName }),
+      // Tanggal model ditambahkan — dipertahankan dari entri lama.
       createdAt: (existing && existing.createdAt) || now,
       updatedAt: now,
     };
@@ -6417,8 +6492,33 @@ async function handleServerModels(request, env, pathname) {
       rpmEnabled: body.rpmEnabled !== undefined
         ? !!body.rpmEnabled
         : (base.rpmEnabled === undefined ? true : !!base.rpmEnabled),
-      capabilities: sanitizeCapabilities(
-        body.capabilities !== undefined ? body.capabilities : base.capabilities),
+      capabilities: (() => {
+        if (body.capabilities !== undefined) {
+          return sanitizeCapabilities(body.capabilities);
+        }
+        if (base.capabilitiesAuto === false &&
+            Array.isArray(base.capabilities) &&
+            base.capabilities.length) {
+          return base.capabilities;
+        }
+        return detectModelCapabilities({
+          modelId: finalModelId,
+          backendModelId: backendModelName(
+            body.backendModelId || base.backendModelId || body.modelId),
+          name: body.name || (base && base.name) || finalModelId,
+        }, []);
+      })(),
+      // Admin tidak lagi mencentang kemampuan di dashboard: kemampuan
+      // terdeteksi otomatis (capabilitiesAuto) — nilai manual lama admin
+      // dihormati sampai deteksi ulang provider/server berikutnya.
+      capabilitiesAuto: body.capabilities !== undefined
+        ? false
+        : (base.capabilitiesAuto !== false),
+      // Vendor/perusahaan pembuat model (logo di aplikasi). 'auto' =
+      // deteksi dari nama model.
+      vendor: resolveVendor(
+        body.vendor !== undefined ? body.vendor : base.vendor,
+        { modelId: finalModelId, name: body.name || (base && base.name) || finalModelId }),
       contextSize: body.contextSize ?? base.contextSize ?? 0,
       maxOutput: body.maxOutput ?? base.maxOutput ?? 0,
       detected: body.detected !== undefined

@@ -28,6 +28,7 @@ class AdminModelInfo {
     this.capabilities = const ['text'],
     this.rpmEnabled = true,
     this.addedAt,
+    this.vendor = 'other',
   });
 
   final String modelId;
@@ -60,6 +61,11 @@ class AdminModelInfo {
   /// Tanggal model ditambahkan ke dashboard (null untuk data lama yang
   /// belum punya `createdAt`).
   final DateTime? addedAt;
+
+  /// Id vendor/perusahaan pembuat model (mis. `deepseek`, `anthropic`) —
+  /// dipilih admin di dashboard. Dipakai untuk menampilkan logo brand dan
+  /// filter vendor di Model List. `other` = belum diatur/tidak dikenal.
+  final String vendor;
 
   /// Nama model asli di server inference. Berbeda dari [modelId] kalau dua
   /// VPS punya model dengan nama sama (dashboard memberi prefix server).
@@ -719,6 +725,7 @@ class DashboardConfigService extends GetxService {
           rpmEnabled: item['rpmEnabled'] == null
               ? true
               : item['rpmEnabled'] == true,
+          vendor: (item['vendor'] ?? 'other').toString().trim().toLowerCase(),
           addedAt: _dateFromMillis(item['createdAt']),
         ));
       }

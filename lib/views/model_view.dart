@@ -11,6 +11,8 @@ import '../core/ui.dart';
 import '../models/ai_model.dart';
 import '../models/usage_stats.dart';
 import '../services/dashboard_config_service.dart';
+import '../services/ai_vendors.dart';
+import '../widgets/vendor_logo.dart';
 import '../services/model_capability.dart';
 import '../services/discord_service.dart';
 import '../services/download_service.dart';
@@ -620,34 +622,17 @@ class ModelView extends GetView<ModelController> {
       bool matches(AdminModelInfo model) {
         if (query.isNotEmpty) {
           final haystack =
-              '${model.displayName} ${model.modelId} ${model.backendModelId}'
+              '${model.displayName} ${model.modelId} ${model.backendModelId} '
+              '${vendorFor(model.vendor).label}'
                   .toLowerCase();
           if (!haystack.contains(query)) return false;
         }
-        final profile = _capabilityOf(model);
+        if (filter.startsWith('vendor:')) {
+          return model.vendor == filter.substring('vendor:'.length);
+        }
         switch (filter) {
           case 'free':
             return model.tierAccess.contains('free');
-          case 'token':
-            return model.usesTokens;
-          case 'credit':
-            return model.usesCredits;
-          case 'api':
-            return model.provider == 'external';
-          case 'text':
-            return profile.canWriteText;
-          case 'image':
-            return profile.canGenerateImage;
-          case 'vision':
-            return profile.inputs.contains(ModelOutputKind.image);
-          case 'file':
-          case 'pdf':
-          case 'tools':
-            return model.capabilities.contains(filter);
-          case 'audio':
-            return profile.canGenerateAudio;
-          case 'video':
-            return profile.canGenerateVideo;
           default:
             return true;
         }
@@ -751,20 +736,12 @@ class ModelView extends GetView<ModelController> {
           ),
           const SizedBox(height: 10),
           AppChips<String>(
-            items: const [
+            items: [
               ('all', 'Semua'),
               ('free', 'Free'),
-              ('token', 'Token'),
-              ('credit', 'Kredit'),
-              ('api', 'API'),
-              ('text', 'Teks'),
-              ('image', 'Gambar'),
-              ('vision', 'Vision'),
-              ('file', 'File'),
-              ('pdf', 'PDF'),
-              ('tools', 'Tools'),
-              ('audio', 'Audio'),
-              ('video', 'Video'),
+              for (final vendor in aiVendorList)
+                if (config.models.any((m) => m.vendor == vendor.id))
+                  ('vendor:${vendor.id}', vendor.label),
             ],
             selected: filter,
             onSelected: controller.setAdminModelFilter,
@@ -930,10 +907,7 @@ class ModelView extends GetView<ModelController> {
         padding: const EdgeInsets.fromLTRB(16, 12, 6, 12),
         child: Row(
           children: [
-            IconBadge(
-              isActive ? Icons.check_circle_outline : Icons.memory_rounded,
-              size: 36,
-            ),
+            VendorLogo(vendorId: model.vendor, size: 40),
             const SizedBox(width: 12),
             Expanded(
               child: Column(
@@ -962,6 +936,7 @@ class ModelView extends GetView<ModelController> {
                     spacing: 6,
                     runSpacing: 4,
                     children: [
+                      AppTag(vendorFor(model.vendor).label, color: t.accent),
                       AppTag(tier.toUpperCase()),
                       AppTag(model.usesTokens ? 'Token quota' : 'Credit'),
                       if (!model.rpmEnabled) AppTag('Bebas RPM', color: t.accent),
@@ -1207,7 +1182,7 @@ class ModelView extends GetView<ModelController> {
                   border: Border.all(color: t.hairline),
                 ),
                 child: Row(children: [
-                  _ModelAvatar(name: model.displayName, size: 52),
+                  VendorLogo(vendorId: model.vendor, size: 54),
                   const SizedBox(width: 12),
                   Expanded(
                     child: Column(
@@ -1364,6 +1339,7 @@ class ModelView extends GetView<ModelController> {
               Text('SPESIFIKASI',
                   style: t.label.copyWith(fontSize: 12, letterSpacing: 0.8)),
               const SizedBox(height: 8),
+              _modelDetailRow(ctx, 'Vendor', vendorFor(model.vendor).label),
               _modelDetailRow(
                 ctx,
                 'Server',
@@ -1406,7 +1382,7 @@ class ModelView extends GetView<ModelController> {
               if (model.capabilities.isNotEmpty)
                 _modelDetailRow(
                   ctx,
-                  'Kemampuan',
+                  'Kelebihan',
                   model.capabilities.map(capabilityLabel).join(', '),
                 ),
               const SizedBox(height: 18),
