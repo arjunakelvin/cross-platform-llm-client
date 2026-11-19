@@ -36,6 +36,11 @@ class WorkspaceController extends GetxController {
   final isEditorDirty = false.obs;
   final editorController = TextEditingController();
 
+  /// Daftar file yang sedang dibuka di editor (tab). File aktif
+  /// ditandai lewat `activePath` — VS Code tidak menutup tab lain saat
+  /// kamu berpindah tab aktif.
+  final openTabs = <String>[].obs;
+
   /// File yang selalu ikut dikirim sebagai konteks ke model.
   final contextPaths = <String>{}.obs;
 
@@ -75,6 +80,14 @@ class WorkspaceController extends GetxController {
   WorkspaceFile? get activeFile {
     final path = activePath.value;
     if (path == null) return null;
+    for (final file in files) {
+      if (file.relativePath == path) return file;
+    }
+    return null;
+  }
+
+  /// Cari WorkspaceFile dari tab terbuka (dipakai untuk ikon tab).
+  WorkspaceFile? openTabFile(String path) {
     for (final file in files) {
       if (file.relativePath == path) return file;
     }
@@ -204,14 +217,21 @@ class WorkspaceController extends GetxController {
 
   /// Buka file di editor (isi lama yang belum disimpan tetap di editor sampai
   /// user memilih; view yang menanyakan konfirmasi).
+  /// Buffer teks yang diedit tetapi belum disimpan ke disk. Kunci = relative
+  /// path; nilai = teks unsaved. Disk hanya diubah saat `saveFile()`.
+  /// Map ini per-tab, jadi perubahan pada file lain tidak hilang saat
+  /// berpindah tab.
+  final openBuffers = <String, String>{}.obs;
+  final _openOriginals = <String, String>{};
+
   Future<void> openFileAt(String relativePath, {bool force = false}) async {
     final workspace = root.value;
     if (workspace == null) return;
-    if (!force && isEditorDirty.value) {
-      showToast('Perubahan belum disimpan',
-          'Simpan atau batalkan dulu sebelum membuka file lain.',
-          tone: ToastTone.warning);
-      return;
+    if (!force && isEditorDirty.value && activePath.value != relativePath) {
+      // File aktif sekarang sedang dimodifikasi — biarkan tersimpan di tab
+      // aktif, hanya pindah fokus ke tab lain. Editor harus menyimpan isi
+      // tab lama ke openBuffers dulu.
+      await _stashCurrentBuffer();
     }
     final abs = _service.absolute(workspace, relativePath);
     final text = await _service.readText(abs);
@@ -220,10 +240,57 @@ class WorkspaceController extends GetxController {
           '$relativePath mungkin biner atau terkunci.', tone: ToastTone.error);
       return;
     }
+    _openOriginals[relativePath] = text;
+    if (!openTabs.contains(relativePath)) openTabs.add(relativePath);
     activePath.value = relativePath;
+    final buffer = openBuffers[relativePath];
     originalContent.value = text;
-    editorController.text = text;
-    isEditorDirty.value = false;
+    if (buffer != null && buffer != text) {
+      editorController.text = buffer;
+      isEditorDirty.value = true;
+    } else {
+      openBuffers.remove(relativePath);
+      editorController.text = text;
+      isEditorDirty.value = false;
+    }
+  }
+
+  Future<void> _stashCurrentBuffer() async {
+    final cur = activePath.value;
+    if (cur == null) return;
+    if (editorController.text != originalContent.value) {
+      openBuffers[cur] = editorController.text;
+    } else {
+      openBuffers.remove(cur);
+    }
+  }
+
+  /// Pindah antar tab editor. Tab lama dipertahankan isinya di openBuffers.
+  Future<void> switchTab(String path) async {
+    if (path == activePath.value) return;
+    if (!openTabs.contains(path)) return;
+    await _stashCurrentBuffer();
+    await openFileAt(path, force: true);
+  }
+
+  /// Tutup satu tab tertentu. Jika tab yang ditutup sedang aktif, pindah ke
+  /// tab berikutnya yang masih terbuka. Jika tidak ada tab tersisa, editor
+  /// kosong.
+  Future<void> closeTab(String path) async {
+    _openOriginals.remove(path);
+    openBuffers.remove(path);
+    final wasActive = path == activePath.value;
+    openTabs.remove(path);
+    if (wasActive) {
+      if (openTabs.isEmpty) {
+        activePath.value = null;
+        originalContent.value = '';
+        editorController.text = '';
+        isEditorDirty.value = false;
+        return;
+      }
+      await openFileAt(openTabs.last, force: true);
+    }
   }
 
   void closeFile() {
@@ -286,6 +353,8 @@ class WorkspaceController extends GetxController {
     try {
       await _service.backup(workspace, path);
       await _service.writeText(abs, editorController.text);
+      _openOriginals[path] = editorController.text;
+      openBuffers.remove(path);
       originalContent.value = editorController.text;
       isEditorDirty.value = false;
       editFlashTick.value++;
@@ -404,7 +473,12 @@ class WorkspaceController extends GetxController {
     suggestedCommands.clear();
 
     try {
-      final contextFiles = await _collectContextFiles(workspace);
+      final mentions = extractMentions(instruction);
+      final mentionPaths = mentions.expand((m) => resolveMentionPaths(workspace, m)).toSet();
+      final contextFiles = await _collectContextFiles(
+        workspace,
+        extra: mentionPaths,
+      );
       final systemPrompt = buildCodeAgentSystemPrompt(
         rootName: _folderName(workspace),
         treeText: buildWorkspaceTreeText(files, pinned: contextPaths),
@@ -490,11 +564,63 @@ class WorkspaceController extends GetxController {
     }
   }
 
-  /// Baca file konteks dengan batas ukuran supaya prompt tidak meledak.
-  Future<Map<String, String>> _collectContextFiles(String workspace) async {
+  /// Ambil token `@path` dari instruksi pengguna. Mention ini dipakai untuk
+  /// memaksa file/folder terbaca sebagai konteks AI (sama seperti agent
+  /// opencode/Claude). Token boleh berupa path relatif
+  /// (`lib/views/chat_view.dart`), nama file (`pubspec.yaml`) atau nama
+  /// folder (`lib/widgets`).
+  Set<String> extractMentions(String instruction) {
+    final out = <String>{};
+    final matches = RegExp(r'@([A-Za-z0-9_./\\-]+)').allMatches(instruction);
+    for (final match in matches) {
+      var token = (match.group(1) ?? '').trim();
+      if (token.isEmpty) continue;
+      token = token.replaceAll('\\', '/');
+      while (token.startsWith('./')) {
+        token = token.substring(2);
+      }
+      while (token.startsWith('/')) {
+        token = token.substring(1);
+      }
+      if (token.isNotEmpty) out.add(token);
+    }
+    return out;
+  }
+
+  /// Path file mana dari workspace yang cocok dengan mention `@path`
+  /// (cocok dengan file persis ATAU prefix folder). Mengembalikan daftar
+  /// path relatif yang bisa dijadikan konteks.
+  List<String> resolveMentionPaths(String workspace, String mention) {
+    final out = <String>[];
+    final clean = normalizeWorkspacePath(mention);
+    if (clean.isNotEmpty) {
+      final exact = files
+          .where((f) => f.relativePath == clean || f.name == clean)
+          .map((f) => f.relativePath)
+          .toSet()
+          .toList();
+      out.addAll(exact);
+      if (exact.isNotEmpty) return out;
+      // Folder: ambil file langsung di bawah mention, atau semua yang
+      // memiliki prefix folder ini.
+      final prefix = clean.endsWith('/') ? clean : '$clean/';
+      final inFolder = files
+          .where((f) => f.relativePath.startsWith(prefix))
+          .map((f) => f.relativePath)
+          .toList();
+      out.addAll(inFolder);
+    }
+    return out;
+  }
+
+  Future<Map<String, String>> _collectContextFiles(
+    String workspace, {
+    Set<String> extra = const {},
+  }) async {
     final wanted = <String>{
       if (activePath.value != null) activePath.value!,
       ...contextPaths,
+      ...extra,
     };
     final contextSize =
         _hive.getSetting<int>(AppConstants.keyContextSize) ?? 8192;

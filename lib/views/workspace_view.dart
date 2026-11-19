@@ -14,6 +14,7 @@ import '../models/workspace_models.dart';
 import '../services/code_diagnostics.dart';
 import '../utils/chat_links.dart';
 import '../utils/math_syntax.dart';
+import '../widgets/math_builder.dart';
 import '../widgets/chat_bubble.dart';
 import '../widgets/code_block.dart';
 
@@ -670,6 +671,7 @@ class _WorkspaceViewState extends State<WorkspaceView> {
           ),
         )
       else ...[
+        _editorTabBar(context),
         _editorHeader(context, path),
         Container(height: 0.5, color: t.hairline),
         Obx(() {
@@ -745,6 +747,67 @@ class _WorkspaceViewState extends State<WorkspaceView> {
       _terminalBar(context),
       if (_terminalOpen) _terminalPanel(context),
     ]);
+  }
+
+  // ── Tab strip (VS Code–style) ───────────────────────────────────────────
+  Widget _editorTabBar(BuildContext context) {
+    final t = AppTokens.of(context);
+    return Obx(() {
+      final tabs = c.openTabs;
+      final activePath = c.activePath.value;
+      if (tabs.isEmpty) return const SizedBox.shrink();
+      return ColoredBox(
+        color: t.isDark ? const Color(0xFF131315) : t.surface,
+        child: SizedBox(
+          height: 38,
+          child: ListView.separated(
+            scrollDirection: Axis.horizontal,
+            primary: false,
+            padding: const EdgeInsets.symmetric(horizontal: 6),
+            itemCount: tabs.length,
+            separatorBuilder: (_, __) =>
+                Container(width: 0.5, color: t.hairline),
+            itemBuilder: (_, i) {
+              final path = tabs[i];
+              final isActive = path == activePath;
+              final name = path.split('/').last;
+              final file = c.openTabFile(path);
+              return InkWell(
+                onTap: () => c.switchTab(path),
+                child: Padding(
+                  padding: EdgeInsets.only(
+                      left: isActive ? 10 : 12,
+                      right: isActive ? 4 : 6,
+                      top: 7,
+                      bottom: 7),
+                  child: Row(mainAxisSize: MainAxisSize.min, children: [
+                    Icon(file == null ? Icons.description_outlined : _fileIcon(file),
+                        size: 14, color: isActive ? t.accent : t.faint),
+                    const SizedBox(width: 6),
+                    Text(name,
+                        style: t.small.copyWith(
+                            color: isActive ? t.text : t.muted,
+                            fontWeight: isActive
+                                ? FontWeight.w700
+                                : FontWeight.w500)),
+                    const SizedBox(width: 4),
+                    InkWell(
+                      onTap: () => c.closeTab(path),
+                      borderRadius: BorderRadius.circular(6),
+                      child: Padding(
+                        padding: const EdgeInsets.all(2),
+                        child: Icon(Icons.close_rounded,
+                            size: 14, color: t.faint),
+                      ),
+                    ),
+                  ]),
+                ),
+              );
+            },
+          ),
+        ),
+      );
+    });
   }
 
   Widget _editorHeader(BuildContext context, String path) {
@@ -1290,17 +1353,25 @@ class _WorkspaceViewState extends State<WorkspaceView> {
     }
     final isUser = message.role == 'user';
     if (isUser) {
-      return Align(
-        alignment: Alignment.centerRight,
-        child: Container(
-          margin: const EdgeInsets.only(top: 8, left: 24),
-          padding: const EdgeInsets.fromLTRB(12, 9, 12, 9),
-          decoration: BoxDecoration(
-            color: t.isDark ? const Color(0xFF1E1E21) : const Color(0xFFF0F0F2),
-            borderRadius: BorderRadius.circular(14),
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(48, 14, 16, 4),
+        child: Align(
+          alignment: Alignment.centerRight,
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+                maxWidth: MediaQuery.of(context).size.width * 0.8),
+            child: Container(
+              padding:
+                  const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+              decoration: BoxDecoration(
+                color: t.isDark ? const Color(0xFF1E1E21) : const Color(0xFFF0F0F2),
+                borderRadius: BorderRadius.circular(20),
+              ),
+              child: SelectableText(message.text,
+                  style: GoogleFonts.inter(
+                      fontSize: 15.5, height: 1.45, color: t.text)),
+            ),
           ),
-          child: SelectableText(message.text,
-              style: t.body.copyWith(fontSize: 13.5, height: 1.45)),
         ),
       );
     }
@@ -1314,21 +1385,23 @@ class _WorkspaceViewState extends State<WorkspaceView> {
             Text('Gagal', style: t.small.copyWith(color: t.red)),
           ]),
         if (message.isError)
-          const SizedBox(height: 4)
-        else
-          MarkdownBody(
-            data: message.text,
-            selectable: true,
-            styleSheet: ChatBubble.answerStyle(context),
-            extensionSet: piercingExtensionSet,
-            onTapLink: (text, href, title) => openChatLink(context, href),
-            builders: {
-              'pre': CodeBlockBuilder(t.isDark),
-            },
-          ),
-        if (message.isError)
-          SelectableText(message.text,
-              style: t.body.copyWith(fontSize: 13, color: t.red, height: 1.45)),
+          const SizedBox(height: 4),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(20, 0, 20, 4),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            MarkdownBody(
+              data: unwrapUrlCode(message.text),
+              selectable: true,
+              styleSheet: ChatBubble.answerStyle(context),
+              extensionSet: piercingExtensionSet,
+              onTapLink: (text, href, title) => openChatLink(context, href),
+              builders: {
+                'pre': CodeBlockBuilder(t.isDark),
+                'math': MathInlineBuilder(),
+              },
+            ),
+          ]),
+        ),
         const SizedBox(height: 2),
         Align(
           alignment: Alignment.centerLeft,
@@ -1350,30 +1423,50 @@ class _WorkspaceViewState extends State<WorkspaceView> {
 
   Widget _streamingBubble(BuildContext context) {
     final t = AppTokens.of(context);
-    final text = c.streamingReply.value;
-    return Padding(
-      padding: const EdgeInsets.only(top: 10),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        if (text.trim().isEmpty)
-          Row(children: [
-            SizedBox(
-              width: 14,
-              height: 14,
-              child: CircularProgressIndicator(strokeWidth: 2, color: t.accent),
+    final isDark = t.isDark;
+    return Obx(() {
+      final live = c.streamingReply.value.trimLeft();
+      return Padding(
+        padding: const EdgeInsets.only(top: 10),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          if (live.isEmpty)
+            Row(children: [
+              SizedBox(
+                width: 14,
+                height: 14,
+                child: CircularProgressIndicator(strokeWidth: 2, color: t.accent),
+              ),
+              const SizedBox(width: 8),
+              Text('Membaca file & menyusun jawaban…', style: t.small),
+            ])
+          else ...[
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 0, 20, 4),
+              child: MarkdownBody(
+                data: unwrapUrlCode(live),
+                selectable: true,
+                styleSheet: ChatBubble.answerStyle(context),
+                extensionSet: piercingExtensionSet,
+                onTapLink: (text, href, title) => openChatLink(context, href),
+                builders: {
+                  'pre': CodeBlockBuilder(isDark),
+                  'math': MathInlineBuilder(),
+                },
+              ),
             ),
-            const SizedBox(width: 8),
-            Text('Membaca file & menyusun jawaban…', style: t.small),
-          ])
-        else
-          MarkdownBody(
-            data: text,
-            selectable: true,
-            styleSheet: ChatBubble.answerStyle(context),
-            extensionSet: piercingExtensionSet,
-            builders: {'pre': CodeBlockBuilder(t.isDark)},
-          ),
-      ]),
-    );
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 0, 20, 4),
+              child: Opacity(
+                opacity: 0.75,
+                child: Text('▍',
+                    style: t.body.copyWith(
+                      fontSize: 18, height: 1, color: t.accent)),
+              ),
+            ),
+          ],
+        ]),
+      );
+    });
   }
 
   Widget _pendingEditsCard(BuildContext context) {
@@ -1563,7 +1656,7 @@ class _WorkspaceViewState extends State<WorkspaceView> {
               onSubmitted: (_) => c.send(),
               decoration: appInputDecoration(
                 context,
-                hint: 'Minta AI menganalisa / memperbaiki kode…',
+                hint: 'Minta AI memperbaiki kode… (@file.dart atau @folders ikut jadi konteks)',
               ),
             ),
           ),
