@@ -309,9 +309,19 @@ class InferenceService extends GetxService {
             defaultValue: AppConstants.defaultMaxTokens,
           ) ??
           AppConstants.defaultMaxTokens;
+      // Request lewat gateway/local server sudah di-clamp worker terhadap
+      // context model yang terdeteksi — jangan dipangkas lagi oleh angka
+      // auto-config berbasis RAM (Itulah penyebab output terputus ~2.4k).
+      final fromServer = source == 'server';
       final effectiveMaxTokens = (maxTokens != null && maxTokens > 0)
-          ? (maxTokens < settingMaxTokens ? maxTokens : settingMaxTokens)
+          ? (fromServer
+              ? maxTokens
+              : (maxTokens < settingMaxTokens ? maxTokens : settingMaxTokens))
           : settingMaxTokens;
+
+      // ignore: avoid_print
+      print('[inference] source=$source requested=$maxTokens '
+          'setting=$settingMaxTokens effective=$effectiveMaxTokens');
 
       final result = await _engine!.generate(
         prompt: prompt,
