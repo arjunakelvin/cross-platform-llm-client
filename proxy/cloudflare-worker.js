@@ -1159,6 +1159,24 @@ function apiProviderPublicId(provider, model, total) {
   return `api:${provider.id}:${model.key}`;
 }
 
+/// Semua API key yang tersedia untuk provider (rotasi / failover).
+/// Key pertama adalah key utama legacy; sisanya cadangan. Format KV lama
+/// dengan satu `apiKey` tetap valid.
+function apiProviderKeys(provider) {
+  const primary = String((provider && provider.apiKey) || '').trim();
+  const extras = Array.isArray(provider && provider.apiKeys)
+    ? provider.apiKeys
+        .map((k) => String(k || '').trim())
+        .filter(Boolean)
+        .slice(0, 11)
+    : [];
+  return [...new Set([primary, ...extras].filter(Boolean))];
+}
+
+function isRetryableUpstreamStatus(status) {
+  return status === 429 || status === 502 || status === 503 || status === 504;
+}
+
 function slugProviderId(value) {
   return String(value || '')
     .toLowerCase()
@@ -1407,6 +1425,19 @@ function cleanApiProvider(body, existing) {
     apiKey: typeof incoming.apiKey === 'string' && incoming.apiKey.trim()
       ? incoming.apiKey.trim()
       : (base.apiKey || ''),
+    // Pool key cadangan untuk rotasi otomatis saat 429/5xx/timeout.
+    apiKeys: (() => {
+      const raw = Array.isArray(incoming.apiKeys)
+        ? incoming.apiKeys
+        : (Array.isArray(base.apiKeys) ? base.apiKeys : []);
+      const primary = typeof incoming.apiKey === 'string' && incoming.apiKey.trim()
+        ? incoming.apiKey.trim()
+        : (base.apiKey || '');
+      return [...new Set([
+        primary,
+        ...raw.map((k) => String(k || '').trim()).filter(Boolean),
+      ])].filter(Boolean).slice(0, 12);
+    })(),
     // Cloudflare AI Gateway id untuk header `cf-aig-gateway-id`
     // (kosong = otomatis `default` untuk model Workers AI `@cf/`).
     gatewayId: String(incoming.gatewayId ?? base.gatewayId ?? '')
@@ -1884,10 +1915,12 @@ function apiProviderTarget(provider, model, wantsStream) {
 /// `Authorization: Bearer`. Anthropic native memakai `x-api-key` +
 /// `anthropic-version`, sedangkan endpoint Anthropic milik Cloudflare
 /// (`/ai/v1/messages`) tetap memakai Bearer token Cloudflare.
-function apiProviderHeaders(provider, mode, model) {
+function apiProviderHeaders(provider, mode, model, keyOverride) {
   const headers = new Headers();
   headers.set('Content-Type', 'application/json');
-  const key = String(provider.apiKey || '').trim();
+  const key = String(
+    keyOverride === undefined ? (provider.apiKey || '') : keyOverride,
+  ).trim();
   if (mode === 'google') {
     // Gemini REST: key di header `x-goog-api-key`.
     if (key) headers.set('x-goog-api-key', key);
@@ -2525,7 +2558,9 @@ async function handleApiProviders(request, env, pathname) {
       providers: list.map((p) => ({
         ...p,
         apiKey: '',
+        apiKeys: [],
         hasApiKey: !!p.apiKey,
+        keyPoolSize: apiProviderKeys(p).length,
       })),
     });
   }
@@ -6061,11 +6096,34 @@ async function handleGateway(request, env, pathname) {
           ? { used: rpmInfo.used + 1, limit: rpmInfo.limit }
           : null;
       }
-      upstream = await fetch(targetUrl, {
-        method: 'POST',
-        headers,
-        body: JSON.stringify(upstreamBody),
-      });
+      // Key pool + auto-rotasi: coba key utama, lalu cadangan jika 429/5xx
+      // atau timeout > 15 detik. Model tidak pernah diganti/diturunkan.
+      const keyPool = providerConfig ? apiProviderKeys(providerConfig) : [''];
+      for (let attempt = 0; attempt < keyPool.length; attempt++) {
+        if (providerConfig) {
+          headers = apiProviderHeaders(
+            providerConfig, providerTarget.mode, providerModel, keyPool[attempt]);
+        }
+        try {
+          upstream = await fetch(targetUrl, {
+            method: 'POST',
+            headers,
+            body: JSON.stringify(upstreamBody),
+            signal: AbortSignal.timeout(15000),
+          });
+          if (upstream.ok ||
+              !isRetryableUpstreamStatus(upstream.status) ||
+              attempt === keyPool.length - 1) {
+            break;
+          }
+          // Key ini kena rate limit / error sementara — coba key berikutnya.
+          await upstream.text().catch(() => '');
+        } catch (error) {
+          if (attempt === keyPool.length - 1) throw error;
+          // Timeout atau network error pada key ini → lanjut ke cadangan.
+          await new Promise((resolve) => setTimeout(resolve, 60));
+        }
+      }
     } catch (error) {
       const message = `Tidak bisa menghubungi backend model ` +
         `"${modelConfig.name || modelId}": ${String(error.message || error)}`;

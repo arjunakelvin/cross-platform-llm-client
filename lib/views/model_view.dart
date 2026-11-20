@@ -902,6 +902,11 @@ class ModelView extends GetView<ModelController> {
                 children: [
                   Row(
                     children: [
+                      Tooltip(
+                        message: 'Status: ${model.healthLabel}',
+                        child: StatusDot(model.healthColor, size: 7),
+                      ),
+                      const SizedBox(width: 7),
                       Flexible(
                         child: Text(
                           // Hanya nama model — nama file .gguf tidak pernah
@@ -927,7 +932,14 @@ class ModelView extends GetView<ModelController> {
                       AppTag(tier.toUpperCase()),
                       AppTag(model.usesTokens ? 'Token quota' : 'Credit'),
                       if (!model.rpmEnabled) AppTag('Bebas RPM', color: t.accent),
-                      if (model.provider == 'external') AppTag('API'),
+                      if (model.provider == 'external')
+                        AppTag(
+                          model.capabilities.any(
+                                  (c) => c.toLowerCase() == 'text')
+                              ? 'Chat + API'
+                              : 'API',
+                          color: t.accent,
+                        ),
                       if (meta.isNotEmpty) AppTag(meta),
                       AppTag(_capabilityOf(model).outputLabel,
                           color: t.accent),

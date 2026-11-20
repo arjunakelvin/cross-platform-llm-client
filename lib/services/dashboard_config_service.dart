@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter/material.dart' show Color;
 import 'package:get/get.dart';
 import 'package:http/http.dart' as http;
 
@@ -29,6 +30,7 @@ class AdminModelInfo {
     this.rpmEnabled = true,
     this.addedAt,
     this.vendor = 'other',
+    this.healthStatus = 'online',
   });
 
   final String modelId;
@@ -70,6 +72,22 @@ class AdminModelInfo {
   /// Nama model asli di server inference. Berbeda dari [modelId] kalau dua
   /// VPS punya model dengan nama sama (dashboard memberi prefix server).
   final String backendModelId;
+
+  /// Status kesehatan model dari backend: `online`, `busy`, atau
+  /// `maintenance`. Default `online` untuk data lama yang belum punya field.
+  final String healthStatus;
+
+  Color get healthColor => switch (healthStatus.toLowerCase()) {
+        'busy' || 'degraded' || 'slow' => const Color(0xFFF5A524),
+        'maintenance' || 'offline' || 'down' => const Color(0xFFE5484D),
+        _ => const Color(0xFF30C46B),
+      };
+
+  String get healthLabel => switch (healthStatus.toLowerCase()) {
+        'busy' || 'degraded' || 'slow' => 'Busy',
+        'maintenance' || 'offline' || 'down' => 'Maintenance',
+        _ => 'Online',
+      };
 
   /// Hierarki tier: free/guest < vip < pro. Model dengan label VIP boleh
   /// dipakai VIP & PRO, model PRO hanya PRO, model FREE semua tier. Tier
@@ -124,18 +142,18 @@ class AdminModelInfo {
   double get inputPer1M => _num(pricing['inputPer1M']);
   double get outputPer1M => _num(pricing['outputPer1M']);
 
-  /// Label harga input, contoh: `$0.50/req` atau `$2/1M`.
+  /// Label harga input dengan satuan eksplisit, mis. `$2 / 1M token`.
   String get inputPriceLabel {
-    if (inputPerReq > 0) return '${formatPrice(inputPerReq)}/req';
-    if (inputPer1M > 0) return '${formatPrice(inputPer1M)}/1M';
-    return '\$0';
+    if (inputPerReq > 0) return '${formatPrice(inputPerReq)} / permintaan';
+    if (inputPer1M > 0) return '${formatPrice(inputPer1M)} / 1M token';
+    return '\$0 (gratis)';
   }
 
-  /// Label harga output, contoh: `$0.40/req` atau `$4/1M`.
+  /// Label harga output dengan satuan eksplisit, mis. `$4 / 1M token`.
   String get outputPriceLabel {
-    if (outputPerReq > 0) return '${formatPrice(outputPerReq)}/req';
-    if (outputPer1M > 0) return '${formatPrice(outputPer1M)}/1M';
-    return '\$0';
+    if (outputPerReq > 0) return '${formatPrice(outputPerReq)} / permintaan';
+    if (outputPer1M > 0) return '${formatPrice(outputPer1M)} / 1M token';
+    return '\$0 (gratis)';
   }
 
   static double _num(Object? value) => value is num ? value.toDouble() : 0;
@@ -726,6 +744,10 @@ class DashboardConfigService extends GetxService {
               ? true
               : item['rpmEnabled'] == true,
           vendor: (item['vendor'] ?? 'other').toString().trim().toLowerCase(),
+          healthStatus: (item['healthStatus'] ?? item['status'] ?? 'online')
+              .toString()
+              .trim()
+              .toLowerCase(),
           addedAt: _dateFromMillis(item['createdAt']),
         ));
       }

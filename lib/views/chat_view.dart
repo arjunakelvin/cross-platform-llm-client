@@ -152,7 +152,7 @@ class ChatView extends GetView<ChatController> {
       titleSpacing: 0,
       leadingWidth: 52,
       leading: IconButton(
-        tooltip: 'Chats',
+        tooltip: 'nav.chats'.tr,
         onPressed: () {
           FocusManager.instance.primaryFocus?.unfocus();
           Get.find<HomeController>().openSidebar();
@@ -273,7 +273,7 @@ class ChatView extends GetView<ChatController> {
           // empty sessions.
           if (controller.messages.isEmpty) return const SizedBox(width: 8);
           return IconButton(
-              tooltip: 'New chat',
+              tooltip: 'nav.newChat'.tr,
               icon: Icon(Icons.edit_square,
                   size: 20, color: isDark ? Colors.white : Colors.black),
               onPressed: () {
@@ -334,7 +334,7 @@ class ChatView extends GetView<ChatController> {
     if (settings.inferenceMode.value != 'local') {
       final m = settings.selectedCloudModelName;
       return (
-        name: m.isEmpty ? 'No model selected' : m,
+        name: m.isEmpty ? 'status.noModel'.tr : m,
         meta: 'Cloud · ${providerLabel(settings)}',
         dot: _appleBlue(context),
         canUnload: false,
@@ -342,7 +342,7 @@ class ChatView extends GetView<ChatController> {
     }
     if (inf.isLoadingModel.value) {
       return (
-        name: 'Loading model…',
+        name: 'status.loadingModel'.tr,
         meta: '${(inf.modelLoadProgress.value * 100).round()}%',
         dot: orange,
         canUnload: false,
@@ -374,8 +374,8 @@ class ChatView extends GetView<ChatController> {
       );
     }
     return (
-      name: 'No model loaded',
-      meta: 'Load a model to continue this chat',
+      name: 'status.noModelLoaded'.tr,
+      meta: 'status.loadModel'.tr,
       dot: orange,
       canUnload: false,
     );
@@ -434,7 +434,7 @@ class ChatView extends GetView<ChatController> {
                   ),
                 ),
                 const SizedBox(height: 18),
-                Text('Model',
+                Text('label.model'.tr,
                     style: GoogleFonts.inter(
                         fontSize: 13,
                         fontWeight: FontWeight.w600,
@@ -465,7 +465,7 @@ class ChatView extends GetView<ChatController> {
                   const SizedBox(height: 22),
                   Row(children: [
                     Expanded(
-                      child: Text('Context',
+                      child: Text('label.context'.tr,
                           style: GoogleFonts.inter(
                               fontSize: 13,
                               fontWeight: FontWeight.w600,
@@ -500,7 +500,7 @@ class ChatView extends GetView<ChatController> {
                 const SizedBox(height: 24),
                 Row(children: [
                   Expanded(
-                    child: TonalButton.neutral(ctx, label: 'Switch model',
+                    child: TonalButton.neutral(ctx, label: 'action.switchModel'.tr,
                         onTap: () {
                       Navigator.pop(ctx);
                       Get.find<HomeController>().openModels();
@@ -673,9 +673,9 @@ class ChatView extends GetView<ChatController> {
           : 'Menunggu giliran server$eta';
     } else {
       msg = attachmentType == 'image'
-          ? 'Reading image…'
+          ? 'chat.readingImage'.tr
           : attachmentType == 'audio'
-              ? 'Listening to audio…'
+              ? 'chat.listeningAudio'.tr
               : 'Memproses prompt…';
     }
     return Row(mainAxisSize: MainAxisSize.min, children: [
@@ -720,7 +720,7 @@ class ChatView extends GetView<ChatController> {
               _TypingDots(isDark: isDark),
               const SizedBox(width: 10),
               Flexible(
-                child: Text('Searching the web…',
+                child: Text('chat.searchingWeb'.tr,
                     style: GoogleFonts.inter(
                         fontSize: 12.5,
                         color: Theme.of(context).hintColor,
@@ -779,7 +779,7 @@ class ChatView extends GetView<ChatController> {
                   child: Row(mainAxisSize: MainAxisSize.min, children: [
                     const _PulsingDot(),
                     const SizedBox(width: 8),
-                    Text('Listening… tap mic to stop',
+                    Text('chat.listeningMic'.tr,
                         style: GoogleFonts.inter(
                             fontSize: 12,
                             color: const Color(0xFFFF3B30),
@@ -917,7 +917,7 @@ class ChatView extends GetView<ChatController> {
                         minimumSize: const Size(0, 32),
                         foregroundColor: Theme.of(context).hintColor,
                       ),
-                      child: const Text('Dismiss'),
+                      child: Text('common.dismiss'.tr),
                     ),
                     const SizedBox(width: 8),
                     FilledButton.icon(
@@ -928,7 +928,7 @@ class ChatView extends GetView<ChatController> {
                         minimumSize: const Size(0, 32),
                       ),
                       icon: const Icon(Icons.download_rounded, size: 16),
-                      label: const Text('Save All'),
+                      label: Text('common.saveAll'.tr),
                     ),
                   ],
                 ),
@@ -969,7 +969,7 @@ class ChatView extends GetView<ChatController> {
                         minimumSize: const Size(0, 32),
                         foregroundColor: Colors.redAccent,
                       ),
-                      child: const Text('Clear'),
+                      child: Text('common.clear'.tr),
                     ),
                     const SizedBox(width: 8),
                     FilledButton(
@@ -981,7 +981,7 @@ class ChatView extends GetView<ChatController> {
                         padding: const EdgeInsets.symmetric(horizontal: 16),
                         minimumSize: const Size(0, 32),
                       ),
-                      child: const Text('Start Batch'),
+                      child: Text('Start Batch'),
                     ),
                   ],
                 ),
@@ -1084,9 +1084,9 @@ class ChatView extends GetView<ChatController> {
                                           isDark ? Colors.white : Colors.black),
                                   decoration: InputDecoration(
                                     hintText: !noModel
-                                        ? 'Ask anything'
+                                        ? 'chat.askAnything'.tr
                                         : loadingModel
-                                            ? 'Loading model…'
+                                            ? 'status.loadingModel'.tr
                                             : 'Load a model to start chatting',
                                     hintStyle: GoogleFonts.inter(
                                         fontSize: 15,
@@ -1341,7 +1341,7 @@ class ChatView extends GetView<ChatController> {
                 minimumSize: const Size(0, 32),
                 foregroundColor: accent,
               ),
-              child: const Text('Chat baru'),
+              child: Text('Chat baru'),
             ),
           ]),
         ],
@@ -1462,13 +1462,13 @@ class _AttachButton extends StatelessWidget {
       if (allowMedia) ...[
         (
           icon: Icons.photo_camera_outlined,
-          label: 'Camera',
+          label: 'chat.camera'.tr,
           enabled: allowMedia,
           onTap: onCamera,
         ),
         (
           icon: Icons.photo_outlined,
-          label: 'Photos',
+          label: 'chat.photos'.tr,
           enabled: allowMedia,
           onTap: onImage,
         ),
@@ -1488,7 +1488,7 @@ class _AttachButton extends StatelessWidget {
       ],
       (
         icon: Icons.attach_file_rounded,
-        label: 'Files',
+        label: 'chat.files'.tr,
         enabled: true,
         onTap: onFile,
       ),
@@ -1567,7 +1567,7 @@ class _AttachButton extends StatelessWidget {
                                             letterSpacing: -0.2,
                                             color: fg)),
                                     if (!it.enabled)
-                                      Text('Needs a vision model',
+                                      Text('chat.needsVision'.tr,
                                           style: GoogleFonts.inter(
                                               fontSize: 12, color: muted)),
                                   ]),
@@ -1971,7 +1971,7 @@ class _ImageGenIndicatorState extends State<_ImageGenIndicator>
                 size: 12, color: Color(0xFFFF3B30)),
             const SizedBox(width: 4),
             Text(
-              'Cancel',
+              'common.cancel'.tr,
               style: GoogleFonts.inter(
                 fontSize: 11,
                 color: const Color(0xFFFF3B30),
@@ -2153,7 +2153,7 @@ class _MediaPendingShimmerState extends State<_MediaPendingShimmer>
                         size: 12, color: Color(0xFFFF3B30)),
                     const SizedBox(width: 4),
                     Text(
-                      'Cancel',
+                      'common.cancel'.tr,
                       style: GoogleFonts.inter(
                         fontSize: 11,
                         color: const Color(0xFFFF3B30),

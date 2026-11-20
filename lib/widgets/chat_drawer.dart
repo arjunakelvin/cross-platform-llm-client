@@ -98,19 +98,19 @@ class _ChatDrawerState extends State<ChatDrawer> {
                       fontWeight: FontWeight.w600,
                       color: isDark ? Colors.white : Colors.black)),
               const SizedBox(height: 4),
-              Text('This conversation will be permanently deleted.',
+              Text('empty.deleteConfirm'.tr,
                   style: GoogleFonts.inter(
                       fontSize: 13.5, color: Theme.of(ctx).hintColor)),
               const SizedBox(height: 22),
               Row(children: [
                 Expanded(
                   child: TonalButton.neutral(ctx,
-                      label: 'Cancel', onTap: () => Navigator.pop(ctx, false)),
+                      label: 'common.cancel'.tr, onTap: () => Navigator.pop(ctx, false)),
                 ),
                 const SizedBox(width: 10),
                 Expanded(
                   child: TonalButton.destructive(ctx,
-                      label: 'Delete', onTap: () => Navigator.pop(ctx, true)),
+                      label: 'common.delete'.tr, onTap: () => Navigator.pop(ctx, true)),
                 ),
               ]),
             ],
@@ -128,11 +128,11 @@ class _ChatDrawerState extends State<ChatDrawer> {
     String bucket(DateTime d) {
       final day = DateTime(d.year, d.month, d.day);
       final diff = today.difference(day).inDays;
-      if (diff <= 0) return 'Today';
-      if (diff == 1) return 'Yesterday';
-      if (diff < 7) return 'Previous 7 days';
-      if (diff < 30) return 'Previous 30 days';
-      return 'Older';
+      if (diff <= 0) return 'common.today'.tr;
+      if (diff == 1) return 'common.yesterday'.tr;
+      if (diff < 7) return 'common.previous7'.tr;
+      if (diff < 30) return 'common.previous30'.tr;
+      return 'common.older'.tr;
     }
 
     final out = <(String, List<ChatSession>)>[];
@@ -173,7 +173,7 @@ class _ChatDrawerState extends State<ChatDrawer> {
             padding: const EdgeInsets.fromLTRB(20, 14, 8, 10),
             child: Row(children: [
               Expanded(
-                child: Text('Chats',
+                child: Text('nav.chats'.tr,
                     style: GoogleFonts.inter(
                         fontSize: 24,
                         fontWeight: FontWeight.w700,
@@ -181,7 +181,7 @@ class _ChatDrawerState extends State<ChatDrawer> {
                         color: text)),
               ),
               IconButton(
-                tooltip: 'New chat',
+                tooltip: 'nav.newChat'.tr,
                 onPressed: _newChat,
                 icon: Icon(Icons.edit_square, size: 21, color: accent),
               ),
@@ -202,7 +202,7 @@ class _ChatDrawerState extends State<ChatDrawer> {
                 cursorColor: accent,
                 textInputAction: TextInputAction.search,
                 decoration: InputDecoration(
-                  hintText: 'Search',
+                  hintText: 'common.search'.tr,
                   hintStyle: GoogleFonts.inter(fontSize: 15, color: muted),
                   prefixIcon:
                       Icon(Icons.search_rounded, size: 19, color: muted),
@@ -252,7 +252,7 @@ class _ChatDrawerState extends State<ChatDrawer> {
                       size: 28,
                       color: muted.withValues(alpha: 0.6)),
                   const SizedBox(height: 12),
-                  Text(_query.isEmpty ? 'No conversations yet' : 'No matches',
+                  Text(_query.isEmpty ? 'empty.noConversations'.tr : 'empty.noMatches'.tr,
                       style: GoogleFonts.inter(
                           fontSize: 15,
                           fontWeight: FontWeight.w600,
@@ -260,8 +260,8 @@ class _ChatDrawerState extends State<ChatDrawer> {
                   const SizedBox(height: 4),
                   Text(
                       _query.isEmpty
-                          ? 'Your chats will show up here.'
-                          : 'Try a different word.',
+                          ? 'empty.noConversationsHint'.tr
+                          : 'empty.noMatchesHint'.tr,
                       style: GoogleFonts.inter(fontSize: 13, color: muted)),
                 ]),
               );
@@ -392,7 +392,7 @@ class _ChatDrawerState extends State<ChatDrawer> {
           // Footer hint
           Padding(
             padding: const EdgeInsets.fromLTRB(20, 4, 20, 10),
-            child: Text('Long-press a chat to delete it',
+            child: Text('empty.longPressDelete'.tr,
                 style: GoogleFonts.inter(
                     fontSize: 12, color: muted.withValues(alpha: 0.8))),
           ),

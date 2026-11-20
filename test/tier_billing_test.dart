@@ -105,14 +105,14 @@ void main() {
         'inputPerReq': 0.0023,
         'outputPer1M': 4,
       });
-      expect(m.inputPriceLabel, r'$0.0023/req');
-      expect(m.outputPriceLabel, r'$4.00/1M');
+      expect(m.inputPriceLabel, r'$0.0023 / permintaan');
+      expect(m.outputPriceLabel, r'$4.00 / 1M token');
     });
 
     test('harga nol → \$0', () {
       final m = model();
-      expect(m.inputPriceLabel, r'$0');
-      expect(m.outputPriceLabel, r'$0');
+      expect(m.inputPriceLabel, r'$0 (gratis)');
+      expect(m.outputPriceLabel, r'$0 (gratis)');
     });
   });
 }

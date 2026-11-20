@@ -20,24 +20,24 @@ class HomeView extends GetView<HomeController> {
     _NavItem(
         icon: Icons.chat_bubble_outline_rounded,
         activeIcon: Icons.chat_bubble_rounded,
-        label: 'Chat'),
+        label: 'nav.chats'),
     if (!kIsWeb)
       _NavItem(
           icon: Icons.terminal_rounded,
           activeIcon: Icons.terminal_rounded,
-          label: 'Code'),
+          label: 'nav.code'),
     _NavItem(
         icon: Icons.layers_outlined,
         activeIcon: Icons.layers_rounded,
-        label: 'Models'),
+        label: 'nav.models'),
     _NavItem(
         icon: Icons.sell_outlined,
         activeIcon: Icons.sell_rounded,
-        label: 'Subscribe'),
+        label: 'nav.subscribe'),
     _NavItem(
         icon: Icons.settings_outlined,
         activeIcon: Icons.settings,
-        label: 'Settings'),
+        label: 'nav.settings'),
   ];
 
   bool get _isWide {
@@ -118,7 +118,7 @@ class HomeView extends GetView<HomeController> {
                 child: Semantics(
                   selected: current == i,
                   button: true,
-                  label: _tabs[i].label,
+                  label: _tabs[i].label.tr,
                   child: GestureDetector(
                     behavior: HitTestBehavior.opaque,
                     onTap: () {
@@ -143,9 +143,10 @@ class HomeView extends GetView<HomeController> {
                             ),
                             // Badge SALE kuning keemasan — hanya muncul saat
                             // ada Limited Sale aktif di gateway.
-                            if (_tabs[i].label == 'Subscribe')
+                            if (_tabs[i].label == 'nav.subscribe')
                               Positioned(
-                                top: -9,
+                                top: -4,
+                                right: -8,
                                 child: Obx(() {
                                   final svc = Get.find<PlansService>();
                                   if (!svc.anySaleActive.value) {
@@ -157,7 +158,7 @@ class HomeView extends GetView<HomeController> {
                           ],
                         ),
                         const SizedBox(height: 3),
-                        Text(_tabs[i].label,
+                        Text(_tabs[i].label.tr,
                             style: GoogleFonts.inter(
                                 fontSize: 10.5,
                                 letterSpacing: 0.1,

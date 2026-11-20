@@ -42,13 +42,22 @@ class SettingsView extends GetView<SettingsController> {
           primary: false,
           padding: kPagePadding,
           children: [
-            const SectionHeader('General',
+            SectionHeader('settings.general'.tr,
                 padding: EdgeInsets.fromLTRB(4, 8, 4, 8)),
             AppGroup(dividerIndent: 60, children: [
               _navRow(
                 context,
+                icon: Icons.language_rounded,
+                title: 'settings.language'.tr,
+                value: controller.language.value == 'en'
+                    ? 'settings.english'.tr
+                    : 'settings.indonesian'.tr,
+                builder: (ctx) => _buildLanguageGroup(ctx),
+              ),
+              _navRow(
+                context,
                 icon: Icons.palette_outlined,
-                title: 'Appearance',
+                title: 'settings.appearance'.tr,
                 value: _themeLabel(),
                 builder: (ctx) => _buildAppearanceGroup(ctx),
               ),
@@ -66,7 +75,7 @@ class SettingsView extends GetView<SettingsController> {
               // of the app UI.
               _discordAccountRow(context),
             ]),
-            const SectionHeader('Chat'),
+            SectionHeader('settings.chat'.tr),
             AppGroup(dividerIndent: 60, children: [
               _navRow(
                 context,
@@ -284,10 +293,40 @@ class SettingsView extends GetView<SettingsController> {
   }
 
   String _themeLabel() => switch (controller.themeMode.value) {
-        ThemeMode.light => 'Light',
-        ThemeMode.dark => 'Dark',
-        ThemeMode.system => 'System',
+        ThemeMode.light => 'settings.light'.tr,
+        ThemeMode.dark => 'settings.dark'.tr,
+        ThemeMode.system => 'settings.system'.tr,
       };
+
+  Widget _buildLanguageGroup(BuildContext context) {
+    final t = AppTokens.of(context);
+    return AppGroup(children: [
+      Padding(
+        padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text('settings.language'.tr, style: t.body),
+          const SizedBox(height: 10),
+          AppSegmented<String>(
+            items: [
+              ('id', 'settings.indonesian'.tr),
+              ('en', 'settings.english'.tr),
+            ],
+            selected: controller.language.value,
+            onChanged: (code) {
+              if (code != controller.language.value) {
+                controller.setLanguage(code);
+              }
+            },
+          ),
+          const SizedBox(height: 10),
+          Text(
+            'Bahasa Indonesia dipakai sebagai default agar seluruh UI konsisten.',
+            style: t.caption.copyWith(color: t.muted),
+          ),
+        ]),
+      ),
+    ]);
+  }
 
   Widget _buildAppearanceGroup(BuildContext context) {
     final t = AppTokens.of(context);

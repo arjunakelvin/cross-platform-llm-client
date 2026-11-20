@@ -12,6 +12,7 @@ import 'controllers/settings_controller.dart';
 import 'controllers/cloud_model_controller.dart';
 import 'controllers/model_controller.dart';
 import 'core/theme.dart';
+import 'core/app_translations.dart';
 //////
 import 'core/routes.dart';
 import 'services/hive_service.dart';
@@ -385,12 +386,17 @@ class PiercingBlowApp extends StatelessWidget {
     return Obx(() {
       final themeMode = settings.themeMode.value;
       final scale = settings.fontScale.value; // read here → Obx tracks it
+      final locale = Locale(settings.language.value);
       return GetMaterialApp(
-        title: 'AI-Agent PiercingBlow',
+        title: 'PiercingBlow AI',
         debugShowCheckedModeBanner: false,
         theme: AppTheme.lightTheme,
         darkTheme: AppTheme.darkTheme,
         themeMode: themeMode,
+        locale: locale,
+        fallbackLocale: const Locale('id'),
+        translations: AppTranslations(),
+        supportedLocales: const <Locale>[Locale('id'), Locale('en')],
         initialRoute: _initialRoute(),
         getPages: AppPages.pages,
         builder: (ctx, child) => MediaQuery(

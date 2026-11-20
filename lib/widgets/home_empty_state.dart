@@ -180,10 +180,10 @@ class _Greeting extends StatelessWidget {
 
   String get _salutation {
     final h = DateTime.now().hour;
-    if (h < 5) return 'Up late?';
-    if (h < 12) return 'Good morning,';
-    if (h < 17) return 'Good afternoon,';
-    return 'Good evening,';
+    if (h < 5) return 'greeting.late'.tr;
+    if (h < 12) return 'greeting.morning'.tr;
+    if (h < 17) return 'greeting.afternoon'.tr;
+    return 'greeting.evening'.tr;
   }
 
   @override
@@ -194,7 +194,7 @@ class _Greeting extends StatelessWidget {
         const SizedBox(height: 18),
       ],
       Text(
-        "$_salutation\nwhat's on your mind?",
+        '$_salutation\n${'greeting.prompt'.tr}',
         textAlign: TextAlign.center,
         style: GoogleFonts.inter(
           fontSize: compact ? 24 : 28,
@@ -285,7 +285,7 @@ class _ModelCard extends StatelessWidget {
         case _ModelState.cloud:
           final m = settings.selectedCloudModelName;
           icon = Icons.cloud_outlined;
-          title = m.isEmpty ? 'No model selected' : m;
+          title = m.isEmpty ? 'status.noModel'.tr : m;
           meta = providerLabel(settings);
           dot = t.accent;
           action = _ActionChip(t: t, label: 'Change', onTap: _openModels);
@@ -302,7 +302,7 @@ class _ModelCard extends StatelessWidget {
           icon = Icons.memory_rounded;
           title = _prettyModel(inf.loadedModelName.value);
           meta = [
-            'Ready',
+            'common.ready'.tr,
             Get.isRegistered<ClusterService>()
               ? Get.find<ClusterService>().splitSummary ??
                   (inf.isGpuAccelerated.value ? 'GPU' : 'CPU')

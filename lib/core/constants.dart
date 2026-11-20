@@ -120,6 +120,10 @@ class AppConstants {
   static const String keyImageGenSize = 'image_gen_size';
   static const String keyImageGenQuantization = 'image_gen_quantization';
   static const String keyFontScale = 'font_scale';
+
+  /// Bahasa UI: 'id' (default) atau 'en'.
+  static const String keyLanguage = 'language';
+  static const String defaultLanguage = 'id';
   static const String keyBatchModeWarningAccepted =
       'batch_mode_warning_accepted';
 

@@ -63,7 +63,7 @@ class _SaleNavBadgeState extends State<SaleNavBadge>
         builder: (context, child) => Transform.scale(
           scale: pulse.value,
           child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 5.5, vertical: 2.4),
+            padding: const EdgeInsets.symmetric(horizontal: 4.5, vertical: 2),
             decoration: BoxDecoration(
               gradient: const LinearGradient(
                 begin: Alignment.topCenter,
@@ -90,12 +90,12 @@ class _SaleNavBadgeState extends State<SaleNavBadge>
           mainAxisSize: MainAxisSize.min,
           children: [
             const Icon(Icons.access_time_rounded,
-                size: 10, color: Color(0xFF3A2A00)),
-            const SizedBox(width: 2.5),
+                size: 8, color: Color(0xFF3A2A00)),
+            const SizedBox(width: 2),
             Text(
               'SALE',
               style: GoogleFonts.inter(
-                fontSize: 8.5,
+                fontSize: 7.5,
                 fontWeight: FontWeight.w900,
                 letterSpacing: 0.8,
                 height: 1.0,

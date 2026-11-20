@@ -16,9 +16,16 @@
   File ini sengaja ASCII-only supaya aman di PowerShell 5.1.
 #>
 param(
-    [string]$AdminKey = 'pb_admin_35ef34ae454a51311db656b321117bb8b47dc734',
+    [string]$AdminKey = $env:PB_ADMIN_KEY,
     [string]$Zone = 'piercingblow.ai.id'
 )
+
+# Admin key TIDAK boleh disimpan di repo. Isi lewat parameter -AdminKey
+# atau environment variable PB_ADMIN_KEY.
+if ([string]::IsNullOrWhiteSpace($AdminKey)) {
+    Write-Host 'ERROR: ADMIN_KEY kosong. Set PB_ADMIN_KEY atau gunakan -AdminKey.' -ForegroundColor Red
+    exit 1
+}
 
 $ErrorActionPreference = 'Continue'
 $proxyDir = Join-Path (Split-Path -Parent $PSScriptRoot) 'proxy'
