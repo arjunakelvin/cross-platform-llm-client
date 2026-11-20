@@ -704,22 +704,25 @@ class ChatController extends GetxController {
 
   Future<void> sendMessage() async {
     if (isLoading.value || isStreaming.value) return;
+    _compactedThisTurn = false;
 
     final text = textController.text.trim();
     final hasAttachment =
         selectedImagePath.value != null || selectedFileName.value != null;
     if (text.isEmpty && !hasAttachment) return;
     if (inputBlocked) {
-      _startResetCountdown();
-      showToast(
-        'Chat diblokir',
-        contextExhausted.value
-            ? 'Context chat ini penuh. Mulai chat baru untuk melanjutkan.'
-            : 'Batas RPM untuk model ini tercapai. Chat bisa dilanjutkan '
-                'setelah hitung mundur reset RPM selesai.',
-        tone: ToastTone.warning,
-      );
-      return;
+      if (contextExhausted.value) {
+        await compactContext(reason: 'context ditandai penuh oleh gateway');
+      } else {
+        _startResetCountdown();
+        showToast(
+          'Chat diblokir',
+          'Batas RPM untuk model ini tercapai. Chat bisa dilanjutkan '
+              'setelah hitung mundur reset RPM selesai.',
+          tone: ToastTone.warning,
+        );
+        return;
+      }
     }
     final fileName = selectedFileName.value;
     final fileContent = selectedFileContent.value;
@@ -734,21 +737,17 @@ class ChatController extends GetxController {
         ? '$visibleText\n\nAttached file: $fileName\n```text\n$fileContent\n```'
         : visibleText;
 
-    // Hard stop context: percakapan yang sudah mencapai batas context model
-    // TIDAK bisa di-reset. User harus mulai chat baru (aturan admin).
+    // Context penuh tidak lagi memblokir chat: ringkas otomatis dengan penanda
+    // `------------session complicat-------------`, lalu lanjutkan request.
     final modelContext = _activeModelContextSize;
     if (modelContext > 0) {
       final estimated = _estimateConversationTokens(effectiveText);
-      if (contextExhausted.value || estimated >= modelContext) {
-        contextExhausted.value = true;
-        _startResetCountdown();
-        showToast(
-          'Context penuh',
-          'Percakapan ini sudah mencapai batas $modelContext token. '
-              'Context tidak bisa di-reset — mulai chat baru untuk lanjut.',
-          tone: ToastTone.warning,
+      if (contextExhausted.value || estimated >= modelContext * 0.9) {
+        await compactContext(
+          reason: contextExhausted.value
+              ? 'context ditandai penuh oleh gateway'
+              : 'perkiraan $estimated / $modelContext token',
         );
-        return;
       }
     }
 
@@ -1247,22 +1246,30 @@ class ChatController extends GetxController {
           _scrollToBottom(force: true);
           return;
         }
-        // Batas context model: kunci chat ini, jangan reset context — user
-        // harus mulai chat baru (aturan admin).
+        // Gateway melaporkan context penuh → kompaksi otomatis lalu kirim
+        // ulang sekali. Penanda `session complicat` tampil di chat.
         final isContextError = lower.contains('context model ini') ||
-            lower.contains('pesan terlalu panjang');
+            lower.contains('pesan terlalu panjang') ||
+            lower.contains('context penuh');
         if (isContextError) {
-          contextExhausted.value = true;
-          _startResetCountdown();
           isLoading.value = false;
+          isStreaming.value = false;
           imageGenStartTime.value = null;
-          showToast(
-            'Context penuh',
-            'Percakapan ini melewati batas context model. Context tidak bisa '
-                'di-reset — mulai chat baru untuk melanjutkan.',
-            tone: ToastTone.warning,
-          );
-          _scrollToBottom(force: true);
+          if (!_compactedThisTurn) {
+            _compactedThisTurn = true;
+            await compactContext(reason: 'gateway melaporkan context penuh');
+            textController.text = text;
+            inputText.value = text;
+            unawaited(sendMessage());
+          } else {
+            showToast(
+              'Context masih penuh',
+              'Percakapan sudah diringkas dua kali. Mulai chat baru untuk '
+                  'melanjutkan.',
+              tone: ToastTone.warning,
+            );
+            _scrollToBottom(force: true);
+          }
           return;
         }
         // Batas RPM dari gateway untuk model ini (kalau server mengirim 429).
@@ -1801,6 +1808,63 @@ class ChatController extends GetxController {
       chars += message.content.length + 8;
     }
     return chars <= 0 ? 0 : (chars / 4).ceil() + 8;
+  }
+
+  /// Ringkas percakapan yang sudah kepanjangan lalu reset context.
+  ///
+  /// Pesan lama diganti satu penanda `------------session complicat-------------`
+  /// berisi ringkasan, request berikutnya tetap bisa lanjut tanpa mulai chat
+  /// baru. System prompt tidak ikut dibuang.
+  static const String contextCompactMarker =
+      '------------session complicat-------------';
+
+  bool _compactedThisTurn = false;
+
+  Future<void> compactContext({String reason = 'context penuh'}) async {
+    final sessionId = currentSessionId.value;
+    if (sessionId.isEmpty || messages.isEmpty) return;
+
+    // Pertahankan ringkasan + 2 pesan terakhir agar alur chat tidak putus.
+    final keepCount = messages.length > 4 ? 2 : messages.length;
+    final keep = messages.sublist(messages.length - keepCount);
+    final older = messages.sublist(0, messages.length - keepCount);
+
+    final summary = StringBuffer()
+      ..writeln('Percakapan sebelumnya diringkas ($reason).')
+      ..writeln('Topik & keputusan penting:');
+    for (final message in older) {
+      if (message.role != 'user' && message.role != 'assistant') continue;
+      final text = message.content.replaceAll(RegExp(r'\s+'), ' ').trim();
+      if (text.isEmpty) continue;
+      final cut = text.length > 240 ? '${text.substring(0, 240)}…' : text;
+      summary.writeln('- ${message.role}: $cut');
+    }
+    final summaryText = summary.toString();
+    final trimmed = summaryText.length > 3500
+        ? '${summaryText.substring(0, 3500)}\n… (diringkas)'
+        : summaryText;
+
+    final marker = ChatMessage(
+      id: _uuid.v4(),
+      chatId: sessionId,
+      role: 'system',
+      content: '$contextCompactMarker\n$trimmed',
+    );
+
+    await _hive.deleteMessagesForChat(sessionId);
+    for (final message in keep) {
+      await _hive.saveMessage(message.id, message.toMap());
+    }
+    await _hive.saveMessage(marker.id, marker.toMap());
+
+    messages.value = <ChatMessage>[...keep, marker];
+    contextExhausted.value = false;
+    _startResetCountdown();
+    _resetInferenceContext();
+    _scrollToBottom(force: true);
+    showToast('Context dikompaksi',
+        'Percakapan lama diringkas. Silakan lanjutkan chat.',
+        tone: ToastTone.success);
   }
 
   /// Hitung mundur sampai reset RPM berikutnya. Kalau gateway sudah memberi

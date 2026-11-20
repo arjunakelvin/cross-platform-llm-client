@@ -127,6 +127,15 @@ class HiveService extends GetxService {
     await _messagesBox.put(id, data);
   }
 
+  /// Hapus semua pesan milik satu chat (dipakai saat context compaction).
+  Future<void> deleteMessagesForChat(String chatId) async {
+    final keys = _messagesBox.keys.where((key) {
+      final value = _messagesBox.get(key);
+      return value is Map && value['chatId'] == chatId;
+    }).toList();
+    if (keys.isNotEmpty) await _messagesBox.deleteAll(keys);
+  }
+
   // ─── Tasks ─────────────────────────────────────
 
   List<Map<dynamic, dynamic>> getAllTasks() {
