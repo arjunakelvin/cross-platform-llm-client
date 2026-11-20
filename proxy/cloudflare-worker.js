@@ -2490,6 +2490,75 @@ async function handleApiProviders(request, env, pathname) {
     return jsonResponse(request, 401, { error: 'Invalid admin key.' });
   }
 
+  // POST /api/admin/api-providers/discover-models — ambil semua model yang
+  // tersedia dari upstream (/v1/models, Cloudflare /ai/models, Gemini /models).
+  if (pathname === '/api/admin/api-providers/discover-models' &&
+      request.method === 'POST') {
+    let body;
+    try {
+      body = await request.json();
+    } catch {
+      return jsonResponse(request, 400, { error: 'Invalid JSON body.' });
+    }
+    const base = String(body.baseUrl || '').trim().replace(/\/+$/, '');
+    const key = String(body.apiKey || '').trim();
+    if (!base || !key) {
+      return jsonResponse(request, 400, {
+        error: 'Base URL dan API key wajib diisi untuk mengambil daftar model.',
+      });
+    }
+    const format = String(body.format || 'auto');
+    const headers = apiProviderHeaders(
+      { baseUrl: base, apiKey: key, gatewayId: body.gatewayId || '' },
+      format === 'google' ? 'google' : 'openai',
+      null,
+    );
+    const candidates = [];
+    if (/\/ai\/run$/i.test(base)) {
+      candidates.push(base.replace(/\/ai\/run$/i, '/ai/models'));
+    }
+    if (/\/v\d+$/i.test(base)) candidates.push(`${base}/models`);
+    candidates.push(`${base}/v1/models`, `${base}/models`);
+    for (const url of [...new Set(candidates)]) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 15000);
+      try {
+        const res = await fetch(url, {
+          method: 'GET',
+          headers,
+          signal: controller.signal,
+        });
+        clearTimeout(timer);
+        if (!res.ok) continue;
+        const data = await res.json();
+        const rows = Array.isArray(data && data.data)
+          ? data.data
+          : (Array.isArray(data && data.models)
+            ? data.models
+            : (Array.isArray(data && data.result) ? data.result : []));
+        const models = rows
+          .map((row) => {
+            if (typeof row === 'string') return row;
+            if (!row || typeof row !== 'object') return '';
+            return String(row.id || row.name || row.model || '').trim();
+          })
+          .map((id) => id.replace(/^models\//, ''))
+          .filter(Boolean);
+        if (models.length) {
+          return jsonResponse(request, 200, {
+            models: [...new Set(models)].sort((a, b) =>
+              a.localeCompare(b)),
+          });
+        }
+      } catch (_) {
+        clearTimeout(timer);
+      }
+    }
+    return jsonResponse(request, 502, {
+      error: 'Tidak bisa mengambil daftar model dari provider. Periksa base URL & API key.',
+    });
+  }
+
   // POST /api/admin/api-providers/test — tes koneksi ke provider.
   if (pathname === '/api/admin/api-providers/test' &&
       request.method === 'POST') {
