@@ -5,7 +5,15 @@
 /// adalah Bahasa Indonesia agar seluruh aplikasi konsisten.
 library;
 
+import 'dart:ui' show Locale;
+
 import 'package:get/get.dart';
+
+/// Selalu sertakan country code: GetX `.tr` melakukan interpolasi
+/// `locale.countryCode`; pada web, `null` menyebabkan `null.toString()` error.
+Locale appLocaleFromCode(String code) => code == 'en'
+    ? const Locale('en', 'US')
+    : const Locale('id', 'ID');
 
 class AppTranslations extends Translations {
   @override

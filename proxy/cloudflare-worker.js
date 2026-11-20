@@ -82,6 +82,27 @@ function tierRank(value) {
   return Number.isInteger(rank) ? rank : -1;
 }
 
+/// Rate limiter per IP (anti-abuse/DDoS), terpisah dari RPM per akun.
+/// Menggunakan KV dengan TTL 2 menit, jadi tidak perlu Redis/Durable Object.
+async function ipRateLimitAllowed(env, request, account, config) {
+  const forwarded = request.headers.get('x-forwarded-for') || '';
+  const rawIp = request.headers.get('cf-connecting-ip') ||
+    forwarded.split(',')[0]?.trim() || '';
+  // Tanpa header IP asli (mis. harness test / proxy internal) limiter dilewati.
+  if (!rawIp) return true;
+  const ip = rawIp.slice(0, 64);
+  const minute = Math.floor(Date.now() / 60000);
+  const key = `ip_rl:${ip}:${minute}`;
+  const tier = normalizeTier((account && account.tier) || 'free');
+  const limits = { free: 30, vip: 90, pro: 120, guest: 10 };
+  const limit = Math.max(1, Number(config && config.ipRpm) || 0) ||
+    (limits[tier] || limits.free);
+  const used = Number(await env.PB_KV.get(key)) || 0;
+  if (used >= limit) return false;
+  await env.PB_KV.put(key, String(used + 1), { expirationTtl: 120 });
+  return true;
+}
+
 /// Cek akses tier berdasarkan hierarki (bukan sekadar daftar persis).
 function tierAllows(userTier, tierAccess) {
   const user = normalizeTier(userTier) || 'free';
@@ -565,6 +586,8 @@ const DEFAULT_CONFIG = {
   // System prompt global dari dashboard admin. Kosong = aplikasi memakai
   // prompt bawaannya sendiri (model uncensored punya prompt khusus).
   systemPrompt: '',
+  // ZDR: log hanya metadata — isi prompt/ jawaban tidak pernah disimpan.
+  zdrMode: true,
 };
 
 function isAllowedOrigin(origin) {
@@ -1443,6 +1466,10 @@ function cleanApiProvider(body, existing) {
     gatewayId: String(incoming.gatewayId ?? base.gatewayId ?? '')
       .trim().slice(0, 64),
     format,
+    // Pool untuk tier-based routing: free | paid | local.
+    pool: ['free', 'paid', 'local'].includes(incoming.pool)
+      ? incoming.pool
+      : (['free', 'paid', 'local'].includes(base.pool) ? base.pool : 'free'),
     tierAccess: tierAccess.length ? tierAccess : ['free', 'pro', 'vip'],
     models,
     // Cermin legacy untuk klien/admin lama.
@@ -3448,6 +3475,49 @@ async function handleAdmin(request, env, pathname) {
     return jsonResponse(request, 200, { ok: true, service: 'piercingblow-admin' });
   }
 
+  // GET /api/admin/metrics — total request/token hari ini, biaya vs pemasukan,
+  // dan ringkasan pool key tiap provider (health monitor).
+  if (pathname === '/api/admin/metrics' && request.method === 'GET') {
+    const today = usageDayKey(Date.now());
+    const listing = await env.PB_KV.list({ prefix: ACCOUNT_USAGE_PREFIX });
+    let requests = 0;
+    let promptTokens = 0;
+    let completionTokens = 0;
+    let credits = 0;
+    let errors = 0;
+    for (const key of listing.keys || []) {
+      const data = await getJson(env.PB_KV, key.name, null);
+      const day = data && data.days && data.days[today];
+      if (!day) continue;
+      requests += Number(day.requests) || 0;
+      promptTokens += Number(day.promptTokens) || 0;
+      completionTokens += Number(day.completionTokens) || 0;
+      credits += Number(day.credits) || 0;
+      errors += Number(day.errors) || 0;
+    }
+    const orders = await getPlanOrders(env);
+    const income = orders
+      .filter((o) => o.status === 'approved' || o.status === 'success')
+      .reduce((sum, o) => sum + (Number(o.amount) || 0), 0);
+    const providers = await apiProviderList(env);
+    return jsonResponse(request, 200, {
+      today,
+      requests,
+      promptTokens,
+      completionTokens,
+      credits,
+      errors,
+      income,
+      providers: providers.map((p) => ({
+        id: p.id,
+        name: p.name,
+        pool: p.pool || 'free',
+        enabled: p.enabled !== false,
+        keyPoolSize: apiProviderKeys(p).length,
+      })),
+    });
+  }
+
   // GET /api/admin/device-logs — perangkat yang pernah membuka aplikasi,
   // lengkap dengan akun (kalau login) dan IP publik dari Cloudflare.
   if (pathname === '/api/admin/device-logs' && request.method === 'GET') {
@@ -3661,6 +3731,10 @@ async function handleAdmin(request, env, pathname) {
       }
       if (typeof body.systemPrompt === 'string') {
         next.systemPrompt = body.systemPrompt.trim().slice(0, 12000);
+      }
+      if (typeof body.zdrMode === 'boolean') next.zdrMode = body.zdrMode;
+      if (body.ipRpm !== undefined) {
+        next.ipRpm = Math.min(600, Math.max(0, Math.floor(Number(body.ipRpm) || 0)));
       }
       if (!next.tiers.includes(next.defaultTier)) {
         next.tiers.unshift(next.defaultTier);
@@ -5818,6 +5892,15 @@ async function handleGateway(request, env, pathname) {
       return jsonResponse(request, 400, { error: 'Missing "model" field.' });
     }
 
+    // Anti-abuse: batasi request per IP sebelum menyentuh upstream.
+    if (!await ipRateLimitAllowed(env, request, account, config)) {
+      return jsonResponse(request, 429, {
+        error: 'Terlalu banyak request dari alamat ini. Tunggu sebentar '
+          + 'sebelum mencoba lagi.',
+        code: 'ip_rate_limit',
+      });
+    }
+
     const servers = await getJson(env.PB_KV, 'mgr_servers', []);
     const serverModels = await getJson(env.PB_KV, 'server_models', []);
     const providers = await apiProviderList(env);
@@ -5832,6 +5915,10 @@ async function handleGateway(request, env, pathname) {
         gatewayPublicIdFor(m, servers) === wantedModel);
     // Bukan model server lokal → coba provider API eksternal (`api:<id>`).
     if (!modelConfig) {
+      // Kumpulkan semua provider yang menyediakan model diminta. Kalau ada
+      // lebih dari satu, pilih pool sesuai tier user (Free → free/local,
+      // VIP/PRO → paid). Model ID tidak pernah diganti.
+      const candidates = [];
       for (const provider of providers) {
         if (!provider || !provider.id) continue;
         const list = apiProviderModels(provider);
@@ -5841,12 +5928,24 @@ async function handleGateway(request, env, pathname) {
               String(model.key) === wantedModel ||
               String(model.modelId) === wantedModel ||
               backendModelName(model.modelId) === wantedBackend) {
-            providerConfig = provider;
-            providerModel = model;
+            candidates.push({ provider, model });
             break;
           }
         }
-        if (providerConfig) break;
+      }
+      if (candidates.length) {
+        const userTier = normalizeTier(
+          account.tier || (config && config.defaultTier) || 'free');
+        const preferPaid = tierRank(userTier) >= tierRank('vip');
+        const poolRank = (p) => {
+          const pool = normalizeTier(p.pool);
+          if (preferPaid) return pool === 'paid' ? 0 : (pool === 'local' ? 1 : 2);
+          return pool === 'local' ? 0 : (pool === 'free' ? 1 : 2);
+        };
+        candidates.sort((a, b) =>
+          poolRank(a.provider) - poolRank(b.provider));
+        providerConfig = candidates[0].provider;
+        providerModel = candidates[0].model;
       }
       if (providerConfig) {
         const limits = apiProviderModelLimits(providerModel);

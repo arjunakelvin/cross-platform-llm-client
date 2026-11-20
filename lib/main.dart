@@ -386,7 +386,7 @@ class PiercingBlowApp extends StatelessWidget {
     return Obx(() {
       final themeMode = settings.themeMode.value;
       final scale = settings.fontScale.value; // read here → Obx tracks it
-      final locale = Locale(settings.language.value);
+      final locale = appLocaleFromCode(settings.language.value);
       return GetMaterialApp(
         title: 'PiercingBlow AI',
         debugShowCheckedModeBanner: false,
@@ -394,9 +394,12 @@ class PiercingBlowApp extends StatelessWidget {
         darkTheme: AppTheme.darkTheme,
         themeMode: themeMode,
         locale: locale,
-        fallbackLocale: const Locale('id'),
+        fallbackLocale: const Locale('id', 'ID'),
         translations: AppTranslations(),
-        supportedLocales: const <Locale>[Locale('id'), Locale('en')],
+        supportedLocales: const <Locale>[
+          Locale('id', 'ID'),
+          Locale('en', 'US'),
+        ],
         initialRoute: _initialRoute(),
         getPages: AppPages.pages,
         builder: (ctx, child) => MediaQuery(
