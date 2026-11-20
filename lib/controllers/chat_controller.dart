@@ -38,6 +38,7 @@ import '../services/pdf_intent.dart';
 import '../services/media_intent.dart';
 import '../services/svg_extract.dart';
 import '../utils/chat_links.dart';
+import '../utils/assistant_text_cleanup.dart';
 import '../utils/thought_parser.dart';
 import '../views/plans_view.dart';
 
@@ -101,6 +102,13 @@ class ChatController extends GetxController {
   /// True setelah dipastikan jawaban bukan directive → alirkan streaming
   /// langsung ke streamingResponse.
   bool _streamingConfirmed = false;
+
+  /// True setelah model memilih web search — token berikutnya dari request
+  /// pertama dibuang (query sudah diproses terpisah).
+  bool _webSearchDirectiveSeen = false;
+
+  /// Sumber web dari request terakhir, disimpan bersama pesan assistant.
+  List<WebCitation> _pendingWebSources = const <WebCitation>[];
 
   final streamingResponse = ''.obs;
   final isStreaming = false.obs;
@@ -626,6 +634,7 @@ class ChatController extends GetxController {
       void Function() trackThoughtTiming) {
     if (generationId != _generationSerial) return;
     queueStatus.value = null;
+    if (_webSearchDirectiveSeen) return;
     if (_streamingConfirmed) {
       streamingResponse.value += token;
       trackThoughtTiming();
@@ -635,12 +644,15 @@ class ChatController extends GetxController {
     _preBuf += token;
     final trimmed = _preBuf.trimLeft();
     final lower = trimmed.toLowerCase();
-    // Directive [[websearch: ...]] — tampilkan animasi searching, jangan
-    // teksnya mengalir ke streamingResponse. Setelah sendMessage selesai,
-    // jalur directive akan memanggil model lagi dengan konteks hasil pencarian.
-    if (lower.startsWith('[[websearch:')) {
+    // Directive [[websearch: ...]] — bisa muncul SETELAH artefak seperti
+    // `</parameter></think>` atau di tengah buffer. Deteksi di mana saja.
+    if (lower.contains('[[websearch:')) {
+      _webSearchDirectiveSeen = true;
       isSearching.value = true;
-      streamingResponse.value = '';
+      // Pertahankan bagian reasoning agar tampil sebelum indikator search.
+      final thought = splitThoughtTags(_preBuf).thought.trim();
+      streamingResponse.value =
+          thought.isEmpty ? '' : '<think>$thought</think>';
       _preBuf = '';
       return;
     }
@@ -660,6 +672,8 @@ class ChatController extends GetxController {
   void _resetCloudTokenBuffer() {
     _preBuf = '';
     _streamingConfirmed = false;
+    _webSearchDirectiveSeen = false;
+    _pendingWebSources = const <WebCitation>[];
     isSearching.value = false;
   }
 
@@ -1118,26 +1132,37 @@ class ChatController extends GetxController {
         // Web search: kalau model menjawab dengan baris khusus
         // `[[websearch: kueri]]`, aplikasi mencari sumber di web lalu
         // memanggil model lagi dengan sumber tersebut.
-        final searchMatch = RegExp(
-          r'^\s*\[\[websearch:\s*(.+?)\s*\]\]\s*$',
-          multiLine: true,
-        ).firstMatch(rawResponse.trim());
-        if (searchMatch != null) {
-          final query = searchMatch.group(1)!.trim();
-          if (query.isNotEmpty) {
-            isSearching.value = true;
-            try {
-              final web = Get.isRegistered<WebSearchService>()
-                  ? Get.find<WebSearchService>()
-                  : null;
-              final results = web == null
-                  ? const <WebSearchResult>[]
-                  : await web.search(query, maxResults: 6);
-              if (results.isNotEmpty && web != null) {
-                final context = web.formatContext(query, results);
-                streamingResponse.value = '';
-                isStreaming.value = true;
-                rawResponse = await cloud.sendMessage(
+        // Directive bisa disisipkan model di mana saja (sering diawali sisa
+        // tag `</parameter></think>`). Selalu buang dari jawaban akhir,
+        // termasuk saat pencarian gagal / hasil kosong.
+        final query = extractWebSearchQuery(rawResponse);
+        rawResponse = stripWebSearchDirectives(rawResponse);
+        if (query != null && rawResponse.trim().isEmpty) {
+          rawResponse = 'Saya tidak menemukan sumber web yang bisa diandalkan '
+              'untuk "$query". Coba kata kunci lain atau pertanyaan yang lebih '
+              'spesifik.';
+        }
+        if (query != null && query.isNotEmpty) {
+          isSearching.value = true;
+          try {
+            final web = Get.isRegistered<WebSearchService>()
+                ? Get.find<WebSearchService>()
+                : null;
+            final results = web == null
+                ? const <WebSearchResult>[]
+                : await web.search(query, maxResults: 6);
+            if (results.isNotEmpty && web != null) {
+              _pendingWebSources = results
+                  .map((r) => WebCitation(
+                        title: r.title,
+                        url: r.url,
+                        snippet: r.snippet,
+                      ))
+                  .toList(growable: false);
+              final context = web.formatContext(query, results);
+              streamingResponse.value = '';
+              isStreaming.value = true;
+              rawResponse = await cloud.sendMessage(
                   messages: [
                     {
                       'role': 'system',
@@ -1166,7 +1191,6 @@ class ChatController extends GetxController {
               isSearching.value = false;
             }
           }
-        }
       }
 
       if (thoughtStartedAt != null && thoughtDurationSeconds == null) {
@@ -1331,11 +1355,15 @@ class ChatController extends GetxController {
         }
       }
 
+      // Pastikan tidak ada tag internal yang ikut tersimpan / tampil.
+      finalResponse = cleanAssistantText(finalResponse);
       final aiMsg = ChatMessage(
         id: _uuid.v4(),
         chatId: currentSessionId.value,
         role: 'assistant',
         content: finalResponse,
+        webSources:
+            _pendingWebSources.isEmpty ? null : _pendingWebSources,
         fileName: pdfFileName,
         fileType: pdfFileName == null ? null : 'pdf',
         imageBase64: outImageBase64,
@@ -1817,7 +1845,10 @@ class ChatController extends GetxController {
       'satu baris:\n[[websearch: <kata pencarian>]]\n'
       'Jika kamu bisa menjawab dari pengetahuanmu (termasuk matematika), '
       'jawab seperti biasa tanpa baris tersebut. Jangan pakai baris tersebut '
-      'untuk hal yang tidak butuh data terkini dari web.';
+      'untuk hal yang tidak butuh data terkini dari web. Jangan pernah '
+      'menyisipkan tag XML/parameter atau menuliskan directive websearch di '
+      'dalam jawaban akhir — jawaban akhir harus bersih dan langsung bisa '
+      'dibaca.';
 
   String get _effectiveSystemPrompt {
     final settings = Get.find<SettingsController>();

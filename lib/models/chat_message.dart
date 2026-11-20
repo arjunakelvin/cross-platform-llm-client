@@ -1,6 +1,32 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
+/// Satu sumber web yang dipakai model saat menjawab (ditampilkan sebagai
+/// tautan/kutipan bergaya Gemini di bawah jawaban).
+class WebCitation {
+  const WebCitation({
+    required this.title,
+    required this.url,
+    this.snippet = '',
+  });
+
+  final String title;
+  final String url;
+  final String snippet;
+
+  Map<String, dynamic> toMap() => <String, dynamic>{
+        'title': title,
+        'url': url,
+        'snippet': snippet,
+      };
+
+  factory WebCitation.fromMap(Map<dynamic, dynamic> map) => WebCitation(
+        title: (map['title'] ?? '').toString(),
+        url: (map['url'] ?? '').toString(),
+        snippet: (map['snippet'] ?? '').toString(),
+      );
+}
+
 class ChatMessage {
   final String id;
   final String chatId;
@@ -22,6 +48,7 @@ class ChatMessage {
   final int? responseDurationMs; // Durasi dari kirim → selesai dijawab (ms)
   final String? usedModel; // Model yang menjawab (untuk ditampilkan di footer)
   final String? pdfSource; // Teks penuh dokumen (isi PDF) — tidak ditampilkan
+  final List<WebCitation>? webSources; // Sumber web (kutipan [1], [2], …)
   final DateTime timestamp;
 
   // Cache decoded bytes to prevent flickering on re-build
@@ -53,6 +80,7 @@ class ChatMessage {
     this.responseDurationMs,
     this.usedModel,
     this.pdfSource,
+    this.webSources,
     DateTime? timestamp,
   }) : timestamp = timestamp ?? DateTime.now();
 
@@ -77,6 +105,7 @@ class ChatMessage {
         'usedModel': usedModel,
         'pdfSource': pdfSource,
         'videoBase64': videoBase64,
+        'webSources': webSources?.map((s) => s.toMap()).toList(),
         'timestamp': timestamp.toIso8601String(),
       };
 
@@ -112,6 +141,12 @@ class ChatMessage {
             : map['usedModel'].toString(),
         pdfSource: map['pdfSource']?.toString(),
         videoBase64: map['videoBase64']?.toString(),
+        webSources: (map['webSources'] as List?) == null
+            ? null
+            : (map['webSources'] as List)
+                .whereType<Map>()
+                .map((m) => WebCitation.fromMap(m))
+                .toList(growable: false),
         timestamp: DateTime.tryParse(map['timestamp'] ?? '') ?? DateTime.now(),
       );
 }

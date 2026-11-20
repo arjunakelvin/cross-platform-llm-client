@@ -6,6 +6,7 @@ import '../models/chat_message.dart';
 import '../services/pdf_exporter.dart';
 import '../services/svg_extract.dart';
 import '../utils/thought_parser.dart';
+import '../utils/assistant_text_cleanup.dart';
 import '../utils/chat_links.dart';
 import 'attachment_preview.dart';
 import 'chat_video_card.dart';
@@ -231,6 +232,11 @@ class _ChatBubbleState extends State<ChatBubble>
   Widget _buildAssistant(BuildContext context, bool isDark,
       ThoughtParts thoughtParts, String answerContent) {
     final muted = Theme.of(context).hintColor;
+    final sources = message.webSources ?? const <WebCitation>[];
+    final citedAnswer = attachCitationLinks(
+      answerContent,
+      sources.map((s) => s.url).toList(growable: false),
+    );
     final usedModel = message.usedModel?.trim() ?? '';
     final meta = <String>[
       if (usedModel.isNotEmpty) '• $usedModel',
@@ -262,7 +268,7 @@ class _ChatBubbleState extends State<ChatBubble>
             ),
           if (answerContent.isNotEmpty) ...[
             MarkdownBody(
-              data: answerContent,
+              data: unwrapUrlCode(citedAnswer),
               selectable: true,
               styleSheet: ChatBubble.answerStyle(context),
               extensionSet: piercingExtensionSet,
@@ -278,6 +284,10 @@ class _ChatBubbleState extends State<ChatBubble>
               if (svg == null) return const SizedBox.shrink();
               return SvgCard(svgCode: svg, isDark: isDark);
             }),
+          ],
+          if (sources.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            _WebSourcesRow(sources: sources, isDark: isDark),
           ],
           if (message.fileType == 'pdf' && message.fileName != null) ...[
             const SizedBox(height: 10),
@@ -373,13 +383,7 @@ class _ChatBubbleState extends State<ChatBubble>
     return s > 0 ? '${m}m ${s}s' : '${m}m';
   }
 
-  String _cleanAssistantText(String text) {
-    return text
-        .replaceAll('<|endoftext|>', '')
-        .replaceAll('<|im_end|>', '')
-        .replaceAll('<|end|>', '')
-        .trim();
-  }
+  String _cleanAssistantText(String text) => cleanAssistantText(text);
 
   Widget _buildGeneratedImageCard(BuildContext context, bool isDark) {
     return Padding(
@@ -463,6 +467,122 @@ class _ChatBubbleState extends State<ChatBubble>
             ),
           ),
         ),
+      ),
+    );
+  }
+}
+
+/// Sumber web yang dipakai model — chip tautan bergaya Gemini.
+class _WebSourcesRow extends StatelessWidget {
+  const _WebSourcesRow({
+    required this.sources,
+    required this.isDark,
+  });
+
+  final List<WebCitation> sources;
+  final bool isDark;
+
+  @override
+  Widget build(BuildContext context) {
+    final muted = Theme.of(context).hintColor;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Padding(
+          padding: const EdgeInsets.only(bottom: 6),
+          child: Row(children: [
+            Icon(Icons.travel_explore_rounded,
+                size: 14, color: muted.withValues(alpha: 0.9)),
+            const SizedBox(width: 5),
+            Text(
+              'Sumber dari web',
+              style: GoogleFonts.inter(
+                  fontSize: 11.5,
+                  color: muted,
+                  fontWeight: FontWeight.w600),
+            ),
+          ]),
+        ),
+        Wrap(
+          spacing: 6,
+          runSpacing: 6,
+          children: [
+            for (var i = 0; i < sources.length; i++)
+              _SourceChip(
+                index: i + 1,
+                source: sources[i],
+                isDark: isDark,
+              ),
+          ],
+        ),
+      ],
+    );
+  }
+}
+
+class _SourceChip extends StatelessWidget {
+  const _SourceChip({
+    required this.index,
+    required this.source,
+    required this.isDark,
+  });
+
+  final int index;
+  final WebCitation source;
+  final bool isDark;
+
+  @override
+  Widget build(BuildContext context) {
+    final primary = Theme.of(context).colorScheme.primary;
+    final border = isDark
+        ? Colors.white.withValues(alpha: 0.14)
+        : Colors.black.withValues(alpha: 0.10);
+    final label = sourceDomain(source.url);
+    return InkWell(
+      onTap: () => openChatLink(context, source.url),
+      borderRadius: BorderRadius.circular(8),
+      child: Container(
+        constraints: BoxConstraints(
+            maxWidth: MediaQuery.of(context).size.width * 0.6),
+        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+        decoration: BoxDecoration(
+          color: isDark
+              ? Colors.white.withValues(alpha: 0.05)
+              : Colors.black.withValues(alpha: 0.025),
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(color: border),
+        ),
+        child: Row(mainAxisSize: MainAxisSize.min, children: [
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
+            decoration: BoxDecoration(
+              color: primary.withValues(alpha: 0.14),
+              borderRadius: BorderRadius.circular(4),
+            ),
+            child: Text(
+              '$index',
+              style: GoogleFonts.inter(
+                  fontSize: 10,
+                  color: primary,
+                  fontWeight: FontWeight.w700),
+            ),
+          ),
+          const SizedBox(width: 6),
+          Flexible(
+            child: Text(
+              label.isEmpty ? source.title : label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: GoogleFonts.inter(
+                fontSize: 11.5,
+                color: Theme.of(context).colorScheme.onSurface
+                    .withValues(alpha: 0.85),
+              ),
+            ),
+          ),
+          const SizedBox(width: 3),
+          Icon(Icons.open_in_new_rounded, size: 11, color: primary),
+        ]),
       ),
     );
   }

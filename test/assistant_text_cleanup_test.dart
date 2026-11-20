@@ -1,0 +1,96 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:privatelm/models/chat_message.dart';
+import 'package:privatelm/utils/assistant_text_cleanup.dart';
+
+void main() {
+  group('Pembersih artefak jawaban AI', () {
+    test('membuang directive websearch berkutip di tengah teks', () {
+      final text = 'Ringkasan.\n[[websearch: "volume air danau"]]\nSelesai.';
+      expect(stripWebSearchDirectives(text), 'Ringkasan.\n\nSelesai.');
+    });
+
+    test('mengambil query websearch dan membuang tanda kutip', () {
+      final text = '</parameter></think>[[websearch: "volume air danau"]]';
+      expect(extractWebSearchQuery(text), 'volume air danau');
+      expect(extractWebSearchQuery('jawaban biasa'), isNull);
+    });
+
+    test('membersihkan sisa tag tool-call dan </think> yatim', () {
+      const text = '<tool_call>{"name":"x"}</tool_call>'
+          '</parameter></think>Jawaban akhir.';
+      final cleaned = cleanAssistantText(text);
+      expect(cleaned, 'Jawaban akhir.');
+      expect(cleaned, isNot(contains('parameter')));
+      expect(cleaned, isNot(contains('tool_call')));
+    });
+
+    test('tidak membuang </think> ketika blok <think> ada (dipisah parser)', () {
+      const text = '<think>berpikir</think>Jawaban.';
+      expect(cleanAssistantText(text), contains('<think>berpikir</think>'));
+    });
+
+    test('membuang directive websearch yang terpotong', () {
+      expect(
+        cleanAssistantText('Jawaban. [[websearch: volume air'),
+        'Jawaban.',
+      );
+    });
+
+    test('kutipan [1] diubah jadi tautan markdown', () {
+      final out = attachCitationLinks(
+        'Volume danau menurut data [1] dan [2].',
+        <String>['https://a.com/x', 'https://b.test/y'],
+      );
+      expect(out, contains('[1](https://a.com/x)'));
+      expect(out, contains('[2](https://b.test/y)'));
+    });
+
+    test('kutipan yang sudah jadi tautan tidak diubah ulang', () {
+      const text = 'Lihat [1](https://a.com/x).';
+      expect(
+        attachCitationLinks(text, const <String>['https://a.com/x']),
+        text,
+      );
+    });
+
+    test('nomor kutipan di luar daftar sumber dibiarkan', () {
+      const text = 'Sumber [9] tidak ada.';
+      expect(
+        attachCitationLinks(text, const <String>['https://a.com']),
+        text,
+      );
+    });
+
+    test('domain sumber dibersihkan dari www.', () {
+      expect(sourceDomain('https://www.example.com/a'), 'example.com');
+    });
+  });
+
+  group('WebCitation di ChatMessage', () {
+    test('roundtrip toMap/fromMap menyimpan sumber web', () {
+      final message = ChatMessage(
+        id: '1',
+        chatId: 'c',
+        role: 'assistant',
+        content: 'Jawaban [1].',
+        webSources: const <WebCitation>[
+          WebCitation(title: 'Contoh', url: 'https://example.com', snippet: 's'),
+        ],
+      );
+      final restored = ChatMessage.fromMap(message.toMap());
+      expect(restored.webSources, hasLength(1));
+      expect(restored.webSources!.single.url, 'https://example.com');
+      expect(restored.webSources!.single.title, 'Contoh');
+    });
+
+    test('pesan lama tanpa sumber tetap null', () {
+      final message = ChatMessage(
+        id: '2',
+        chatId: 'c',
+        role: 'assistant',
+        content: 'Halo',
+      );
+      expect(ChatMessage.fromMap(message.toMap()).webSources, isNull);
+    });
+  });
+}

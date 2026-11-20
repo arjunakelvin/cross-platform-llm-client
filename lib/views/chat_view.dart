@@ -20,6 +20,7 @@ import '../ffi/sd_ffi_bindings.dart'
 import '../services/discord_service.dart';
 import '../widgets/account_info_sheet.dart';
 import '../utils/thought_parser.dart';
+import '../utils/assistant_text_cleanup.dart';
 import '../utils/math_syntax.dart';
 import '../utils/chat_links.dart';
 import '../widgets/math_builder.dart';
@@ -84,11 +85,14 @@ class ChatView extends GetView<ChatController> {
                 itemCount: n + (streaming || searching ? 1 : 0),
                 itemBuilder: (_, i) {
                   if (i == n) {
-                    if (streaming) {
-                      return _streamBubble(context, text, isDark);
-                    }
+                    // Searching didahulukan: saat request kedua (baca sumber)
+                    // berjalan, `streaming` juga true — jangan tampilkan
+                    // "Memproses prompt…" yang menutupi status pencarian.
                     if (searching) {
                       return _searchingWebBubble(context, isDark);
+                    }
+                    if (streaming) {
+                      return _streamBubble(context, text, isDark);
                     }
                   }
                   return ChatBubble(message: controller.messages[i]);
@@ -688,9 +692,21 @@ class ChatView extends GetView<ChatController> {
 
   // ── Searching the web indicator ──
   Widget _searchingWebBubble(BuildContext context, bool isDark) {
+    // Reasoning dari model sudah selesai lebih dulu — tampilkan dulu dan
+    // biarkan user membacanya sebelum indikator pencarian muncul.
+    final thought = splitThoughtTags(
+      cleanAssistantText(controller.streamingResponse.value),
+    ).thought.trimLeft();
     return Padding(
       padding: const EdgeInsets.fromLTRB(20, 10, 20, 4),
-      child: Row(children: [
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      if (thought.isNotEmpty)
+        ThoughtDisclosure(
+          thought: thought,
+          isThinking: false,
+          styleSheet: _thoughtMd(context, isDark),
+        ),
+      Row(children: [
         _SearchingWebIcon(isDark: isDark),
         const SizedBox(width: 10),
         Flexible(
@@ -713,6 +729,7 @@ class ChatView extends GetView<ChatController> {
             ]),
           ),
         ),
+      ]),
       ]),
     );
   }
@@ -1361,14 +1378,11 @@ class ChatView extends GetView<ChatController> {
   }
 
   // ── Helpers ──
-  String _cleanStream(String t) => t
+  String _cleanStream(String t) => cleanAssistantText(t)
       .replaceAll(
           RegExp(r'[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F]'), '')
       .replaceAll(RegExp(r'[\u200B-\u200D\uFEFF]'), '')
-      .replaceAll('\uFFFD', '')
-      .replaceAll('<|endoftext|>', '')
-      .replaceAll('<|im_end|>', '')
-      .replaceAll('<|end|>', '');
+      .replaceAll('\uFFFD', '');
 
   bool _hasPrintable(String t) {
     for (final r in t.runes) {

@@ -1,0 +1,127 @@
+/// Pembersih teks jawaban AI dari artefak internal (web & desktop).
+///
+/// Model kadang menyisipkan format protocol/perfect-call ke jawaban akhir,
+/// misalnya:
+///
+/// - `[[websearch: "volume air danau"]]` — directive pencarian web;
+/// - `, ` — sisa format tool-call model berbasis XML;
+/// - ` ` / ` ` — tag reasoning yang tidak seimbang.
+///
+/// Semua itu TIDAK boleh tampil di bubble chat / PDF / ekspor. Utilitas ini
+/// dipakai sebelum teks disimpan ke [ChatMessage] maupun saat merender
+/// pesan lama yang sudah tersimpan dengan artefak tersebut.
+library;
+
+/// Bersihkan directive web search (bisa di mana saja, boleh berkutip).
+String stripWebSearchDirectives(String text) {
+  var out = text.replaceAll(
+    RegExp(r'\[\[websearch:\s*.*?\s*\]\]',
+        caseSensitive: false, dotAll: true),
+    '',
+  );
+  // Directive yang terpotong (max tokens / streaming) — buang sisanya.
+  out = out.replaceAll(
+    RegExp(r'\[\[websearch:.*$', caseSensitive: false, dotAll: true),
+    '',
+  );
+  return out.trimRight();
+}
+
+/// Ambil query web search pertama dari teks. Mengembalikan `null` bila tidak
+/// ada directive. Tanda kutip di sekitar query dibuang.
+String? extractWebSearchQuery(String text) {
+  final match = RegExp(
+    r'\[\[websearch:\s*(.*?)\s*\]\]',
+    caseSensitive: false,
+    dotAll: true,
+  ).firstMatch(text);
+  if (match == null) return null;
+  var query = (match.group(1) ?? '').trim();
+  if (query.length >= 2) {
+    final first = query.codeUnitAt(0);
+    final last = query.codeUnitAt(query.length - 1);
+    if ((first == 0x22 && last == 0x22) ||
+        (first == 0x27 && last == 0x27)) {
+      query = query.substring(1, query.length - 1).trim();
+    }
+  }
+  return query.isEmpty ? null : query;
+}
+
+/// Buang sisa tag/format internal model dari teks jawaban.
+String cleanAssistantText(String text) {
+  var out = text;
+
+  // Kombinasi paling sering bocor: `</parameter></think>`.
+  out = out.replaceAll(
+    RegExp(r'</\s*parameter\s*>\s*</\s*think\s*>',
+        caseSensitive: false),
+    '',
+  );
+
+  // Blok tool/function call yang tidak sengaja ikut ke jawaban.
+  for (final tag in <String>['tool_call', 'tool_result', 'function_call']) {
+    out = out.replaceAll(
+      RegExp('<$tag[^>]*>.*?</$tag>', caseSensitive: false, dotAll: true),
+      '',
+    );
+    out = out.replaceAll(
+      RegExp(r'</?\s*' + tag + r'\s*>', caseSensitive: false),
+      '',
+    );
+  }
+
+  // Tag XML sisa dari format tool-call (Qwen, Llama, dll).
+  out = out.replaceAll(
+    RegExp(r'</?\s*parameter\s*>', caseSensitive: false),
+    '',
+  );
+
+  // Directive web search — jangan pernah tampil di jawaban akhir.
+  out = stripWebSearchDirectives(out);
+
+  // Tag model lain yang sering menyisa.
+  out = out
+      .replaceAll('<|endoftext|>', '')
+      .replaceAll('<|im_end|>', '')
+      .replaceAll('<|im_start|>', '')
+      .replaceAll('<|end|>', '');
+
+  // `</think>` yatim (tanpa tag pembuka) — buang supaya tidak jadi artefak.
+  if (!RegExp(r'<think', caseSensitive: false).hasMatch(out)) {
+    out = out.replaceAll(
+      RegExp(r'</\s*think\s*>', caseSensitive: false),
+      '',
+    );
+  }
+
+  return out.trimRight();
+}
+
+/// Ubah kutipan `[1]`, `[2]` menjadi tautan markdown ke URL sumber.
+///
+/// Dipakai supaya tiap kalimat yang merujuk sumber bisa diklik (gaya Gemini).
+/// Kutipan yang sudah berbentuk `[1](url)` tidak diubah ulang.
+String attachCitationLinks(String text, List<String> urls) {
+  if (urls.isEmpty) return text;
+  return text.replaceAllMapped(RegExp(r'\[(\d+)\]'), (match) {
+    final raw = match.group(1) ?? '';
+    final index = int.tryParse(raw);
+    if (index == null || index < 1 || index > urls.length) {
+      return match.group(0) ?? '';
+    }
+    final end = match.end;
+    if (end < text.length && text[end] == '(') return match.group(0) ?? '';
+    final url = urls[index - 1].trim();
+    if (url.isEmpty) return match.group(0) ?? '';
+    return '[$index]($url)';
+  });
+}
+
+/// Domain singkat untuk chip sumber (tanpa `www.`).
+String sourceDomain(String url) {
+  final uri = Uri.tryParse(url);
+  var host = uri?.host ?? '';
+  if (host.startsWith('www.')) host = host.substring(4);
+  return host.isEmpty ? url : host;
+}
