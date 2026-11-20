@@ -83,6 +83,15 @@ Future<CommandResult> toolRunShell(
 
 String detectDiagnosticsCommand(String root) => '';
 
+bool isFetchableUrl(String url) => false;
+
+Future<String> toolFetchUrl(
+  String root,
+  String url, {
+  int maxChars = 40000,
+}) async =>
+    'Error: fetch_url hanya tersedia di aplikasi desktop.';
+
 Future<CommandResult> toolGetDiagnostics(
   String root, {
   void Function(String chunk)? onOutput,

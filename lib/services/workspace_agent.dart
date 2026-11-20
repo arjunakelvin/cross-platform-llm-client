@@ -389,6 +389,18 @@ String buildCodeAgentSystemPrompt({
     ..writeln('- If something is genuinely ambiguous, do the most reasonable '
         'thing and state the assumption in one line.')
     ..writeln()
+    ..writeln('## AUTONOMY')
+    ..writeln('- Finish the WHOLE task in this session. Do not stop after the '
+        'first edit: verify, fix what is still broken, then report.')
+    ..writeln('- For work with 3+ steps, call `update_plan` first, then update '
+        'it after each finished step so the user can follow along.')
+    ..writeln('- Verify your own work: after editing Dart run `get_diagnostics` '
+        '(flutter analyze); for other stacks use their linter/test/build.')
+    ..writeln('- When a tool fails, read the error, adapt (different path, '
+        'pattern or command) and retry. Do not give up after one failure.')
+    ..writeln('- Never claim something is done or passing unless the tool '
+        'output proves it.')
+    ..writeln()
     ..writeln('## THINKING')
     ..writeln('- Before answering, reason inside a think block — the same '
         'think tags the app renders as the live reasoning panel. Write that '
@@ -436,7 +448,13 @@ String buildCodeAgentSystemPrompt({
         'approval.')
     ..writeln('- `get_diagnostics` {} — run the project analyzer '
         '(flutter analyze / npm run lint / cargo check / …) and return '
-        'errors so you can fix your own code.');
+        'errors so you can fix your own code.')
+    ..writeln('- `update_plan` {"steps": [{"title": string, "status": '
+        '"pending"|"in_progress"|"done"|"skipped"}]} — publish a step-by-step '
+        'plan and refresh it as you complete each step.')
+    ..writeln('- `fetch_url` {"url": string, "max_chars"?: int} — fetch a '
+        'public http(s) page (docs, changelog, API reference) as readable '
+        'text when you need information that is not in the repo.');
   buffer.writeln(autoRunCommands
       ? '  Commands you request are executed immediately; you get the real '
           'output and exit code. Use this for build/test/analyze.'
@@ -667,3 +685,117 @@ String detectProjectLabel(List<WorkspaceFile> files) {
   if (roots.contains('makefile')) return 'Make';
   return 'Project';
 }
+
+// ── Rencana kerja agent (mirip todo list opencode) ───────────────────────
+
+/// Status satu langkah rencana agent.
+enum AgentPlanStatus { pending, inProgress, done, skipped }
+
+/// Satu langkah rencana kerja agent.
+class AgentPlanStep {
+  const AgentPlanStep({
+    required this.title,
+    this.status = AgentPlanStatus.pending,
+  });
+
+  final String title;
+  final AgentPlanStatus status;
+
+  bool get isDone => status == AgentPlanStatus.done;
+}
+
+/// Terjemahkan status bebas dari model ke [AgentPlanStatus].
+AgentPlanStatus parseAgentPlanStatus(String raw) {
+  switch (raw.trim().toLowerCase()) {
+    case 'done':
+    case 'complete':
+    case 'completed':
+    case 'finished':
+    case 'selesai':
+    case 'x':
+      return AgentPlanStatus.done;
+    case 'in_progress':
+    case 'in-progress':
+    case 'inprogress':
+    case 'active':
+    case 'current':
+    case 'doing':
+    case 'sedang':
+    case 'proses':
+      return AgentPlanStatus.inProgress;
+    case 'skipped':
+    case 'skip':
+    case 'cancelled':
+    case 'canceled':
+    case 'batal':
+      return AgentPlanStatus.skipped;
+    default:
+      return AgentPlanStatus.pending;
+  }
+}
+
+/// Parse argumen `update_plan` dari model.
+List<AgentPlanStep> parseAgentPlanSteps(dynamic raw) {
+  dynamic source = raw;
+  if (source is Map) {
+    source = source['steps'] ?? source['plan'] ?? source['items'] ?? source;
+  }
+  final out = <AgentPlanStep>[];
+  if (source is String) {
+    for (final line in source.split('\n')) {
+      var text = line.trim();
+      if (text.isEmpty) continue;
+      var status = AgentPlanStatus.pending;
+      final checkbox = RegExp(r'^[-*]\s*\[( |x|X)\]\s*(.+)$').firstMatch(text);
+      if (checkbox != null) {
+        status = (checkbox.group(1) ?? '').toLowerCase() == 'x'
+            ? AgentPlanStatus.done
+            : AgentPlanStatus.pending;
+        text = checkbox.group(2) ?? '';
+      } else {
+        text = text.replaceFirst(RegExp(r'^[-*]\s*'), '');
+      }
+      if (text.trim().isEmpty) continue;
+      out.add(AgentPlanStep(title: text.trim(), status: status));
+    }
+  } else if (source is List) {
+    for (final item in source) {
+      if (item is String) {
+        final title = item.trim();
+        if (title.isEmpty) continue;
+        out.add(AgentPlanStep(title: title));
+      } else if (item is Map) {
+        final title = (item['title'] ??
+                item['content'] ??
+                item['step'] ??
+                item['task'] ??
+                item['text'] ??
+                '')
+            .toString()
+            .trim();
+        if (title.isEmpty) continue;
+        out.add(AgentPlanStep(
+          title: title,
+          status: parseAgentPlanStatus((item['status'] ?? '').toString()),
+        ));
+      }
+    }
+  }
+  return out.take(20).toList(growable: false);
+}
+
+const List<String> _planStatusMarks = <String>['[ ]', '[~]', '[x]', '[-]'];
+
+/// Format rencana sebagai teks untuk hasil tool / prompt.
+String formatAgentPlan(List<AgentPlanStep> steps) {
+  final buffer = StringBuffer();
+  for (var i = 0; i < steps.length; i++) {
+    final step = steps[i];
+    final mark = _planStatusMarks[step.status.index];
+    buffer.writeln('$mark ${i + 1}. ${step.title}');
+  }
+  return buffer.toString().trimRight();
+}
+
+
+

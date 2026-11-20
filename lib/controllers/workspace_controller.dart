@@ -70,8 +70,21 @@ class WorkspaceController extends GetxController {
   /// Service eksekutor tool agent untuk workspace yang sedang dibuka.
   AgentToolsService? _agentTools;
 
+  /// Rencana kerja agent (checklist seperti todo list opencode).
+  final agentPlan = <AgentPlanStep>[].obs;
+
   /// Ronde agent saat ini (read → edit → verifikasi → …).
   final agentRound = 0.obs;
+
+  /// Di-set oleh tombol Stop; loop agent berhenti di kesempatan berikutnya.
+  bool _stopRequested = false;
+
+  /// Batas waktu maksimum satu round agent (request ke cloud) sebelum
+  /// dihentikan dengan error agar tidak kebuntuan selamanya.
+  static const Duration _agentRequestTimeout = Duration(minutes: 5);
+
+  /// Batas konteks yang dipertahankan agent (dipadatkan bila melebihi).
+  static const int _agentContextMaxChars = 120000;
 
   /// Izinkan agent menjalankan perintah shell tanpa konfirmasi.
   /// Default mati: perintah hanya diantrikan untuk disetujui user.
@@ -488,6 +501,16 @@ class WorkspaceController extends GetxController {
 
   // ── Agent ─────────────────────────────────────────────────────────────
 
+  /// Hentikan agent yang sedang berjalan (round terakhir, shell, request).
+  void stopAgent() {
+    _stopRequested = true;
+    try {
+      Get.find<CloudService>().cancel();
+    } catch (_) {}
+    _agentTools?.cancelShell();
+    _pushActivity('Dihentikan user');
+  }
+
   Future<void> send() async {
     final text = chatInput.text.trim();
     if (text.isEmpty || isThinking.value) return;
@@ -551,7 +574,7 @@ class WorkspaceController extends GetxController {
   }
 
   /// Jumlah maksimum ronde agent (tool → jawaban → tool → …).
-  static const int _maxAgentRounds = 8;
+  static const int _maxAgentRounds = 40;
 
   /// Kirim instruksi ke model + konteks workspace, lalu jalankan loop agent
   /// gaya opencode: model boleh memanggil tool (read/list/grep/glob/bash),
@@ -582,6 +605,9 @@ class WorkspaceController extends GetxController {
     agentActivity.clear();
     agentRound.value = 0;
     _proposedFiles.clear();
+    _stopRequested = false;
+    agentPlan.clear();
+    agentPlan.addAll(<AgentPlanStep>[]);
     _agentTools = null;
 
     try {
@@ -610,6 +636,9 @@ class WorkspaceController extends GetxController {
       final responses = <String>[];
       var rounds = 0;
       while (rounds < _maxAgentRounds) {
+        if (_stopRequested) {
+          break;
+        }
         rounds++;
         agentRound.value = rounds;
         streamingReply.value = '';
@@ -621,7 +650,15 @@ class WorkspaceController extends GetxController {
               modelOverride: codeModel.value,
               onToken: (token) => streamingReply.value += token,
             )
-            .timeout(const Duration(minutes: 3));
+            .timeout(_agentRequestTimeout);
+
+        if (_stopRequested) {
+          messages.add(WorkspaceMessage(
+            role: 'system',
+            text: 'Agent dihentikan oleh user di antara langkah.',
+          ));
+          break;
+        }
 
         if (response.startsWith('ERROR:')) {
           messages.add(WorkspaceMessage(
@@ -651,6 +688,7 @@ class WorkspaceController extends GetxController {
         final toolOutput = StringBuffer();
         for (final call in calls) {
           toolOutput.writeln(await _runAgentTool(call, workspace));
+          if (_stopRequested) break;
         }
         conversation.add({
           'role': 'user',
@@ -725,7 +763,20 @@ class WorkspaceController extends GetxController {
         history.last['content'] == instruction) {
       history.removeLast();
     }
-    return history;
+    // Konteks: pertahankan isi akhir; buang awal bila melebihi batas.
+    var kept = <Map<String, dynamic>>[];
+    var used = 0;
+    for (var i = history.length - 1; i >= 0; i--) {
+      final message = history[i];
+      final size = (message['content'] as String).length;
+      if (used + size > _agentContextMaxChars && kept.isNotEmpty) {
+        break;
+      }
+      kept.add(message);
+      used += size;
+    }
+    kept = kept.reversed.toList();
+    return kept;
   }
 
   // ── Tool agent ────────────────────────────────────────────────────────
@@ -776,6 +827,10 @@ class WorkspaceController extends GetxController {
         return 'Hapus ${call.str('path')}';
       case 'get_diagnostics':
         return 'Jalankan static analyzer';
+      case 'update_plan':
+        return 'Rencana diperbarui.';
+      case 'fetch_url':
+        return 'Buka URL.';
       default:
         return '';
     }
@@ -960,6 +1015,10 @@ class WorkspaceController extends GetxController {
             isRunningCommand.value = false;
           }
         }
+        case 'update_plan':
+          return await _toolUpdatePlan(call);
+        case 'fetch_url':
+          return await _toolsFor(workspace).execute('fetch_url', call.args);
         default:
           return 'Error: tool "${call.name}" tidak dikenal. Tool yang ada: '
               '${agentToolNames.join(', ')}.';
@@ -1152,6 +1211,30 @@ class WorkspaceController extends GetxController {
     } finally {
       isRunningCommand.value = false;
     }
+  }
+
+  /// Terapkan rencana (checklist) dari tool `update_plan`.
+  Future<String> _toolUpdatePlan(AgentToolCall call) async {
+    final steps = parseAgentPlanSteps(call.args);
+    if (steps.isEmpty) {
+      return 'Error: `update_plan` butuh argumen "steps".';
+    }
+    final current = <AgentPlanStep>[...agentPlan];
+    for (final incoming in steps) {
+      final idx = current.indexWhere((s) => s.title == incoming.title);
+      if (idx < 0) {
+        current.add(incoming);
+      } else {
+        current[idx] = AgentPlanStep(
+          title: current[idx].title,
+          status: incoming.status,
+        );
+      }
+    }
+    agentPlan.clear();
+    agentPlan.addAll(current);
+    final done = current.where((s) => s.isDone).length;
+    return 'Rencana diperbarui: ${current.length} langkah, $done selesai.';
   }
 
   String _toolWrite(AgentToolCall call) {

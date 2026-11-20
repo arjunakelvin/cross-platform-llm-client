@@ -194,6 +194,19 @@ void main() {
       expect(tools.detectDiagnosticsCommand(root.path), contains('flutter analyze'));
     });
 
+    test('fetch_url hanya menerima http/https dengan host', () {
+      expect(tools.isFetchableUrl('https://docs.flutter.dev'), isTrue);
+      expect(tools.isFetchableUrl('http://example.com/a?b=c'), isTrue);
+      expect(tools.isFetchableUrl('file:///etc/passwd'), isFalse);
+      expect(tools.isFetchableUrl('javascript:alert(1)'), isFalse);
+      expect(tools.isFetchableUrl('not a url'), isFalse);
+    });
+
+    test('fetch_url menolak URL tidak valid tanpa jaringan', () async {
+      final result = await tools.toolFetchUrl(root.path, 'file:///etc/passwd');
+      expect(result, contains('Error'));
+    });
+
     test('project Node memakai lint/tsc', () async {
       await File('${root.path}/package.json').writeAsString('{}');
       expect(tools.detectDiagnosticsCommand(root.path), contains('npm run lint'));

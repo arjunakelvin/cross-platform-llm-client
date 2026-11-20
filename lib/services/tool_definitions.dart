@@ -228,6 +228,52 @@ final OpenAiToolDefinition _getDiagnosticsTool = _tool(
   properties: <String, dynamic>{},
 );
 
+final OpenAiToolDefinition _updatePlanTool = _tool(
+  name: 'update_plan',
+  description: 'Publish or refresh the step-by-step plan for the current task '
+      'so the user can follow the agent progress.',
+  properties: <String, dynamic>{
+    'steps': <String, dynamic>{
+      'type': 'array',
+      'description': 'Ordered list of plan steps.',
+      'items': <String, dynamic>{
+        'type': 'object',
+        'properties': <String, dynamic>{
+          'title': <String, dynamic>{
+            'type': 'string',
+            'description': 'Short description of the step.',
+          },
+          'status': <String, dynamic>{
+            'type': 'string',
+            'enum': <String>['pending', 'in_progress', 'done', 'skipped'],
+            'description': 'Current state of the step.',
+          },
+        },
+        'required': <String>['title'],
+        'additionalProperties': false,
+      },
+    },
+  },
+  requiredArgs: <String>['steps'],
+);
+
+final OpenAiToolDefinition _fetchUrlTool = _tool(
+  name: 'fetch_url',
+  description: 'Fetch a public http(s) page such as documentation, a changelog '
+      'or an API reference and return it as readable text.',
+  properties: <String, dynamic>{
+    'url': <String, dynamic>{
+      'type': 'string',
+      'description': 'Full http(s) URL to fetch.',
+    },
+    'max_chars': <String, dynamic>{
+      'type': 'integer',
+      'description': 'Maximum characters to return. Defaults to 40000.',
+    },
+  },
+  requiredArgs: <String>['url'],
+);
+
 final List<OpenAiToolDefinition> codingAgentTools = <OpenAiToolDefinition>[
   _listDirTool,
   _findByNameTool,
@@ -240,6 +286,8 @@ final List<OpenAiToolDefinition> codingAgentTools = <OpenAiToolDefinition>[
   _deleteFileTool,
   _runShellTool,
   _getDiagnosticsTool,
+  _updatePlanTool,
+  _fetchUrlTool,
 ];
 
 const Set<String> codingAgentToolNames = <String>{
@@ -254,6 +302,8 @@ const Set<String> codingAgentToolNames = <String>{
   'delete_file',
   'run_shell',
   'get_diagnostics',
+  'update_plan',
+  'fetch_url',
 };
 
 OpenAiToolDefinition? codingAgentToolByName(String name) {

@@ -140,11 +140,18 @@ class AgentToolsService {
           return await _runShell(args);
         case 'get_diagnostics':
           return await _runDiagnostics();
+        case 'fetch_url':
+          return await impl.toolFetchUrl(
+            root,
+            _str(args, 'url'),
+            maxChars: _intOrNull(args, 'max_chars') ?? 40000,
+          );
         default:
           return 'Error: tool "$name" tidak dikenal. Tool yang tersedia: '
               'list_dir, find_by_name, grep_search, read_file, '
               'view_file_outline, create_file, edit_file, multi_edit_file, '
-              'delete_file, run_shell, get_diagnostics.';
+              'delete_file, run_shell, get_diagnostics, update_plan, '
+              'fetch_url.';
       }
     } catch (error) {
       return 'Error menjalankan $name: $error';
@@ -178,6 +185,8 @@ class AgentToolsService {
         return 'Jalankan: ${_str(args, 'command')}';
       case 'get_diagnostics':
         return 'Jalankan static analyzer';
+      case 'fetch_url':
+        return 'Buka ${_str(args, 'url')}';
       default:
         return '';
     }

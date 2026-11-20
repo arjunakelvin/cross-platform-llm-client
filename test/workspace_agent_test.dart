@@ -246,4 +246,62 @@ b
       expect(tree.contains('lib/b.dart (dipilih user)'), isTrue);
     });
   });
+
+  group('Rencana agent (update_plan)', () {
+    test('parseAgentPlanSteps menerima daftar string', () {
+      final steps = parseAgentPlanSteps(<String>['baca file', 'ubah kode']);
+      expect(steps, hasLength(2));
+      expect(steps.first.title, 'baca file');
+      expect(steps.first.status, AgentPlanStatus.pending);
+    });
+
+    test('parseAgentPlanSteps menerima map berisi steps + status', () {
+      final steps = parseAgentPlanSteps(<String, dynamic>{
+        'steps': <dynamic>[
+          <String, dynamic>{
+            'title': 'baca',
+            'status': 'done',
+          },
+          <String, dynamic>{
+            'title': 'edit',
+            'status': 'in_progress',
+          },
+          <String, dynamic>{
+            'title': 'test',
+            'status': 'pending',
+          },
+        ],
+      });
+      expect(steps, hasLength(3));
+      expect(steps[0].status, AgentPlanStatus.done);
+      expect(steps[1].status, AgentPlanStatus.inProgress);
+      expect(steps[2].status, AgentPlanStatus.pending);
+      expect(steps[0].isDone, isTrue);
+    });
+
+    test('parseAgentPlanSteps menerima teks checklist markdown', () {
+      final steps = parseAgentPlanSteps(
+        '- [x] selesai\n- [ ] belum\n- plain',
+      );
+      expect(steps, hasLength(3));
+      expect(steps[0].status, AgentPlanStatus.done);
+      expect(steps[1].status, AgentPlanStatus.pending);
+      expect(steps[2].title, 'plain');
+    });
+
+    test('formatAgentPlan menampilkan status & nomor urut', () {
+      final steps = parseAgentPlanSteps(<dynamic>[
+        <String, dynamic>{'title': 'baca', 'status': 'done'},
+        <String, dynamic>{'title': 'edit', 'status': 'in_progress'},
+      ]);
+      final text = formatAgentPlan(steps);
+      expect(text, contains('[x] 1. baca'));
+      expect(text, contains('[~] 2. edit'));
+    });
+
+    test('status asing jatuh ke pending', () {
+      expect(parseAgentPlanStatus('membosankan'), AgentPlanStatus.pending);
+      expect(parseAgentPlanStatus('SELESAI'), AgentPlanStatus.done);
+    });
+  });
 }

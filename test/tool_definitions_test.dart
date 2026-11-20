@@ -3,9 +3,9 @@ import 'package:privatelm/services/tool_definitions.dart';
 
 void main() {
   group('Coding agent tool definitions', () {
-    test('terdaftar tepat 11 tool', () {
-      expect(codingAgentTools, hasLength(11));
-      expect(codingAgentToolNames, hasLength(11));
+    test('terdaftar tepat 13 tool (11 utama + update_plan + fetch_url)', () {
+      expect(codingAgentTools, hasLength(13));
+      expect(codingAgentToolNames, hasLength(13));
     });
 
     test('semua tool punya format OpenAI function calling yang valid', () {
@@ -23,7 +23,7 @@ void main() {
 
     test('codingAgentToolPayloads menghasilkan array tools OpenAI', () {
       final payloads = codingAgentToolPayloads();
-      expect(payloads, hasLength(11));
+      expect(payloads, hasLength(13));
       for (final payload in payloads) {
         expect(payload['type'], 'function');
         expect((payload['function'] as Map<String, dynamic>)['name'],
@@ -52,6 +52,8 @@ void main() {
         'delete_file',
         'run_shell',
         'get_diagnostics',
+        'update_plan',
+        'fetch_url',
       ]));
     });
   });

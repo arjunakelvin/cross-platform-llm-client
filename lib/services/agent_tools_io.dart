@@ -672,3 +672,90 @@ Future<CommandResult> toolGetDiagnostics(
     onOutput: onOutput,
   );
 }
+
+// ── fetch_url ─────────────────────────────────────────────────────────────
+
+/// Validasi URL yang boleh diambil agent (hanya http/https publik).
+bool isFetchableUrl(String url) {
+  final uri = Uri.tryParse(url.trim());
+  if (uri == null) return false;
+  if (uri.scheme != 'http' && uri.scheme != 'https') return false;
+  return uri.host.trim().isNotEmpty;
+}
+
+String _htmlToText(String html) {
+  var text = html
+      .replaceAll(
+          RegExp(r'<script[\s\S]*?</script>', caseSensitive: false), ' ')
+      .replaceAll(RegExp(r'<style[\s\S]*?</style>', caseSensitive: false), ' ')
+      .replaceAll(RegExp(r'<!--[\s\S]*?-->'), ' ')
+      .replaceAll(
+          RegExp(r'<(?:br|/p|/div|/li|/h[1-6]|/tr|/table)[^>]*>',
+              caseSensitive: false),
+          '\n')
+      .replaceAll(RegExp(r'<[^>]+>'), ' ');
+  const pairs = <List<String>>[
+    <String>['&nbsp;', ' '],
+    <String>['&amp;', '&'],
+    <String>['&lt;', '<'],
+    <String>['&gt;', '>'],
+    <String>['&quot;', '"'],
+    <String>['&#39;', "'"],
+    <String>['&mdash;', '—'],
+    <String>['&ndash;', '–'],
+    <String>['&hellip;', '…'],
+  ];
+  for (final pair in pairs) {
+    text = text.replaceAll(pair[0], pair[1]);
+  }
+  return text
+      .replaceAll(RegExp(r'[ \t]+'), ' ')
+      .replaceAll(RegExp(r'\n\s*\n+'), '\n\n')
+      .trim();
+}
+
+/// Ambil halaman web publik sebagai teks (untuk dokumentasi / API reference).
+Future<String> toolFetchUrl(
+  String root,
+  String url, {
+  int maxChars = 40000,
+}) async {
+  final target = url.trim();
+  if (!isFetchableUrl(target)) {
+    return 'Error: URL "$target" tidak valid. Hanya http/https yang didukung.';
+  }
+  final client = HttpClient()
+    ..connectionTimeout = const Duration(seconds: 15);
+  try {
+    final request = await client
+        .getUrl(Uri.parse(target))
+        .timeout(const Duration(seconds: 20));
+    request.followRedirects = true;
+    request.headers.set(HttpHeaders.userAgentHeader, 'PiercingBlow-Agent/1.0');
+    final response =
+        await request.close().timeout(const Duration(seconds: 30));
+    final bytes = <int>[];
+    await for (final chunk in response.timeout(const Duration(seconds: 30))) {
+      bytes.addAll(chunk);
+      if (bytes.length >= 400000) break;
+    }
+    var text = utf8.decode(bytes, allowMalformed: true);
+    final contentType = response.headers.contentType?.mimeType ?? '';
+    if (contentType.contains('html') || text.trimLeft().startsWith('<')) {
+      text = _htmlToText(text);
+    }
+    var limit = maxChars <= 0 ? 40000 : maxChars;
+    if (limit < 2000) limit = 2000;
+    if (limit > 120000) limit = 120000;
+    if (text.length > limit) {
+      text = '${text.substring(0, limit)}\n… (dipotong)';
+    }
+    return 'URL: $target (HTTP ${response.statusCode})\n$text';
+  } on TimeoutException {
+    return 'Error: timeout mengambil "$target".';
+  } catch (error) {
+    return 'Error mengambil "$target": $error';
+  } finally {
+    client.close(force: true);
+  }
+}

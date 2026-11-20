@@ -1330,8 +1330,9 @@ class _WorkspaceViewState extends State<WorkspaceView> {
     final thinking = c.isThinking.value;
     final hasEdits = c.pendingEdits.isNotEmpty;
     final hasCommands = c.suggestedCommands.isNotEmpty;
+    final hasPlan = c.agentPlan.isNotEmpty;
     final extraCount =
-        (thinking ? 1 : 0) + (hasEdits ? 1 : 0) + (hasCommands ? 1 : 0);
+        (hasPlan ? 1 : 0) + (thinking ? 1 : 0) + (hasEdits ? 1 : 0) + (hasCommands ? 1 : 0);
     if (messageCount != _lastMessages ||
         c.streamingReply.value.length != _lastStreamLen) {
       final newMessage = messageCount != _lastMessages;
@@ -1346,16 +1347,15 @@ class _WorkspaceViewState extends State<WorkspaceView> {
         if (index >= list.length) return const SizedBox.shrink();
         return _messageBubble(context, list[index]);
       }
-      var slot = index - messageCount;
-      if (thinking) {
-        if (slot == 0) return _streamingBubble(context);
-        slot--;
-      }
-      if (hasEdits) {
-        if (slot == 0) return _pendingEditsCard(context);
-        slot--;
-      }
-      return _suggestedCommandsCard(context);
+      final extras = <Widget>[
+        if (hasPlan) _planCard(context),
+        if (thinking) _streamingBubble(context),
+        if (hasEdits) _pendingEditsCard(context),
+        if (hasCommands) _suggestedCommandsCard(context),
+      ];
+      final slot = index - messageCount;
+      if (slot < 0 || slot >= extras.length) return const SizedBox.shrink();
+      return extras[slot];
     }
     return Container(
       decoration: BoxDecoration(
@@ -1386,6 +1386,12 @@ class _WorkspaceViewState extends State<WorkspaceView> {
                 ],
               ),
             ),
+            if (c.isThinking.value)
+              IconButton(
+                tooltip: 'Hentikan agent',
+                icon: Icon(Icons.stop_circle_rounded, size: 18, color: t.red),
+                onPressed: c.stopAgent,
+              ),
             Obx(() => Tooltip(
                   message: c.autoRunCommands.value
                       ? 'Agent boleh menjalankan perintah build/test otomatis'
@@ -1822,6 +1828,87 @@ class _WorkspaceViewState extends State<WorkspaceView> {
             ]),
           ),
       ]),
+    );
+  }
+
+  Widget _planCard(BuildContext context) {
+    final t = AppTokens.of(context);
+    final plan = <AgentPlanStep>[...c.agentPlan];
+    if (plan.isEmpty) return const SizedBox.shrink();
+    return Container(
+      margin: const EdgeInsets.only(top: 10),
+      padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+      decoration: BoxDecoration(
+        color: t.accent.withValues(alpha: t.isDark ? 0.10 : 0.06),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: t.accent.withValues(alpha: 0.30)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Row(
+            children: [
+              Icon(Icons.checklist_rounded, size: 16, color: t.accent),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text('Rencana agent',
+                    style: t.bodyStrong.copyWith(fontSize: 13)),
+              ),
+              Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                decoration: BoxDecoration(
+                  color: t.accent.withValues(alpha: t.isDark ? 0.20 : 0.12),
+                  borderRadius: BorderRadius.circular(6),
+                ),
+                child: Text('${plan.where((s) => s.isDone).length}/${plan.length} selesai',
+                    style: t.small.copyWith(
+                        fontSize: 10.5, color: t.accent, fontWeight: FontWeight.w700)),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          for (final step in plan) ...[
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 2),
+              child: Row(
+                children: [
+                  Icon(
+                    step.isDone
+                        ? Icons.check_circle_rounded
+                        : (step.status == AgentPlanStatus.inProgress
+                            ? Icons.autorenew_rounded
+                            : Icons.circle_outlined),
+                    size: 14,
+                    color: step.isDone
+                        ? t.green
+                        : (step.status == AgentPlanStatus.inProgress
+                            ? t.accent
+                            : t.faint),
+                  ),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      step.title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: t.small.copyWith(
+                        fontSize: 12,
+                        color: step.isDone ? t.muted : t.text,
+                        fontWeight: step.status == AgentPlanStatus.inProgress
+                            ? FontWeight.w700
+                            : FontWeight.w400,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 2),
+          ],
+        ],
+      ),
     );
   }
 
