@@ -3485,9 +3485,32 @@ async function handleAdmin(request, env, pathname) {
     let completionTokens = 0;
     let credits = 0;
     let errors = 0;
+    const allDays = new Map();
+    const modelTotals = new Map();
     for (const key of listing.keys || []) {
       const data = await getJson(env.PB_KV, key.name, null);
-      const day = data && data.days && data.days[today];
+      if (!data) continue;
+      for (const [dayKey, day] of Object.entries(data.days || {})) {
+        const agg = allDays.get(dayKey) ||
+          { requests: 0, promptTokens: 0, completionTokens: 0, credits: 0, errors: 0 };
+        agg.requests += Number(day.requests) || 0;
+        agg.promptTokens += Number(day.promptTokens) || 0;
+        agg.completionTokens += Number(day.completionTokens) || 0;
+        agg.credits += Number(day.credits) || 0;
+        agg.errors += Number(day.errors) || 0;
+        allDays.set(dayKey, agg);
+      }
+      for (const [modelId, model] of Object.entries(data.models || {})) {
+        const entry = modelTotals.get(modelId) ||
+          { modelId, name: model.name || modelId, requests: 0,
+            promptTokens: 0, completionTokens: 0, credits: 0 };
+        entry.requests += Number(model.requests) || 0;
+        entry.promptTokens += Number(model.promptTokens) || 0;
+        entry.completionTokens += Number(model.completionTokens) || 0;
+        entry.credits += Number(model.credits) || 0;
+        modelTotals.set(modelId, entry);
+      }
+      const day = data.days && data.days[today];
       if (!day) continue;
       requests += Number(day.requests) || 0;
       promptTokens += Number(day.promptTokens) || 0;
@@ -3495,10 +3518,18 @@ async function handleAdmin(request, env, pathname) {
       credits += Number(day.credits) || 0;
       errors += Number(day.errors) || 0;
     }
+    const series = [];
+    for (let i = 6; i >= 0; i--) {
+      const dayKey = usageDayKey(Date.now() - i * 86400000);
+      const agg = allDays.get(dayKey) ||
+        { requests: 0, promptTokens: 0, completionTokens: 0, credits: 0, errors: 0 };
+      series.push({ day: dayKey, ...agg });
+    }
     const orders = await getPlanOrders(env);
-    const income = orders
-      .filter((o) => o.status === 'approved' || o.status === 'success')
-      .reduce((sum, o) => sum + (Number(o.amount) || 0), 0);
+    const approved = orders.filter(
+      (o) => o.status === 'approved' || o.status === 'success');
+    const income = approved.reduce(
+      (sum, o) => sum + (Number(o.amount) || 0), 0);
     const providers = await apiProviderList(env);
     return jsonResponse(request, 200, {
       today,
@@ -3508,6 +3539,14 @@ async function handleAdmin(request, env, pathname) {
       credits,
       errors,
       income,
+      currency: 'IDR',
+      accountCount: (listing.keys || []).length,
+      approvedOrders: approved.length,
+      pendingOrders: orders.filter((o) => o.status === 'pending').length,
+      series,
+      topModels: [...modelTotals.values()]
+        .sort((a, b) => b.requests - a.requests)
+        .slice(0, 6),
       providers: providers.map((p) => ({
         id: p.id,
         name: p.name,
