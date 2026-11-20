@@ -10,6 +10,8 @@ import '../core/constants.dart';
 import '../core/ui.dart';
 import '../models/workspace_models.dart';
 import '../services/cloud_service.dart';
+import '../services/diff_tracker_service.dart';
+import '../services/agent_tools_service.dart';
 import '../services/hive_service.dart';
 import '../services/workspace_agent.dart';
 import '../services/workspace_service.dart';
@@ -57,6 +59,16 @@ class WorkspaceController extends GetxController {
   /// Log aktivitas agent (tool yang sedang/ sudah dijalankan), ditampilkan
   /// live di panel chat supaya user tahu agent benar-benar bekerja.
   final agentActivity = <String>[].obs;
+
+  /// Pelacak perubahan file dari tool agent (Accept / Reject / Undo).
+  final DiffTrackerService diffTracker = DiffTrackerService();
+
+  /// Naik setiap kali status diff berubah, supaya widget yang membaca
+  /// [diffTracker] ikut rebuild (ChangeNotifier bukan observable GetX).
+  final diffTick = 0.obs;
+
+  /// Service eksekutor tool agent untuk workspace yang sedang dibuka.
+  AgentToolsService? _agentTools;
 
   /// Ronde agent saat ini (read → edit → verifikasi → …).
   final agentRound = 0.obs;
@@ -125,6 +137,8 @@ class WorkspaceController extends GetxController {
     editorController.dispose();
     commandInput.dispose();
     chatInput.dispose();
+    _agentTools = null;
+    diffTracker.dispose();
     super.onClose();
   }
 
@@ -237,6 +251,9 @@ class WorkspaceController extends GetxController {
     streamingReply.value = '';
     agentActivity.clear();
     _proposedFiles.clear();
+    _agentTools = null;
+    diffTracker.clear();
+    diffTick.value++;
     fileQuery.value = '';
     commandOutput.value = '';
     lastCommand.value = null;
@@ -565,6 +582,7 @@ class WorkspaceController extends GetxController {
     agentActivity.clear();
     agentRound.value = 0;
     _proposedFiles.clear();
+    _agentTools = null;
 
     try {
       final mentions = extractMentions(instruction);
@@ -723,22 +741,183 @@ class WorkspaceController extends GetxController {
     switch (call.name) {
       case 'read':
         return 'Baca ${call.str('path')}';
+      case 'read_file':
+        return 'Baca ${call.str('path')}';
       case 'list':
         final path = call.str('path');
         return 'Lihat ${path.isEmpty ? 'root project' : path}';
+      case 'list_dir':
+        final dir = call.str('path');
+        return 'Lihat ${dir.isEmpty ? 'root project' : dir}';
       case 'grep':
         return 'Cari "${call.str('pattern')}"';
+      case 'grep_search':
+        return 'Cari "${call.str('query')}"';
+      case 'find_by_name':
+        return 'Cari file "${call.str('pattern')}"';
+      case 'view_file_outline':
+        return 'Outline ${call.str('path')}';
       case 'glob':
         return 'Cocokkan ${call.str('pattern')}';
       case 'bash':
+      case 'run_shell':
         final command = call.str('command');
         return autoRunCommands.value
             ? 'Jalankan: $command'
             : 'Saran perintah: $command';
       case 'write':
         return 'Tulis ${call.str('path')}';
+      case 'create_file':
+        return 'Buat ${call.str('path')}';
+      case 'edit_file':
+      case 'multi_edit_file':
+        return 'Edit ${call.str('path')}';
+      case 'delete_file':
+        return 'Hapus ${call.str('path')}';
+      case 'get_diagnostics':
+        return 'Jalankan static analyzer';
       default:
         return '';
+    }
+  }
+
+  /// Bangun (atau pakai ulang) service eksekutor 11 tool agent.
+  AgentToolsService _toolsFor(String workspace) {
+    final existing = _agentTools;
+    if (existing != null && existing.root == workspace) return existing;
+    final service = AgentToolsService(
+      root: workspace,
+      tracker: diffTracker,
+      autoRunCommands: autoRunCommands.value,
+      approveCommand: _approveAgentCommand,
+      onOutput: (chunk) {
+        if (commandOutput.value.length > 220000) return;
+        commandOutput.value += chunk;
+      },
+      onFileChanged: (path) => _onAgentFileChanged(path),
+    );
+    _agentTools = service;
+    return service;
+  }
+
+  /// Minta persetujuan user sebelum agent menjalankan perintah shell.
+  Future<bool> _approveAgentCommand(String command) async {
+    final risky = AgentToolsService.isRiskyCommand(command);
+    if (autoRunCommands.value && !risky) return true;
+    final result = await Get.dialog<bool>(
+      AlertDialog(
+        title: Text(risky ? 'Perintah berisiko' : 'Agent ingin menjalankan'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text('Perintah ini akan dijalankan di folder project:'),
+            const SizedBox(height: 8),
+            SelectableText(command,
+                style: const TextStyle(
+                    fontFamily: 'monospace', fontSize: 12.5)),
+            if (risky) ...[
+              const SizedBox(height: 10),
+              const Text(
+                'Perintah ini bisa menghapus / merusak file. Periksa dulu '
+                'sebelum mengizinkan.',
+                style: TextStyle(color: Color(0xFFE5484D), fontSize: 12),
+              ),
+            ],
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(Get.context!, rootNavigator: true)
+                .pop(false),
+            child: const Text('Tolak'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(Get.context!, rootNavigator: true)
+                .pop(true),
+            child: const Text('Izinkan'),
+          ),
+        ],
+      ),
+    );
+    return result == true;
+  }
+
+  /// Dipanggil setiap agent mengubah file di disk: refresh daftar file,
+  /// buka tab file tersebut, dan tampilkan diff-nya.
+  Future<void> _onAgentFileChanged(String path) async {
+    diffTick.value++;
+    _proposedFiles.remove(path);
+    await refreshFiles();
+    if (!openTabs.contains(path)) openTabs.add(path);
+    final workspace = root.value;
+    if (workspace == null) return;
+    final abs = _service.absolute(workspace, path);
+    if (await workspaceFileSize(abs) < 0) {
+      // File dihapus agent: kosongkan editor agar diff penghapusan tampil.
+      activePath.value = path;
+      originalContent.value = '';
+      editorController.text = '';
+      isEditorDirty.value = false;
+      editFlashTick.value++;
+      return;
+    }
+    await openFileAt(path, force: true);
+    editFlashTick.value++;
+  }
+
+  /// Hentikan perintah shell yang sedang dijalankan agent.
+  void cancelAgentShell() {
+    _agentTools?.cancelShell();
+    isRunningCommand.value = false;
+  }
+
+  /// Catatan perubahan terbaru untuk [path] (dipakai DiffCodeViewer).
+  FileChangeRecord? changeFor(String path) => diffTracker.changeFor(path);
+
+  /// Terima perubahan agent (file di disk tetap seperti sekarang).
+  void acceptDiff(String id) {
+    final change = diffTracker.changeById(id);
+    diffTracker.acceptChange(id);
+    diffTick.value++;
+    if (change != null) {
+      showToast('Perubahan diterima', change.filePath,
+          tone: ToastTone.success);
+    }
+  }
+
+  /// Tolak perubahan agent: kembalikan file ke isi sebelum diedit, hapus file
+  /// baru, atau buat ulang file yang dihapus.
+  Future<void> rejectDiff(String id) async {
+    final workspace = root.value;
+    final change = diffTracker.changeById(id);
+    if (workspace == null || change == null) return;
+    diffTracker.rejectChange(id);
+    try {
+      final abs = _service.absolute(workspace, change.filePath);
+      if (change.changeType == DiffChangeType.created) {
+        await _service.deletePath(abs);
+        openTabs.remove(change.filePath);
+        openBuffers.remove(change.filePath);
+        if (activePath.value == change.filePath) {
+          activePath.value = null;
+          originalContent.value = '';
+          editorController.text = '';
+          isEditorDirty.value = false;
+        }
+      } else {
+        await _service.writeText(abs, change.originalContent);
+        if (!openTabs.contains(change.filePath)) {
+          openTabs.add(change.filePath);
+        }
+        await openFileAt(change.filePath, force: true);
+      }
+      await refreshFiles();
+      diffTick.value++;
+      showToast('Perubahan dibatalkan', change.filePath,
+          tone: ToastTone.success);
+    } catch (error) {
+      showToast('Gagal mengembalikan file', '$error', tone: ToastTone.error);
     }
   }
 
@@ -759,6 +938,28 @@ class WorkspaceController extends GetxController {
           return await _toolBash(call, workspace);
         case 'write':
           return _toolWrite(call);
+        case 'list_dir':
+        case 'find_by_name':
+        case 'grep_search':
+        case 'read_file':
+        case 'view_file_outline':
+        case 'create_file':
+        case 'edit_file':
+        case 'multi_edit_file':
+        case 'delete_file':
+          return await _toolsFor(workspace).execute(call.name, call.args);
+        case 'run_shell':
+        case 'get_diagnostics': {
+          isRunningCommand.value = true;
+          try {
+            final output =
+                await _toolsFor(workspace).execute(call.name, call.args);
+            await refreshFiles();
+            return output;
+          } finally {
+            isRunningCommand.value = false;
+          }
+        }
         default:
           return 'Error: tool "${call.name}" tidak dikenal. Tool yang ada: '
               '${agentToolNames.join(', ')}.';

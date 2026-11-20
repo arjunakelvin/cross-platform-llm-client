@@ -137,13 +137,13 @@ Jalankan:
       expect(prompt.contains('path=<relative path>'), isTrue);
       expect(prompt.contains('lib/main.dart'), isTrue);
       expect(prompt.contains('flutter analyze'), isTrue);
-      expect(prompt.contains('COMPLETE'), isTrue);
+      expect(prompt.contains('replaces the whole file'), isTrue);
       // Protokol tool harus dijelaskan supaya model tahu cara memakainya.
       expect(prompt.contains('<tool_call>'), isTrue);
-      expect(prompt.contains('`read`'), isTrue);
+      expect(prompt.contains('`read_file`'), isTrue);
       expect(prompt.contains('<edit path='), isTrue);
       // Auto-run mati → prompt melarang mengklaim sudah menjalankan perintah.
-      expect(prompt.contains('queued for the user'), isTrue);
+      expect(prompt.contains('approved by the user'), isTrue);
     });
 
     test('parseAgentToolCalls membaca JSON di dalam <tool_call>', () {

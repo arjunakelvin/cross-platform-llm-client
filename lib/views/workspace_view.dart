@@ -17,6 +17,7 @@ import '../services/workspace_agent.dart';
 import '../utils/chat_links.dart';
 import '../utils/math_syntax.dart';
 import '../utils/thought_parser.dart';
+import '../widgets/diff_code_viewer.dart';
 import '../widgets/math_builder.dart';
 import '../widgets/chat_bubble.dart';
 import '../widgets/thought_disclosure.dart';
@@ -707,6 +708,19 @@ class _WorkspaceViewState extends State<WorkspaceView> {
       else ...[
         _editorTabBar(context),
         _editorHeader(context, path),
+        Obx(() {
+          c.diffTick.value;
+          final change = c.diffTracker.changeFor(path);
+          if (change == null || !change.pending) {
+            return const SizedBox.shrink();
+          }
+          return DiffCodeViewer(
+            change: change,
+            maxHeight: 260,
+            onAccept: () => c.acceptDiff(change.id),
+            onReject: () => c.rejectDiff(change.id),
+          );
+        }),
         Container(height: 0.5, color: t.hairline),
         Obx(() {
           final applying = c.isApplyingEdits.value;
@@ -1259,13 +1273,20 @@ class _WorkspaceViewState extends State<WorkspaceView> {
               ),
             ),
             const SizedBox(width: 6),
-            PillButton(
-              label: 'Jalankan',
-              icon: Icons.play_arrow_rounded,
-              primary: true,
-              onPressed:
-                  c.isRunningCommand.value ? null : () => c.runCommand(),
-            ),
+            if (c.isRunningCommand.value)
+              PillButton(
+                label: 'Stop',
+                icon: Icons.stop_rounded,
+                destructive: true,
+                onPressed: c.cancelAgentShell,
+              )
+            else
+              PillButton(
+                label: 'Jalankan',
+                icon: Icons.play_arrow_rounded,
+                primary: true,
+                onPressed: () => c.runCommand(),
+              ),
           ]),
         ),
         Expanded(

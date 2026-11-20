@@ -74,6 +74,18 @@ const Set<String> agentToolNames = {
   'glob',
   'bash',
   'write',
+  // Agent Tools (file system lengkap, lihat `tool_definitions.dart`).
+  'list_dir',
+  'find_by_name',
+  'grep_search',
+  'read_file',
+  'view_file_outline',
+  'create_file',
+  'edit_file',
+  'multi_edit_file',
+  'delete_file',
+  'run_shell',
+  'get_diagnostics',
 };
 
 /// Satu patch search/replace untuk file yang sudah ada.
@@ -388,29 +400,57 @@ String buildCodeAgentSystemPrompt({
     ..writeln('Call a tool by emitting one JSON object inside <tool_call> tags. '
         'You may emit several calls in one reply; results come back and you '
         'continue. Example:')
-    ..writeln('<tool_call>{"name":"read","path":"lib/main.dart","limit":120}'
-        '</tool_call>')
+    ..writeln('<tool_call>{"name":"read_file","path":"lib/main.dart",'
+        '"start_line":1,"end_line":120}</tool_call>')
     ..writeln()
-    ..writeln('- `read`  {"path": string, "offset"?: int, "limit"?: int} — file '
-        'content with line numbers. Read big files in chunks.')
-    ..writeln('- `list`  {"path"?: string} — files under a folder.')
-    ..writeln('- `grep`  {"pattern": string (regex), "path"?: string, '
-        '"ignoreCase"?: bool} — search file contents.')
-    ..writeln('- `glob`  {"pattern": string} — match file paths, e.g. '
-        '"lib/**/*.dart".')
-    ..writeln('- `bash`  {"command": string} — run a shell command in the '
-        'project root.');
+    ..writeln('Inspect:')
+    ..writeln('- `list_dir` {"path"?: string} — files and folders. Skips .git, '
+        'node_modules, build, .dart_tool, .venv.')
+    ..writeln('- `find_by_name` {"pattern": string, "directory"?: string} — '
+        'find files by name/glob, e.g. "*.dart" / "lib/**/*.dart".')
+    ..writeln('- `grep_search` {"query": string, "is_regex"?: bool, '
+        '"include_pattern"?: string} — text/regex search; returns path, line '
+        'number and the matching line.')
+    ..writeln('- `read_file` {"path": string, "start_line"?: int, '
+        '"end_line"?: int} — content with `[line] | text` prefixes.')
+    ..writeln('- `view_file_outline` {"path": string} — classes, functions and '
+        'methods with their line numbers.')
+    ..writeln()
+    ..writeln('Change files (write straight to disk, tracked by the diff '
+        'panel — the user can Accept or Reject):')
+    ..writeln('- `create_file` {"path": string, "content": string} — new file '
+        'with its parent folders.')
+    ..writeln('- `edit_file` {"path": string, "target_content": string, '
+        '"replacement_content": string} — replace one exact block. Empty '
+        'replacement deletes that block; target must match byte-for-byte.')
+    ..writeln('- `multi_edit_file` {"path": string, "edits": '
+        '[{"target_content": string, "replacement_content": string}]} — '
+        'sequential edits, all-or-nothing.')
+    ..writeln('- `delete_file` {"path": string} — delete a file; the old '
+        'content is kept in the diff panel for undo.')
+    ..writeln()
+    ..writeln('Execute and verify:')
+    ..writeln('- `run_shell` {"command": string, "working_dir"?: string, '
+        '"timeout_seconds"?: int} — streaming stdout/stderr, returns exit '
+        'code. Risky commands (rm, del, sudo, format, mkfs) need user '
+        'approval.')
+    ..writeln('- `get_diagnostics` {} — run the project analyzer '
+        '(flutter analyze / npm run lint / cargo check / …) and return '
+        'errors so you can fix your own code.');
   buffer.writeln(autoRunCommands
       ? '  Commands you request are executed immediately; you get the real '
           'output and exit code. Use this for build/test/analyze.'
-      : '  Commands are queued for the user to approve; you will NOT see the '
-          'output. Never claim you ran something you did not run.');
+      : '  Commands are queued / approved by the user first; if you do NOT '
+          'receive output, never claim you ran something.');
   buffer
     ..writeln()
     ..writeln('## EDITS')
-    ..writeln('To create a file, or rewrite one completely, output the COMPLETE '
-        'new content in one fenced block whose info string is '
-        '`path=<relative path>`. Example:')
+    ..writeln('Prefer `create_file` / `edit_file` / `multi_edit_file` / '
+        '`delete_file`: they write to disk and appear in the diff panel where '
+        'the user accepts or rejects them.')
+    ..writeln('Fallbacks if your provider mangles JSON: a fenced block with '
+        '`path=<relative path>` replaces the whole file, and an `<edit>` tag '
+        'applies a SEARCH/REPLACE patch. Example:')
     ..writeln('```dart path=lib/example.dart')
     ..writeln('// full file content')
     ..writeln('```')
@@ -423,16 +463,16 @@ String buildCodeAgentSystemPrompt({
     ..writeln('replacement lines')
     ..writeln('>>>>>>> REPLACE')
     ..writeln('</edit>')
-    ..writeln('SEARCH must match the file byte-for-byte (copy from `read` '
-        'output, without the line-number prefix). One <edit> tag may contain '
-        'several SEARCH/REPLACE pairs.')
+    ..writeln('SEARCH must match the file byte-for-byte (copy from '
+        '`read_file` output, without the `[line] | ` prefix). One <edit> tag '
+        'may contain several SEARCH/REPLACE pairs.')
     ..writeln('Rules:')
     ..writeln('- Always the full file when you use a `path=` block, never a '
         'partial patch, never "...".')
     ..writeln('- Never rewrite a file you did not change.')
     ..writeln('- Paths are relative to the project root, forward slashes only.')
-    ..writeln('- Edits are staged and applied after the user approves, so do '
-        'not ask for permission in text — just emit them.')
+    ..writeln('- Do not ask for permission in text: write the change with a '
+        'tool, the user reviews it in the diff panel.')
     ..writeln()
     ..writeln('## ANSWER STYLE')
     ..writeln('- Indonesian, terse, no filler and no "Baik, saya akan..." '
