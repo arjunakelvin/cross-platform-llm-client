@@ -520,7 +520,15 @@ class CloudService extends GetxService {
     if (!Get.isRegistered<DashboardConfigService>()) return null;
     for (final model in Get.find<DashboardConfigService>().models) {
       if (model.modelId == publicId) {
-        return model.maxOutput > 0 ? model.maxOutput : null;
+        // Mode Auto: biarkan gateway yang menghitung alokasi aman (thinking +
+        // jawaban). Manual: kirim nilai admin, sudah di-clamp di sini juga.
+        if (model.outputMode != 'manual' || model.maxOutput <= 0) {
+          return null;
+        }
+        const hardCap = 32768;
+        var value = model.maxOutput > hardCap ? hardCap : model.maxOutput;
+        if (model.reasoning && value < 4096) value = 4096;
+        return value;
       }
     }
     return null;
@@ -1474,10 +1482,24 @@ class CloudService extends GetxService {
               ''
           : '';
       if (reasoning.isNotEmpty) {
+        final usage = data['usage'] is Map
+            ? Map<String, dynamic>.from(data['usage'] as Map)
+            : <String, dynamic>{};
+        final used = (usage['completion_tokens'] ?? usage['output_tokens'] ??
+                usage['completionTokens'])
+            ?.toString();
+        final sentMax = response.headers['x-max-tokens'] ??
+            response.headers['X-Max-Tokens'];
+        final detail = <String>[];
+        if (used != null && used.isNotEmpty) detail.add('used_max_tokens=$used');
+        if (sentMax != null && sentMax.isNotEmpty) {
+          detail.add('sent_max_tokens=$sentMax');
+        }
+        final diag = detail.isEmpty ? '' : ' (${detail.join(', ')})';
         return '$_thinkOpen$reasoning$_thinkClose\n\n'
             '⚠️ $providerLabel used all its output '
-            'tokens on thinking. Increase Max Output for this model in the '
-            'admin dashboard (Server Manager / AI provider) and try again.';
+            'tokens on thinking$diag. Increase Max Output for this model in '
+            'the admin dashboard (Server Manager / AI provider) and try again.';
       }
       return 'ERROR: $providerLabel returned an empty response.';
     } catch (_) {

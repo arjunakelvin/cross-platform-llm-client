@@ -31,6 +31,8 @@ class AdminModelInfo {
     this.addedAt,
     this.vendor = 'other',
     this.healthStatus = 'online',
+    this.outputMode = 'auto',
+    this.reasoning = false,
   });
 
   final String modelId;
@@ -76,6 +78,12 @@ class AdminModelInfo {
   /// Status kesehatan model dari backend: `online`, `busy`, atau
   /// `maintenance`. Default `online` untuk data lama yang belum punya field.
   final String healthStatus;
+
+  /// Alokasi output: `auto` (gateway menghitung aman) atau `manual`.
+  final String outputMode;
+
+  /// Model reasoning/thinking butuh minimal 4096 token output.
+  final bool reasoning;
 
   Color get healthColor => switch (healthStatus.toLowerCase()) {
         'busy' || 'degraded' || 'slow' => const Color(0xFFF5A524),
@@ -748,6 +756,10 @@ class DashboardConfigService extends GetxService {
               .toString()
               .trim()
               .toLowerCase(),
+          outputMode: (item['outputMode'] ?? 'auto').toString() == 'manual'
+              ? 'manual'
+              : 'auto',
+          reasoning: item['reasoning'] == true || item['thinking'] == true,
           addedAt: _dateFromMillis(item['createdAt']),
         ));
       }

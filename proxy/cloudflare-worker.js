@@ -1316,6 +1316,8 @@ function cleanProviderModel(raw, index, defaults) {
       Number(source.contextSize ?? defaults.contextSize ?? 0) || 0),
     maxOutput: Math.max(0,
       Number(source.maxOutput ?? defaults.maxOutput ?? 0) || 0),
+    outputMode: String(source.outputMode || OUTPUT_MODE_AUTO),
+    reasoning: source.reasoning === true || source.thinking === true,
     limitsAuto,
     dailyRequestLimit: Math.max(0, Math.floor(
       Number(source.dailyRequestLimit ?? defaults.dailyRequestLimit ?? 0) || 0)),
@@ -1566,6 +1568,8 @@ function apiProviderModelLimits(model) {
   return {
     contextSize: contextSize > 0 ? contextSize : catalog.contextSize,
     maxOutput: maxOutput > 0 ? maxOutput : catalog.maxOutput,
+    outputMode: String((model && model.outputMode) || OUTPUT_MODE_AUTO),
+    reasoning: (model && (model.reasoning || model.thinking)) || false,
   };
 }
 
@@ -3058,6 +3062,8 @@ async function handleAuth(request, env, pathname) {
               : ['free', 'pro', 'vip'],
             contextSize: Number(m.contextSize) || 0,
             maxOutput: Number(m.maxOutput) || 0,
+            outputMode: String(m.outputMode || OUTPUT_MODE_AUTO),
+            reasoning: m.reasoning === true || m.thinking === true,
             pricing: m.pricing || {},
             capabilities: sanitizeCapabilities(m.capabilities),
             // Vendor/perusahaan pembuat model (logo di aplikasi).
@@ -4504,6 +4510,10 @@ async function syncDetectedModels(env, server, detected, daemons = []) {
         (existing ? (Number(existing.contextSize) || 0) : 0),
       maxOutput: Number(item.maxOutput) ||
         (existing ? (Number(existing.maxOutput) || 0) : 0),
+      outputMode: String(
+        item.outputMode || (existing && existing.outputMode) || OUTPUT_MODE_AUTO),
+      reasoning: item.reasoning === true ||
+        (existing && (existing.reasoning || existing.thinking)) || false,
       detected: true,
       active: true,
       // Kapabilitas terdeteksi otomatis dari nama model — admin tidak
@@ -5539,30 +5549,115 @@ function estimatePromptTokens(messages) {
   return chars > 0 ? Math.ceil(chars / 4) + 8 : 0;
 }
 
-/// Hitung `max_tokens` efektif: `min(permintaan, maxOutput, sisa context)`.
-/// Bila prompt sudah melebihi context, kembalikan `error` yang jelas supaya
-/// user tidak melihat kegagalan backend yang membingungkan.
+// ── Alokasi output dinamis (Auto / Manual) ────────────────────────────────
+// Model reasoning memakai sebagian besar output untuk `<think>`. Jika
+// `max_tokens` jatuh ke angka kecil (mis. sisa context 2.628), seluruh budget
+// habis sebelum jawaban akhir. Resolver ini menjamin minimal 4096 token untuk
+// model reasoning selama context bisa dibebaskan dengan memangkas history.
+const OUTPUT_MODE_AUTO = 'auto';
+const OUTPUT_MODE_MANUAL = 'manual';
+const REASONING_MIN_OUTPUT = 4096;
+const AUTO_OUTPUT_HARD_CAP = 16384;
+const MANUAL_OUTPUT_HARD_CAP = 32768;
+const CONTEXT_SAFETY_BUFFER = 256;
+
+function isReasoningModel(modelConfig) {
+  if (!modelConfig) return false;
+  if (modelConfig.reasoning === true || modelConfig.thinking === true) {
+    return true;
+  }
+  const id = String(
+    modelConfig.modelId || modelConfig.backendModelId || modelConfig.name || '',
+  ).toLowerCase();
+  return /r1|reason|think|qwen3|o[134]|deepseek-r|phi-4-reason/.test(id);
+}
+
+function outputModeOf(modelConfig) {
+  const mode = String((modelConfig && modelConfig.outputMode) || '')
+    .trim().toLowerCase();
+  return mode === OUTPUT_MODE_MANUAL ? OUTPUT_MODE_MANUAL : OUTPUT_MODE_AUTO;
+}
+
+/// Buang pesan user/assistant tertua (system tetap dipertahankan) sampai
+/// sisa context cukup untuk [needed] token output.
+function trimMessagesForOutput(messages, contextSize, needed, safety) {
+  if (!Array.isArray(messages) || !(contextSize > 0)) return null;
+  let list = messages.slice();
+  let estimate = estimatePromptTokens(list);
+  let guard = 0;
+  while (contextSize - estimate - safety < needed && guard++ < 200) {
+    // Cari pesan non-system pertama. Simpan system prompt & instruksi terakhir.
+    let idx = -1;
+    for (let i = 0; i < list.length - 1; i++) {
+      if (String(list[i] && list[i].role) !== 'system') { idx = i; break; }
+    }
+    if (idx < 0) return null;
+    // Buang pasangan user+assistance tertua sekaligus bila memungkinkan.
+    const removeCount =
+      (String(list[idx] && list[idx].role) === 'user' &&
+       String(list[idx + 1] && list[idx + 1].role) === 'assistant') ? 2 : 1;
+    list.splice(idx, removeCount);
+    estimate = estimatePromptTokens(list);
+  }
+  return contextSize - estimate - safety >= needed
+    ? { messages: list, promptEstimate: estimate }
+    : null;
+}
+
+/// Hitung `max_tokens` efektif dengan mode Auto/Manual + jaminan reasoning.
 function resolveMaxTokens(body, modelConfig) {
   const contextSize = Number(modelConfig.contextSize) || 0;
   const maxOutput = Number(modelConfig.maxOutput) || 0;
   const requested = Number(body.max_tokens ?? body.max_completion_tokens) || 0;
-  // Tanpa permintaan eksplisit, pakai batas output server (atau 4096).
-  let limit = requested > 0 ? requested : (maxOutput || 4096);
-  if (maxOutput > 0) limit = Math.min(limit, maxOutput);
-  limit = Math.min(limit, GATEWAY_HARD_MAX_TOKENS);
-  const promptEstimate = estimatePromptTokens(body.messages);
-  if (contextSize > 0) {
-    const room = contextSize - promptEstimate - 32;
-    if (room <= 0) {
-      return {
-        error: `Pesan terlalu panjang: perkiraan ${promptEstimate} token, ` +
-          `context model ini ${contextSize} token. Perpendek pesan atau ` +
-          'mulai chat baru.',
-        promptEstimate,
-        contextSize,
-      };
+  const mode = outputModeOf(modelConfig);
+  const reasoning = isReasoningModel(modelConfig);
+  const minOutput = reasoning ? REASONING_MIN_OUTPUT : 1024;
+  const cap = mode === OUTPUT_MODE_MANUAL
+    ? MANUAL_OUTPUT_HARD_CAP
+    : AUTO_OUTPUT_HARD_CAP;
+
+  let limit = mode === OUTPUT_MODE_MANUAL
+    ? (maxOutput > 0 ? maxOutput : (requested || 4096))
+    : Math.max(minOutput, Math.floor(contextSize * 0.8 || minOutput));
+  if (maxOutput > 0 && mode === OUTPUT_MODE_AUTO) {
+    // Config admin tetap dihormati, tapi tidak boleh memaksa angka raksasa.
+    limit = Math.min(limit, Math.max(minOutput, maxOutput));
+  }
+  limit = Math.min(limit, cap, GATEWAY_HARD_MAX_TOKENS);
+
+  let promptEstimate = estimatePromptTokens(body.messages);
+  let room = contextSize > 0
+    ? contextSize - promptEstimate - CONTEXT_SAFETY_BUFFER
+    : Number.MAX_SAFE_INTEGER;
+
+  // Pastikan model reasoning tetap punya ruang output. Pangkas history bila
+  // perlu supaya tidak mengirim max_tokens ~2.628 yang pasti gagal.
+  if (room < Math.min(limit, minOutput) && contextSize > 0) {
+    const trimmed = trimMessagesForOutput(
+      body.messages, contextSize, Math.min(limit, minOutput),
+      CONTEXT_SAFETY_BUFFER);
+    if (trimmed) {
+      body.messages = trimmed.messages;
+      promptEstimate = trimmed.promptEstimate;
+      room = contextSize - promptEstimate - CONTEXT_SAFETY_BUFFER;
     }
-    limit = Math.min(limit, room);
+  }
+
+  if (room <= 0) {
+    return {
+      error: `Pesan terlalu panjang: perkiraan ${promptEstimate} token, ` +
+        `context model ini ${contextSize} token. Perpendek pesan atau ` +
+        'mulai chat baru.',
+      promptEstimate,
+      contextSize,
+    };
+  }
+
+  limit = Math.min(limit, room);
+  // Kalau context sangat sempit, jangan diam-diam mengirim angka di bawah
+  // minimum reasoning — laporkan supaya frontend bisa melakukan compaction.
+  if (reasoning && limit < REASONING_MIN_OUTPUT && room >= REASONING_MIN_OUTPUT) {
+    limit = REASONING_MIN_OUTPUT;
   }
   return {
     maxTokens: Math.max(1, Math.floor(limit)),
@@ -5570,6 +5665,10 @@ function resolveMaxTokens(body, modelConfig) {
     contextSize,
     maxOutput,
     requested,
+    mode,
+    reasoning,
+    minOutput,
+    hardCap: cap,
   };
 }
 
@@ -5998,6 +6097,8 @@ async function handleGateway(request, env, pathname) {
           apiKey: providerConfig.apiKey,
           contextSize: limits.contextSize,
           maxOutput: limits.maxOutput,
+          outputMode: limits.outputMode,
+          reasoning: limits.reasoning,
           pricing: providerModel.pricing || {},
           dailyRequestLimit: Number(providerModel.dailyRequestLimit) ||
             (Number(providerConfig.dailyRequestLimit) || 0),
@@ -6238,6 +6339,17 @@ async function handleGateway(request, env, pathname) {
     // `/props`). Ini satu-satunya penentu ukuran jawaban — aplikasi tidak
     // perlu mengirim `max_tokens` sendiri.
     const tokenLimit = resolveMaxTokens(body, modelConfig);
+    console.log('[gateway] max_tokens resolver', JSON.stringify({
+      model: modelId,
+      mode: tokenLimit.mode,
+      reasoning: tokenLimit.reasoning,
+      requested: tokenLimit.requested,
+      configuredMaxOutput: tokenLimit.maxOutput,
+      contextSize: tokenLimit.contextSize,
+      promptEstimate: tokenLimit.promptEstimate,
+      maxTokens: tokenLimit.maxTokens,
+      error: tokenLimit.error || null,
+    }));
     if (tokenLimit.error) {
       return jsonResponse(request, 413, {
         error: tokenLimit.error,
