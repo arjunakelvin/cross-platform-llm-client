@@ -11,9 +11,7 @@ import 'package:get/get.dart';
 
 /// Selalu sertakan country code: GetX `.tr` melakukan interpolasi
 /// `locale.countryCode`; pada web, `null` menyebabkan `null.toString()` error.
-Locale appLocaleFromCode(String code) => code == 'en'
-    ? const Locale('en', 'US')
-    : const Locale('id', 'ID');
+Locale appLocaleFromCode(String code) => const Locale('en', 'US');
 
 class AppTranslations extends Translations {
   @override

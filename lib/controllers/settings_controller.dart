@@ -6,7 +6,6 @@ import 'package:get/get.dart';
 import 'package:http/http.dart' as http;
 import 'package:package_info_plus/package_info_plus.dart';
 import '../core/constants.dart';
-import '../core/app_translations.dart';
 import '../core/api_origin.dart';
 import '../core/haptics.dart';
 import '../core/ui.dart';
@@ -116,9 +115,6 @@ class SettingsController extends GetxController {
   final imageGenSize = AppConstants.defaultImageGenSize.obs;
   final fontScale = AppConstants.defaultFontScale.obs;
   final hapticsEnabled = true.obs;
-
-  /// Bahasa antarmuka: 'id' atau 'en'.
-  final language = AppConstants.defaultLanguage.obs;
   final appVersion = ''.obs;
 
   // Persistent text controllers for settings fields
@@ -331,11 +327,6 @@ class SettingsController extends GetxController {
             defaultValue: true) ??
         true;
     Haptics.enabled = hapticsEnabled.value;
-    final savedLanguage = _hive.getSetting<String>(AppConstants.keyLanguage) ??
-        AppConstants.defaultLanguage;
-    language.value =
-        (savedLanguage == 'en' || savedLanguage == 'id') ? savedLanguage : 'id';
-    Get.locale = appLocaleFromCode(language.value);
 
     // Sync controllers with loaded values
     openaiKeyController.text = openaiKey.value;
@@ -1618,14 +1609,6 @@ class SettingsController extends GetxController {
     await _hive.setSetting('theme_mode', mode.name);
     Get.changeThemeMode(mode);
     _updateSystemUI();
-  }
-
-  /// Ganti bahasa UI ('id' / 'en') dan simpan preferensinya.
-  Future<void> setLanguage(String code) async {
-    final normalized = (code == 'en') ? 'en' : 'id';
-    language.value = normalized;
-    await _hive.setSetting(AppConstants.keyLanguage, normalized);
-    Get.updateLocale(appLocaleFromCode(normalized));
   }
 
   void _updateSystemUI() {
