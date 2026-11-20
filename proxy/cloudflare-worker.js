@@ -1796,8 +1796,12 @@ async function enrichApiProviderLimits(provider) {
     const catalog = providerModelCatalogLimits(model.modelId);
     const contextSize = providerLimitNumber(
       found.contextSize, catalog.contextSize, model.contextSize);
-    const maxOutput = providerLimitNumber(
-      found.maxOutput, catalog.maxOutput, model.maxOutput);
+    const manual = String(model.outputMode) === OUTPUT_MODE_MANUAL &&
+      Number(model.maxOutput) > 0;
+    const maxOutput = manual
+      ? Number(model.maxOutput)
+      : providerLimitNumber(
+          found.maxOutput, catalog.maxOutput, model.maxOutput);
     return { ...model, contextSize, maxOutput };
   });
   if (provider.models.length) {
@@ -4508,8 +4512,13 @@ async function syncDetectedModels(env, server, detected, daemons = []) {
       // nilai terakhir dipertahankan supaya UI tidak kosong.
       contextSize: Number(item.contextSize) ||
         (existing ? (Number(existing.contextSize) || 0) : 0),
-      maxOutput: Number(item.maxOutput) ||
-        (existing ? (Number(existing.maxOutput) || 0) : 0),
+      // Context selalu mengikuti deteksi /props. Max output manual tidak
+      // pernah ditimpa nilai auto-detect.
+      maxOutput: (existing && String(existing.outputMode) === OUTPUT_MODE_MANUAL
+          && Number(existing.maxOutput) > 0)
+        ? Number(existing.maxOutput)
+        : (Number(item.maxOutput) ||
+          (existing ? (Number(existing.maxOutput) || 0) : 0)),
       outputMode: String(
         item.outputMode || (existing && existing.outputMode) || OUTPUT_MODE_AUTO),
       reasoning: item.reasoning === true ||
@@ -5558,7 +5567,7 @@ const OUTPUT_MODE_AUTO = 'auto';
 const OUTPUT_MODE_MANUAL = 'manual';
 const REASONING_MIN_OUTPUT = 4096;
 const AUTO_OUTPUT_HARD_CAP = 16384;
-const MANUAL_OUTPUT_HARD_CAP = 32768;
+const MANUAL_OUTPUT_HARD_CAP = 1048576;
 const CONTEXT_SAFETY_BUFFER = 256;
 
 function isReasoningModel(modelConfig) {
@@ -5612,8 +5621,10 @@ function resolveMaxTokens(body, modelConfig) {
   const mode = outputModeOf(modelConfig);
   const reasoning = isReasoningModel(modelConfig);
   const minOutput = reasoning ? REASONING_MIN_OUTPUT : 1024;
+  // Manual: batas hanya context yang terdeteksi otomatis (bukan angka
+  // hardcode). Auto: cap aman 16k agar thinking tidak berlarut.
   const cap = mode === OUTPUT_MODE_MANUAL
-    ? MANUAL_OUTPUT_HARD_CAP
+    ? (contextSize > 0 ? contextSize : MANUAL_OUTPUT_HARD_CAP)
     : AUTO_OUTPUT_HARD_CAP;
 
   let limit = mode === OUTPUT_MODE_MANUAL
@@ -5653,12 +5664,23 @@ function resolveMaxTokens(body, modelConfig) {
     };
   }
 
-  limit = Math.min(limit, room);
-  // Kalau context sangat sempit, jangan diam-diam mengirim angka di bawah
-  // minimum reasoning — laporkan supaya frontend bisa melakukan compaction.
-  if (reasoning && limit < REASONING_MIN_OUTPUT && room >= REASONING_MIN_OUTPUT) {
-    limit = REASONING_MIN_OUTPUT;
+  // Jangan pernah mengirim max_tokens di bawah minimum reasoning secara
+  // diam-diam (itulah penyebab angka ~2.628). Kalau history masih menyisakan
+  // ruang terlalu kecil, kembalikan error "context penuh" supaya frontend
+  // melakukan compaction lalu mengirim ulang dengan ruang yang cukup.
+  if (room < minOutput) {
+    return {
+      error: 'Context penuh: sisa ruang output hanya ' + Math.floor(room) +
+        ' token, dibutuhkan minimal ' + minOutput +
+        ' token untuk model ini. Ringkas percakapan lalu coba lagi.',
+      promptEstimate,
+      contextSize,
+      requested,
+      mode,
+      reasoning,
+    };
   }
+  limit = Math.min(limit, room);
   return {
     maxTokens: Math.max(1, Math.floor(limit)),
     promptEstimate,

@@ -525,7 +525,9 @@ class CloudService extends GetxService {
         if (model.outputMode != 'manual' || model.maxOutput <= 0) {
           return null;
         }
-        const hardCap = 32768;
+        // Manual mengikuti nilai admin; batas atasnya context yang
+        // terdeteksi otomatis (bukan konstanta hardcode).
+        final hardCap = model.contextSize > 0 ? model.contextSize : 1048576;
         var value = model.maxOutput > hardCap ? hardCap : model.maxOutput;
         if (model.reasoning && value < 4096) value = 4096;
         return value;
