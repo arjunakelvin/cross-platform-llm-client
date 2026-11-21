@@ -19,6 +19,7 @@ import '../services/device_info_native.dart'
     if (dart.library.html) '../services/device_info_web.dart' as platform_info;
 import '../services/cluster_service.dart';
 import 'cluster_view.dart';
+import 'log_view.dart';
 
 const _tabular = [FontFeature.tabularFigures()];
 
@@ -154,6 +155,12 @@ class SettingsView extends GetView<SettingsController> {
                 value: '${device.totalRamGB.value.toStringAsFixed(1)} GB RAM',
                 builder: (ctx) => AppGroup(children: [_buildDeviceCard(ctx)]),
                 reactive: false,
+              ),
+              AppRow(
+                icon: Icons.article_outlined,
+                title: 'Logs',
+                chevron: true,
+                onTap: () => Get.to(() => const LogView()),
               ),
               AppRow(
                 leading: ClipRRect(

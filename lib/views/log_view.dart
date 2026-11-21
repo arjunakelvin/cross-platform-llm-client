@@ -5,6 +5,13 @@ import '../services/app_log_service.dart';
 
 const _tabular = [FontFeature.tabularFigures()];
 
+bool _hasHiddenMarker(String text) {
+  final lower = text.toLowerCase();
+  return lower.contains('system_deb') ||
+      lower.contains('system-deb') ||
+      lower.contains('system deb');
+}
+
 class LogView extends StatefulWidget {
   const LogView({super.key});
 
@@ -76,7 +83,11 @@ class _LogViewState extends State<LogView> {
         Container(height: 0.5, color: t.hairline),
         Expanded(
           child: Obx(() {
-            final all = _logs.entries;
+            final all = _logs.entries
+                .where((e) =>
+                    !_hasHiddenMarker(e.message) &&
+                    !_hasHiddenMarker(e.details ?? ''))
+                .toList();
             final f = _filter.value;
             final filtered = f == 'ALL'
                 ? all.toList()

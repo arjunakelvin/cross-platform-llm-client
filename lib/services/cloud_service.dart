@@ -336,6 +336,9 @@ class CloudService extends GetxService {
     _cancelled = false;
     final previousModelOverride = _modelOverride;
     _modelOverride = modelOverride;
+    // Model tier FREE (provider gratis) mudah memutus stream saat system
+    // prompt panjang. Pakai versi ringkas agar reasoning sempat selesai.
+    messages = _compactPromptForFreeModels(messages);
     final response = await _sendMessageInternal(
       messages: messages,
       imageBase64: imageBase64,
@@ -559,6 +562,50 @@ class CloudService extends GetxService {
       }
     }
     return null;
+  }
+
+  /// Model dengan tier FREE (bukan hanya model berakhiran `:free`).
+  bool get _isFreeTierModel {
+    if (!Get.isRegistered<DashboardConfigService>()) return false;
+    for (final model in Get.find<DashboardConfigService>().models) {
+      if (model.modelId != _model && model.backendModelId != _model) continue;
+      return model.tierAccess
+          .map((t) => t.trim().toLowerCase())
+          .contains('free');
+    }
+    return false;
+  }
+
+  /// Ringkas system prompt untuk model tier FREE. Footer brand asli (baris
+  /// `---` terakhir sampai akhir) tetap dipertahankan apa adanya.
+  List<Map<String, dynamic>> _compactPromptForFreeModels(
+    List<Map<String, dynamic>> messages,
+  ) {
+    if (!_isFreeTierModel) return messages;
+    var done = false;
+    return messages.map((message) {
+      if (done || message['role'] != 'system') return message;
+      done = true;
+      final original = message['content']?.toString() ?? '';
+      final lines = original.split('\n').map((l) => l.trimRight()).toList();
+      var footerAt = -1;
+      for (var i = lines.length - 1; i >= 0; i--) {
+        if (lines[i].trim() == '---') {
+          footerAt = i;
+          break;
+        }
+      }
+      const core = 'Jawab dalam bahasa Indonesia teknis, langsung ke inti, '
+          'ringkas, tanpa basa-basi. Sebelum menjawab, simulasi eksekusi: '
+          'kode harus kompilabel, aman memori, bebas race/deadlock, memakai '
+          'header standar & RAII. Pertahankan signature fungsi yang ada.';
+      if (footerAt < 0) return {'role': 'system', 'content': core};
+      final footer = lines.sublist(footerAt).join('\n').trim();
+      return {
+        'role': 'system',
+        'content': footer.isEmpty ? core : '$core\n\n$footer',
+      };
+    }).toList();
   }
 
   /// Base URL of the Local AI server (admin-managed from the dashboard).
