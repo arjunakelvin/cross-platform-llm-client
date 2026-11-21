@@ -956,6 +956,13 @@ async function recordAccountUsage(env, account, sample = {}) {
       durationMs: Math.max(0, Math.floor(Number(sample.durationMs) || 0)),
       rpmLimit: Math.max(0, Math.floor(Number(sample.rpmLimit) || 0)),
       rpmUsed: Math.max(0, Math.floor(Number(sample.rpmUsed) || 0)),
+      // Diagnostik stream: terlihat jelas walau request terputus.
+      finishReason: sample.finishReason == null
+        ? null
+        : String(sample.finishReason),
+      sentMaxTokens: Math.max(
+        0, Math.floor(Number(sample.sentMaxTokens) || 0)),
+      partial: sample.partial === true,
     });
     data.events = events.slice(0, ACCOUNT_USAGE_MAX_EVENTS);
     data.updatedAt = at;
@@ -2509,6 +2516,10 @@ function apiProviderModelEntry(provider, model, total) {
     pricing: model.pricing || {},
     dailyRequestLimit: Number(model.dailyRequestLimit) || 0,
     provider: 'external',
+    // Penanda aman (bukan nama provider rahasia) supaya aplikasi bisa
+    // memberi label diagnostik "OpenRouter (...)" yang benar.
+    providerIsOpenRouter: /openrouter\.ai/i.test(
+      String(provider.baseUrl || '')),
     capabilities: sanitizeCapabilities(model.capabilities),
     // Vendor/perusahaan pembuat model (logo di aplikasi).
     vendor: resolveVendor(model.vendor, model),
@@ -6627,6 +6638,9 @@ async function handleGateway(request, env, pathname) {
         async flush(controller) {
           console.log('[gateway] stream result', JSON.stringify({
             provider: providerConfig ? providerConfig.baseUrl : 'local',
+            provider_name: providerConfig
+              ? (providerConfig.name || providerConfig.id || '')
+              : 'Local AI',
             model: modelId,
             sent_max_tokens: tokenLimit.maxTokens,
             finish_reason: finishReason,
@@ -6692,6 +6706,7 @@ async function handleGateway(request, env, pathname) {
             // Jangan gagalkan stream hanya karena pencatatan kuota.
           }
           // Log pemakaian akun untuk chart & riwayat di Settings.
+          const partial = finishReason == null;
           await recordAccountUsage(env, account, {
             modelId,
             modelName: modelConfig.name || modelId,
@@ -6699,7 +6714,13 @@ async function handleGateway(request, env, pathname) {
             completionTokens,
             credits,
             status: upstream.status || 200,
-            ok: true,
+            ok: !partial || contentChars > 0,
+            error: partial && contentChars === 0
+              ? 'stream ended without finish_reason (no answer content)'
+              : undefined,
+            finishReason,
+            sentMaxTokens: tokenLimit.maxTokens,
+            partial,
             mode: requestMode,
             rpmUsed: rpmInfo ? rpmInfo.used : undefined,
             rpmLimit: rpmInfo ? rpmInfo.limit : undefined,

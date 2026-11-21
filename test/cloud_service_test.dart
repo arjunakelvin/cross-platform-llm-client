@@ -98,14 +98,27 @@ void main() {
     expect(await send([]), startsWith('ERROR:'));
   });
 
-  test('a stream that ends without [DONE] is marked as cut off', () async {
+  test('a stream that ends without [DONE] keeps the partial answer', () async {
     respond = (res) async {
       res.write(_chunk('Half an answer'));
       await res.close();
     };
     final result = await send([]);
+    // Jawaban yang sudah diterima tidak boleh ditimpa error fatal.
     expect(result, startsWith('Half an answer'));
-    expect(result, contains('cut off'));
+    expect(result, isNot(contains('⚠️')));
+    expect(result, contains('finish_reason: null'));
+  });
+
+  test('content with finish_reason length is kept with a note', () async {
+    respond = (res) async {
+      res.write(_chunk('Complete thought', finish: 'length'));
+      await res.close();
+    };
+    final result = await send([]);
+    expect(result, startsWith('Complete thought'));
+    expect(result, isNot(contains('⚠️')));
+    expect(result, contains('finish_reason: length'));
   });
 
   test('an empty stream is an ERROR, not a blank reply', () async {

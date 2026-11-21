@@ -26,6 +26,7 @@ class AdminModelInfo {
     this.backendModelId = '',
     this.dailyRequestLimit = 0,
     this.provider = '',
+    this.providerIsOpenRouter = false,
     this.capabilities = const ['text'],
     this.rpmEnabled = true,
     this.addedAt,
@@ -56,6 +57,9 @@ class AdminModelInfo {
 
   /// `external` = provider API luar (base URL + API key di dashboard admin).
   final String provider;
+
+  /// True kalau provider API luar memakai endpoint OpenRouter.
+  final bool providerIsOpenRouter;
 
   /// Apakah model ini memotong RPM akun (diatur admin: toggle RPM).
   /// `false` = model bebas RPM; pemakaiannya dibayar lewat wallet
@@ -742,6 +746,7 @@ class DashboardConfigService extends GetxService {
           backendModelId: (item['backendModelId'] ?? '').toString(),
           dailyRequestLimit: _int(item['dailyRequestLimit']),
           provider: (item['provider'] ?? '').toString(),
+          providerIsOpenRouter: item['providerIsOpenRouter'] == true,
           capabilities: (item['capabilities'] is List)
               ? (item['capabilities'] as List)
                   .map((c) => c.toString().trim().toLowerCase())

@@ -598,10 +598,42 @@ class CloudService extends GetxService {
     }
   }
 
+  /// Provider sebenarnya untuk chat "Local AI". Kalau request dirutekan
+  /// lewat gateway ke provider cloud (OpenRouter, dsb.), jangan tampilkan
+  /// "Local AI" — pakai nama provider/upstream dari dashboard model.
+  String get _localGatewayProviderLabel {
+    if (!_localViaGateway) return 'Local AI';
+    if (Get.isRegistered<DashboardConfigService>()) {
+      for (final model in Get.find<DashboardConfigService>().models) {
+        if (model.modelId != _model) continue;
+        final base = model.serverBaseUrl.toLowerCase();
+        // Vendor model (mis. `recursive`) dipakai sebagai keterangan upstream.
+        final vendor = model.vendor.trim();
+        final vendorLabel = vendor.isEmpty || vendor == 'other'
+            ? ''
+            : '${vendor[0].toUpperCase()}'
+                '${vendor.length > 1 ? vendor.substring(1) : ''}';
+        if (model.providerIsOpenRouter || base.contains('openrouter')) {
+          return vendorLabel.isEmpty
+              ? 'OpenRouter'
+              : 'OpenRouter ($vendorLabel)';
+        }
+        if (model.provider == 'external') {
+          return vendorLabel.isEmpty
+              ? 'Cloud API'
+              : 'Cloud API ($vendorLabel)';
+        }
+        return 'Local AI';
+      }
+    }
+    // Lewat gateway tapi model belum dikenal → request tetap ke Cloud API.
+    return 'Cloud API';
+  }
+
   String get _providerLabel {
     switch (_provider) {
       case 'local':
-        return 'Local AI';
+        return _localGatewayProviderLabel;
       case 'nvidia':
         return 'NVIDIA NIM';
       case 'openrouter':
@@ -1553,9 +1585,16 @@ class CloudService extends GetxService {
       'model': modelOverride ?? _model,
       'messages': _buildOpenAICompatibleMessages(messages, imageBase64),
       'temperature': temperature ?? AppConstants.defaultTemperature,
-      'max_tokens': maxTokens ?? AppConstants.defaultMaxTokens,
       'stream': true,
     };
+    // Mode Auto lewat gateway: jangan kirim max_tokens supaya gateway yang
+    // menghitung alokasi aman (thinking + jawaban). Manual tetap dikirim.
+    // Provider langsung (bukan gateway) tetap memakai default aplikasi.
+    if (maxTokens != null) {
+      streamBody['max_tokens'] = maxTokens;
+    } else if (!(_provider == 'local' && _localViaGateway)) {
+      streamBody['max_tokens'] = AppConstants.defaultMaxTokens;
+    }
     if (_mediaModalities != null) streamBody['modalities'] = _mediaModalities;
     request.body = jsonEncode(streamBody);
 
@@ -1576,6 +1615,8 @@ class CloudService extends GetxService {
       final reasoningBuffer = StringBuffer();
       var inReasoning = false;
       var hasContent = false;
+      // Panjang teks jawaban akhir (tanpa thinking) untuk diagnostik.
+      var contentChars = 0;
       // Gateways sometimes answer a stream request with a plain JSON error
       // (no `data:` lines). Keep it so we can explain the failure.
       final nonSseBody = StringBuffer();
@@ -1748,6 +1789,7 @@ class CloudService extends GetxService {
                 onToken('$_thinkClose\n\n');
               }
               hasContent = true;
+              contentChars += (part['text'] as String).length;
               buffer.write(part['text'] as String);
               onToken(part['text'] as String);
               continue;
@@ -1804,6 +1846,7 @@ class CloudService extends GetxService {
             onToken('$_thinkClose\n\n');
           }
           hasContent = true;
+          contentChars += token.length;
           buffer.write(token);
           onToken(token);
         }
@@ -1822,7 +1865,11 @@ class CloudService extends GetxService {
         return '[IMAGE_BASE64]${generatedImages.first}';
       }
 
-      if (inReasoning) buffer.write('$_thinkClose\n\n');
+      if (inReasoning) {
+        inReasoning = false;
+        buffer.write('$_thinkClose\n\n');
+        onToken('$_thinkClose\n\n');
+      }
       final text = buffer.toString();
       if (streamError != null) {
         return text.isEmpty
@@ -1842,18 +1889,22 @@ class CloudService extends GetxService {
         }
         return 'ERROR: $providerLabel returned an empty response.';
       }
+      // Diagnostik selalu dicatat (bukan hanya saat gagal) supaya provider,
+      // finish_reason, dan alokasi token bisa ditelusuri dari log.
+      final sentMax = response.headers['x-max-tokens'] ??
+          response.headers['X-Max-Tokens'];
+      final reason = finishReason ?? (finished ? 'stop' : 'null');
+      // ignore: avoid_print
+      print('[stream-diag] provider=$providerLabel model=$_model '
+          'sent_max_tokens=$sentMax finish_reason=$reason '
+          'reasoning_chars=${reasoningBuffer.length} '
+          'content_chars=$contentChars raw_last_chunk=$lastChunk');
+
       if (!hasContent && reasoningBuffer.isNotEmpty) {
-        final sentMax = response.headers['x-max-tokens'] ??
-            response.headers['X-Max-Tokens'];
-        final reason = finishReason ?? (finished ? 'stop' : 'null');
-        // ignore: avoid_print
-        print('[stream-diag] provider=$providerLabel model=$_model '
-            'sent_max_tokens=$sentMax finish_reason=$reason '
-            'reasoning_chars=${reasoningBuffer.length} '
-            'content_chars=${buffer.length} raw_last_chunk=$lastChunk');
         if (reason == 'length') {
           return '$text\n\n⚠️ $providerLabel reached its output token limit '
-              'while thinking (sent_max_tokens=$sentMax). Increase Max Output '
+              'while thinking (model: $_model, finish_reason: length, '
+              'sent_max_tokens: ${sentMax ?? 'auto'}). Increase Max Output '
               'for this model in the admin dashboard (Server Manager / AI '
               'provider) and try again.';
         }
@@ -1883,14 +1934,27 @@ class CloudService extends GetxService {
             }
           } catch (_) {}
         }
+        // Benar-benar tidak ada teks jawaban akhir yang masuk.
         return '$text\n\n⚠️ $providerLabel stream stopped before the final '
-            'answer was produced (finish_reason: $reason, '
-            'sent_max_tokens=$sentMax). Check the provider status or try '
-            'again.';
+            'answer was produced (model: $_model, finish_reason: $reason, '
+            'sent_max_tokens: ${sentMax ?? 'auto'}, '
+            'reasoning_chars: ${reasoningBuffer.length}). '
+            'Check the provider status or try again.';
+      }
+      // Jawaban sudah diterima: simpan/tampilkan apa adanya. Upstream gratis
+      // kadang menutup stream tanpa `finish_reason: stop`; itu bukan alasan
+      // membuang jawaban yang sudah lengkap.
+      if (hasContent) {
+        if (reason != 'stop') {
+          return '$text\n\n---\n_Stream closed by the provider before a '
+              'finish status (`finish_reason: $reason`). The answer above '
+              'was received and kept._';
+        }
+        return text;
       }
       if (!finished) {
         return '$text\n\n⚠️ The response was cut off before it finished '
-            '(finish_reason: ${finishReason ?? 'null'}).';
+            '(finish_reason: $reason).';
       }
       return text;
     } finally {
