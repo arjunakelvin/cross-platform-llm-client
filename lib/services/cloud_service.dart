@@ -1945,7 +1945,9 @@ class CloudService extends GetxService {
           maxTokens: maxTokens,
           onToken: (_) {},
           onQueue: onQueue,
-          extraHeaders: extraHeaders,
+          // Tandai retry supaya limiter IP gateway tidak memblokir percobaan
+          // ulang ini (RPM akun tetap dihitung normal).
+          extraHeaders: {...extraHeaders, 'X-PB-Retry': '1'},
           modelOverride: modelOverride,
           authOverride: authOverride,
           allowNonStreamFallback: allowNonStreamFallback,

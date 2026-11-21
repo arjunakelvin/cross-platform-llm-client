@@ -85,6 +85,11 @@ function tierRank(value) {
 /// Rate limiter per IP (anti-abuse/DDoS), terpisah dari RPM per akun.
 /// Menggunakan KV dengan TTL 2 menit, jadi tidak perlu Redis/Durable Object.
 async function ipRateLimitAllowed(env, request, account, config) {
+  // Retry otomatis aplikasi (stream putus) memakai header ini. Jangan biarkan
+  // retry gugur karena limiter IP — akun sudah terautentikasi & RPM tetap jalan.
+  if (String(request.headers.get('x-pb-retry') || '').toLowerCase() === '1') {
+    return true;
+  }
   const forwarded = request.headers.get('x-forwarded-for') || '';
   const rawIp = request.headers.get('cf-connecting-ip') ||
     forwarded.split(',')[0]?.trim() || '';
@@ -5709,15 +5714,18 @@ function resolveMaxTokens(body, modelConfig) {
   // context 262.144).
   const openRouter = modelConfig && modelConfig.isOpenRouter === true;
   const freeModel = isFreeModel(modelConfig);
-  const cap = mode === OUTPUT_MODE_MANUAL
+  const baseCap = mode === OUTPUT_MODE_MANUAL
     ? (openRouter
         ? OPENROUTER_SAFE_MANUAL_CAP
         : (contextSize > 0 ? contextSize : MANUAL_OUTPUT_HARD_CAP))
     : (openRouter
-        ? (freeModel
-            ? Math.min(OPENROUTER_SAFE_AUTO_CAP, FREE_OUTPUT_AUTO_CAP)
-            : OPENROUTER_SAFE_AUTO_CAP)
+        ? OPENROUTER_SAFE_AUTO_CAP
         : AUTO_OUTPUT_HARD_CAP);
+  // Model :free tetap dibatasi 8.192 walau admin menyetel Manual lebih tinggi:
+  // budget reasoning berlebih di node gratis adalah penyebab stream drop.
+  const cap = freeModel
+    ? Math.min(baseCap, FREE_OUTPUT_AUTO_CAP)
+    : baseCap;
 
   let limit = mode === OUTPUT_MODE_MANUAL
     ? (maxOutput > 0 ? maxOutput : (requested || 4096))
