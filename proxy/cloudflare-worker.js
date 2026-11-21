@@ -967,6 +967,34 @@ async function recordAccountUsage(env, account, sample = {}) {
     data.events = events.slice(0, ACCOUNT_USAGE_MAX_EVENTS);
     data.updatedAt = at;
     await env.PB_KV.put(key, JSON.stringify(data));
+
+    // Request GAGAL juga harus terlihat di dashboard admin. Request sukses
+    // sudah dicatat `chargeUsage` — jangan duplikat di sini.
+    if (!ok) {
+      try {
+        const logs = await getJson(env.PB_KV, 'usage_logs', []);
+        logs.push({
+          accountId: String(account.id),
+          accountName: String(account.name || ''),
+          modelId,
+          modelName,
+          tokens: 0,
+          credits: 0,
+          mode: String(sample.mode || ''),
+          status: Number(sample.status) || 500,
+          ok: false,
+          error,
+          finishReason: sample.finishReason == null
+            ? null : String(sample.finishReason),
+          sentMaxTokens: Math.max(
+            0, Math.floor(Number(sample.sentMaxTokens) || 0)),
+          partial: sample.partial === true,
+          timestamp: at,
+        });
+        if (logs.length > 200) logs.splice(0, logs.length - 200);
+        await env.PB_KV.put('usage_logs', JSON.stringify(logs));
+      } catch (_) {}
+    }
   } catch (_) {
     // Log tidak boleh menggagalkan request.
   }
@@ -5405,6 +5433,8 @@ async function recordIncompleteUsage(env, account, info) {
       credits: 0,
       mode: String(info.mode || 'token'),
       status: 'incomplete',
+      ok: false,
+      partial: true,
       error: String(info.error || 'stream ended without finish_reason'),
       finishReason: info.finishReason == null ? null : String(info.finishReason),
       sentMaxTokens: Number(info.sentMaxTokens) || 0,

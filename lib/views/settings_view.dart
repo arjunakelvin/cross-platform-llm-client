@@ -22,6 +22,20 @@ import 'cluster_view.dart';
 
 const _tabular = [FontFeature.tabularFigures()];
 
+/// Sembunyikan baris log internal (`system_deb`, dll.) dari log pengguna.
+/// Request sukses maupun gagal tetap tampil — hanya baris sistem yang buang.
+bool _isVisibleUserLog(dynamic event) {
+  final text = [
+    event?.modelName,
+    event?.modelId,
+    event?.error,
+    event?.mode,
+  ].map((v) => v?.toString() ?? '').join(' ').toLowerCase();
+  return !text.contains('system_deb') &&
+      !text.contains('system-deb') &&
+      !text.contains('system deb');
+}
+
 class SettingsView extends GetView<SettingsController> {
   const SettingsView({super.key});
 
@@ -917,7 +931,8 @@ class SettingsView extends GetView<SettingsController> {
                   )
                 ]
               : [
-                  for (final event in stats.events.take(30))
+                  for (final event
+                      in stats.events.where(_isVisibleUserLog).take(30))
                     AppRow(
                       icon: event.ok
                           ? Icons.check_circle_outline_rounded
