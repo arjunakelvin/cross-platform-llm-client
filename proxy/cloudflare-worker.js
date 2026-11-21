@@ -5671,6 +5671,7 @@ const MANUAL_OUTPUT_HARD_CAP = 1048576;
 const CONTEXT_SAFETY_BUFFER = 512;
 const OPENROUTER_SAFE_AUTO_CAP = 16384;
 const OPENROUTER_SAFE_MANUAL_CAP = 32768;
+const FREE_OUTPUT_RETRY_CAP = 32768;
 // Model `:free` di OpenRouter memakai node gratis yang mudah memutus stream
 // saat reasoning panjang → batasi output auto agar thinking tidak berlarut.
 const FREE_OUTPUT_AUTO_CAP = 8192;
@@ -5730,7 +5731,7 @@ function trimMessagesForOutput(messages, contextSize, needed, safety) {
 }
 
 /// Hitung `max_tokens` efektif dengan mode Auto/Manual + jaminan reasoning.
-function resolveMaxTokens(body, modelConfig) {
+function resolveMaxTokens(body, modelConfig, boost = false) {
   const contextSize = Number(modelConfig.contextSize) || 0;
   const maxOutput = Number(modelConfig.maxOutput) || 0;
   const requested = Number(body.max_tokens ?? body.max_completion_tokens) || 0;
@@ -5754,13 +5755,15 @@ function resolveMaxTokens(body, modelConfig) {
   // Model :free tetap dibatasi 8.192 walau admin menyetel Manual lebih tinggi:
   // budget reasoning berlebih di node gratis adalah penyebab stream drop.
   const cap = freeModel
-    ? Math.min(baseCap, FREE_OUTPUT_AUTO_CAP)
+    ? (boost
+        ? Math.max(baseCap, FREE_OUTPUT_RETRY_CAP)
+        : Math.min(baseCap, FREE_OUTPUT_AUTO_CAP))
     : baseCap;
 
   let limit = mode === OUTPUT_MODE_MANUAL
     ? (maxOutput > 0 ? maxOutput : (requested || 4096))
     : Math.max(minOutput, Math.floor(contextSize * 0.8 || minOutput));
-  if (maxOutput > 0 && mode === OUTPUT_MODE_AUTO) {
+  if (maxOutput > 0 && mode === OUTPUT_MODE_AUTO && !boost) {
     // Config admin tetap dihormati, tapi tidak boleh memaksa angka raksasa.
     limit = Math.min(limit, Math.max(minOutput, maxOutput));
   }
@@ -6521,7 +6524,9 @@ async function handleGateway(request, env, pathname) {
     // Batasi output sesuai context & max output model (hasil auto-detect
     // `/props`). Ini satu-satunya penentu ukuran jawaban — aplikasi tidak
     // perlu mengirim `max_tokens` sendiri.
-    const tokenLimit = resolveMaxTokens(body, modelConfig);
+    const tokenLimit = resolveMaxTokens(
+      body, modelConfig,
+      String(request.headers.get('x-pb-boost') || '').toLowerCase() === '1');
     console.log('[gateway] max_tokens resolver', JSON.stringify({
       model: modelId,
       mode: tokenLimit.mode,
@@ -6533,6 +6538,7 @@ async function handleGateway(request, env, pathname) {
       maxTokens: tokenLimit.maxTokens,
       hardCap: tokenLimit.hardCap,
       freeModel: tokenLimit.freeModel === true,
+      boosted: String(request.headers.get('x-pb-boost') || '').toLowerCase() === '1',
       error: tokenLimit.error || null,
     }));
     if (tokenLimit.error) {
@@ -6608,25 +6614,36 @@ async function handleGateway(request, env, pathname) {
           headers = apiProviderHeaders(
             providerConfig, providerTarget.mode, providerModel, keyPool[attempt]);
         }
+        // Timeout HANYA sampai header diterima. Setelah itu timer dimatikan
+        // supaya stream reasoning panjang tidak dipotong gateway ~15 detik
+        // (penyebab finish_reason: null walaupun provider aslinya lancar).
+        const connectController = new AbortController();
+        const connectTimer = setTimeout(() => connectController.abort(), 15000);
         try {
+          const signal = typeof AbortSignal.any === 'function'
+            ? AbortSignal.any([request.signal, connectController.signal])
+            : connectController.signal;
           upstream = await fetch(targetUrl, {
             method: 'POST',
             headers,
             body: JSON.stringify(upstreamBody),
-            signal: AbortSignal.timeout(15000),
+            signal,
           });
-          if (upstream.ok ||
-              !isRetryableUpstreamStatus(upstream.status) ||
-              attempt === keyPool.length - 1) {
-            break;
-          }
-          // Key ini kena rate limit / error sementara — coba key berikutnya.
-          await upstream.text().catch(() => '');
         } catch (error) {
+          clearTimeout(connectTimer);
           if (attempt === keyPool.length - 1) throw error;
-          // Timeout atau network error pada key ini → lanjut ke cadangan.
+          // Timeout/network error pada key ini → lanjut ke cadangan.
           await new Promise((resolve) => setTimeout(resolve, 60));
+          continue;
         }
+        clearTimeout(connectTimer);
+        if (upstream.ok ||
+            !isRetryableUpstreamStatus(upstream.status) ||
+            attempt === keyPool.length - 1) {
+          break;
+        }
+        // Key ini kena rate limit / error sementara — coba key berikutnya.
+        await upstream.text().catch(() => '');
       }
     } catch (error) {
       const message = `Tidak bisa menghubungi backend model ` +

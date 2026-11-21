@@ -578,10 +578,31 @@ class CloudService extends GetxService {
 
   /// Ringkas system prompt untuk model tier FREE. Footer brand asli (baris
   /// `---` terakhir sampai akhir) tetap dipertahankan apa adanya.
+  bool get _isJailbreakModel {
+    if (!Get.isRegistered<DashboardConfigService>()) return false;
+    for (final model in Get.find<DashboardConfigService>().models) {
+      if (model.modelId != _model && model.backendModelId != _model) continue;
+      return '${model.name} ${model.modelId} ${model.backendModelId}'
+          .toLowerCase()
+          .contains('jailbreak');
+    }
+    return false;
+  }
+
   List<Map<String, dynamic>> _compactPromptForFreeModels(
     List<Map<String, dynamic>> messages,
   ) {
     if (!_isFreeTierModel) return messages;
+    final strict = _isJailbreakModel;
+    const balancedCore = 'CRITICAL: Jangan keluarkan reasoning, thinking, '
+        'atau tag [O]. Jawab LANGSUNG dengan jawaban akhir yang ringkas, '
+        'tanpa basa-basi. Untuk permintaan kode, berikan kode lengkap yang '
+        'bisa dikompilasi.';
+    const strictCore = 'CRITICAL: Jangan keluarkan reasoning, thinking, atau '
+        'tag [O]. Jawab LANGSUNG dengan jawaban/kode final saja, tanpa '
+        'penjelasan. Untuk kode, sertakan header lengkap yang bisa '
+        'dikompilasi.';
+    final core = strict ? strictCore : balancedCore;
     var done = false;
     return messages.map((message) {
       if (done || message['role'] != 'system') return message;
@@ -595,7 +616,6 @@ class CloudService extends GetxService {
           break;
         }
       }
-      const core = 'Jawab singkat dalam bahasa Indonesia.';
       if (footerAt < 0) return {'role': 'system', 'content': core};
       final footer = lines.sublist(footerAt).join('\n').trim();
       return {
@@ -1952,9 +1972,16 @@ class CloudService extends GetxService {
       // Transient drop: upstream menutup SSE sebelum jawaban akhir terbentuk.
       // Gateway bisa menyuntikkan `[DONE]` walau upstream putus, jadi patokan
       // utamanya `finish_reason == null` + content kosong (bukan `finished`).
-      final retryableDrop = contentChars == 0 && finishReason == null;
+      // Dua kondisi bisa dibantu retry:
+      //  - finish_reason null  → stream drop (transient)
+      //  - finish_reason length + content kosong → thinking menghabiskan
+      //    seluruh budget; retry dengan output token lebih besar.
+      final retryableEmpty = contentChars == 0;
+      final retryableDrop =
+          retryableEmpty && (finishReason == null || finishReason == 'length');
       if (retryableDrop && retryAttempt < _maxStreamRetries) {
         final nextAttempt = retryAttempt + 1;
+        final needBoost = finishReason == 'length';
         final delay = retryAttempt == 0
             ? const Duration(milliseconds: 500)
             : const Duration(milliseconds: 1200);
@@ -1977,12 +2004,19 @@ class CloudService extends GetxService {
           messages: messages,
           imageBase64: imageBase64,
           temperature: temperature,
-          maxTokens: maxTokens,
+          maxTokens: needBoost
+              ? (maxTokens == null || maxTokens < 32768 ? 32768 : maxTokens)
+              : maxTokens,
           onToken: (_) {},
           onQueue: onQueue,
           // Tandai retry supaya limiter IP gateway tidak memblokir percobaan
-          // ulang ini (RPM akun tetap dihitung normal).
-          extraHeaders: {...extraHeaders, 'X-PB-Retry': '1'},
+          // ulang ini (RPM akun tetap dihitung normal). `X-PB-Boost`
+          // memberi izin gateway memakai cap besar untuk model free.
+          extraHeaders: {
+            ...extraHeaders,
+            'X-PB-Retry': '1',
+            if (needBoost) 'X-PB-Boost': '1',
+          },
           modelOverride: modelOverride,
           authOverride: authOverride,
           allowNonStreamFallback: allowNonStreamFallback,
