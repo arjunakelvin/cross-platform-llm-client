@@ -785,6 +785,17 @@ class ModelView extends GetView<ModelController> {
     });
   }
 
+  /// Label max output: Auto tidak menyamakan angka dengan context model.
+  static String maxOutputLabel(dynamic model) {
+    final mode = (model.outputMode ?? 'auto').toString();
+    final max = (model.maxOutput ?? 0) as int;
+    final context = (model.contextSize ?? 0) as int;
+    if (mode != 'manual' || max <= 0 || (context > 0 && max >= context)) {
+      return 'Max output Auto (up to 16,384)';
+    }
+    return 'Max output ${_fmtThousands(max)}';
+  }
+
   /// Label kemampuan deteksi otomatis (metadata provider → dashboard → nama).
   static String capabilityLabel(String cap) => switch (cap) {
         'text' => 'Teks',
@@ -878,7 +889,7 @@ class ModelView extends GetView<ModelController> {
     // harga input/output (per request atau per 1M token).
     final specs = [
       if (model.contextSize > 0) 'Context ${_fmtThousands(model.contextSize)}',
-      if (model.maxOutput > 0) 'Max output ${_fmtThousands(model.maxOutput)}',
+      maxOutputLabel(model),
     ].join(' · ');
 
     // Sisa RPM per model (kalau sudah login). Jatah sama untuk semua model;
@@ -1351,9 +1362,7 @@ class ModelView extends GetView<ModelController> {
               if (model.contextSize > 0)
                 _modelDetailRow(
                     ctx, 'Context', _fmtThousands(model.contextSize)),
-              if (model.maxOutput > 0)
-                _modelDetailRow(
-                    ctx, 'Max output', _fmtThousands(model.maxOutput)),
+              _modelDetailRow(ctx, 'Max output', maxOutputLabel(model)),
               _modelDetailRow(ctx, 'Harga input', model.inputPriceLabel),
               _modelDetailRow(ctx, 'Harga output', model.outputPriceLabel),
               _modelDetailRow(

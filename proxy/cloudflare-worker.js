@@ -5568,7 +5568,8 @@ const OUTPUT_MODE_MANUAL = 'manual';
 const REASONING_MIN_OUTPUT = 4096;
 const AUTO_OUTPUT_HARD_CAP = 16384;
 const MANUAL_OUTPUT_HARD_CAP = 1048576;
-const CONTEXT_SAFETY_BUFFER = 256;
+const CONTEXT_SAFETY_BUFFER = 512;
+const OPENROUTER_SAFE_AUTO_CAP = 16384;
 
 function isReasoningModel(modelConfig) {
   if (!modelConfig) return false;
@@ -5623,9 +5624,13 @@ function resolveMaxTokens(body, modelConfig) {
   const minOutput = reasoning ? REASONING_MIN_OUTPUT : 1024;
   // Manual: batas hanya context yang terdeteksi otomatis (bukan angka
   // hardcode). Auto: cap aman 16k agar thinking tidak berlarut.
+  // OpenRouter sering hanya punya `context` tanpa `max_output`. Kirim angka
+  // aman yang diterima semua upstream di baliknya (jangan samakan dengan
+  // context 262.144).
+  const openRouter = modelConfig && modelConfig.isOpenRouter === true;
   const cap = mode === OUTPUT_MODE_MANUAL
     ? (contextSize > 0 ? contextSize : MANUAL_OUTPUT_HARD_CAP)
-    : AUTO_OUTPUT_HARD_CAP;
+    : (openRouter ? OPENROUTER_SAFE_AUTO_CAP : AUTO_OUTPUT_HARD_CAP);
 
   let limit = mode === OUTPUT_MODE_MANUAL
     ? (maxOutput > 0 ? maxOutput : (requested || 4096))
@@ -6121,6 +6126,7 @@ async function handleGateway(request, env, pathname) {
           maxOutput: limits.maxOutput,
           outputMode: limits.outputMode,
           reasoning: limits.reasoning,
+          isOpenRouter: /openrouter\.ai/i.test(providerConfig.baseUrl || ''),
           pricing: providerModel.pricing || {},
           dailyRequestLimit: Number(providerModel.dailyRequestLimit) ||
             (Number(providerConfig.dailyRequestLimit) || 0),
@@ -6530,6 +6536,9 @@ async function handleGateway(request, env, pathname) {
       const encoder = new TextEncoder();
       let buffered = '';
       let contentChars = 0;
+      let reasoningChars = 0;
+      let finishReason = null;
+      let lastSseChunk = '';
       let usage = { prompt_tokens: 0, completion_tokens: 0 };
       // llama-server melaporkan `timings.cache_n` (token prompt dari cache KV)
       // di chunk akhir — dasar statistik hit/miss per model.
@@ -6562,10 +6571,26 @@ async function handleGateway(request, env, pathname) {
             // REST universal) menjadi delta OpenAI. Chunk OpenAI diteruskan
             // apa adanya supaya metadata (finish_reason) tetap utuh.
             for (const event of providerSseChunks(parsed, modelId)) {
+              lastSseChunk = JSON.stringify(event).slice(0, 600);
               const choice = event.choices && event.choices[0];
               const delta = choice && choice.delta;
+              if (choice && choice.finish_reason != null) {
+                finishReason = String(choice.finish_reason);
+              }
               if (delta && typeof delta.content === 'string') {
                 contentChars += delta.content.length;
+              }
+              if (delta) {
+                const reasoningText =
+                  delta.reasoning ?? delta.reasoning_content ??
+                  (Array.isArray(delta.reasoning_details)
+                    ? delta.reasoning_details
+                        .map((d) => (d && d.text) || '')
+                        .join('')
+                    : '');
+                if (typeof reasoningText === 'string') {
+                  reasoningChars += reasoningText.length;
+                }
               }
               controller.enqueue(
                 encoder.encode(`data: ${JSON.stringify(event)}\n\n`));
@@ -6573,6 +6598,15 @@ async function handleGateway(request, env, pathname) {
           }
         },
         async flush(controller) {
+          console.log('[gateway] stream result', JSON.stringify({
+            provider: providerConfig ? providerConfig.baseUrl : 'local',
+            model: modelId,
+            sent_max_tokens: tokenLimit.maxTokens,
+            finish_reason: finishReason,
+            content_chars: contentChars,
+            reasoning_chars: reasoningChars,
+            raw_last_chunk: lastSseChunk,
+          }));
           // Selalu tutup stream dengan [DONE] sebelum event usage.
           try {
             controller.enqueue(encoder.encode('data: [DONE]\n\n'));

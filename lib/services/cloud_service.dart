@@ -1471,7 +1471,11 @@ class CloudService extends GetxService {
       if (data is Map && data['error'] != null) {
         return _friendlyApiError(providerLabel, 200, response.body);
       }
-      final message = data['choices'][0]['message'];
+      final choice = data['choices'][0];
+      final message = choice is Map ? choice['message'] : null;
+      final finishReason = choice is Map && choice['finish_reason'] != null
+          ? choice['finish_reason'].toString()
+          : 'null';
       final content = message is Map
           ? _openAiMessageToResponse(message, providerLabel)
           : '';
@@ -1497,11 +1501,19 @@ class CloudService extends GetxService {
         if (sentMax != null && sentMax.isNotEmpty) {
           detail.add('sent_max_tokens=$sentMax');
         }
-        final diag = detail.isEmpty ? '' : ' (${detail.join(', ')})';
+        detail.add('finish_reason=$finishReason');
+        final diag = '(${detail.join(', ')})';
+        // ignore: avoid_print
+        print('[nonstream-diag] provider=$providerLabel model=$_model $diag');
+        if (finishReason == 'length') {
+          return '$_thinkOpen$reasoning$_thinkClose\n\n'
+              '⚠️ $providerLabel reached its output token limit while '
+              'thinking$diag. Increase Max Output for this model in the admin '
+              'dashboard (Server Manager / AI provider) and try again.';
+        }
         return '$_thinkOpen$reasoning$_thinkClose\n\n'
-            '⚠️ $providerLabel used all its output '
-            'tokens on thinking$diag. Increase Max Output for this model in '
-            'the admin dashboard (Server Manager / AI provider) and try again.';
+            '⚠️ $providerLabel stopped before the final answer was produced '
+            '(finish_reason: $finishReason, $diag).';
       }
       return 'ERROR: $providerLabel returned an empty response.';
     } catch (_) {
@@ -1578,6 +1590,8 @@ class CloudService extends GetxService {
       // errors) by sending an error event, or just drop the connection. Track
       // both so they aren't shown as a normal, complete reply.
       var finished = false;
+      String? finishReason;
+      String? lastChunk;
       String? streamError;
 
       await for (final line in lines) {
@@ -1651,12 +1665,31 @@ class CloudService extends GetxService {
         final choice =
             choices is List && choices.isNotEmpty ? choices.first : null;
         if (choice is! Map) continue;
-        if (choice['finish_reason'] != null) finished = true;
+        lastChunk = jsonEncode(data).length > 600
+            ? jsonEncode(data).substring(0, 600)
+            : jsonEncode(data);
+        if (choice['finish_reason'] != null) {
+          finished = true;
+          finishReason = choice['finish_reason'].toString();
+        }
         final delta = choice['delta'];
         if (delta is! Map) continue;
 
-        final reasoningToken =
+        // OpenRouter mengirim reasoning lewat `reasoning`, `reasoning_content`,
+        // atau array `reasoning_details`. Terima semuanya tanpa memutus stream.
+        var reasoningToken =
             (delta['reasoning_content'] ?? delta['reasoning'])?.toString();
+        final details = delta['reasoning_details'];
+        if ((reasoningToken == null || reasoningToken.isEmpty) &&
+            details is List) {
+          final parts = <String>[];
+          for (final detail in details) {
+            if (detail is Map && detail['text'] != null) {
+              parts.add(detail['text'].toString());
+            }
+          }
+          reasoningToken = parts.join();
+        }
         if (reasoningToken != null && reasoningToken.isNotEmpty) {
           if (!inReasoning) {
             inReasoning = true;
@@ -1809,12 +1842,28 @@ class CloudService extends GetxService {
         return 'ERROR: $providerLabel returned an empty response.';
       }
       if (!hasContent && reasoningBuffer.isNotEmpty) {
-        return '$text\n\n⚠️ $providerLabel used all its output tokens on '
-            'thinking. Increase Max Output for this model in the admin '
-            'dashboard (Server Manager / AI provider) and try again.';
+        final sentMax = response.headers['x-max-tokens'] ??
+            response.headers['X-Max-Tokens'];
+        final reason = finishReason ?? (finished ? 'stop' : 'null');
+        // ignore: avoid_print
+        print('[stream-diag] provider=$providerLabel model=$_model '
+            'sent_max_tokens=$sentMax finish_reason=$reason '
+            'reasoning_chars=${reasoningBuffer.length} '
+            'content_chars=${buffer.length} raw_last_chunk=$lastChunk');
+        if (reason == 'length') {
+          return '$text\n\n⚠️ $providerLabel reached its output token limit '
+              'while thinking (sent_max_tokens=$sentMax). Increase Max Output '
+              'for this model in the admin dashboard (Server Manager / AI '
+              'provider) and try again.';
+        }
+        return '$text\n\n⚠️ $providerLabel stream stopped before the final '
+            'answer was produced (finish_reason: $reason, '
+            'sent_max_tokens=$sentMax). Check the provider status or try '
+            'again.';
       }
       if (!finished) {
-        return '$text\n\n⚠️ The response was cut off before it finished.';
+        return '$text\n\n⚠️ The response was cut off before it finished '
+            '(finish_reason: ${finishReason ?? 'null'}).';
       }
       return text;
     } finally {
