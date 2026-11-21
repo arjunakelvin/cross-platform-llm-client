@@ -5606,6 +5606,20 @@ const MANUAL_OUTPUT_HARD_CAP = 1048576;
 const CONTEXT_SAFETY_BUFFER = 512;
 const OPENROUTER_SAFE_AUTO_CAP = 16384;
 const OPENROUTER_SAFE_MANUAL_CAP = 32768;
+// Model `:free` di OpenRouter memakai node gratis yang mudah memutus stream
+// saat reasoning panjang → batasi output auto agar thinking tidak berlarut.
+const FREE_OUTPUT_AUTO_CAP = 8192;
+
+function isFreeModel(modelConfig) {
+  if (!modelConfig) return false;
+  if (modelConfig.free === true || modelConfig.isFree === true) return true;
+  const ids = [
+    modelConfig.modelId,
+    modelConfig.backendModelId,
+  ].map((v) => String(v || '').trim().toLowerCase()).filter(Boolean);
+  return ids.some((id) =>
+    id.endsWith(':free') || id.endsWith('-free'));
+}
 
 function isReasoningModel(modelConfig) {
   if (!modelConfig) return false;
@@ -5664,11 +5678,16 @@ function resolveMaxTokens(body, modelConfig) {
   // aman yang diterima semua upstream di baliknya (jangan samakan dengan
   // context 262.144).
   const openRouter = modelConfig && modelConfig.isOpenRouter === true;
+  const freeModel = isFreeModel(modelConfig);
   const cap = mode === OUTPUT_MODE_MANUAL
     ? (openRouter
         ? OPENROUTER_SAFE_MANUAL_CAP
         : (contextSize > 0 ? contextSize : MANUAL_OUTPUT_HARD_CAP))
-    : (openRouter ? OPENROUTER_SAFE_AUTO_CAP : AUTO_OUTPUT_HARD_CAP);
+    : (openRouter
+        ? (freeModel
+            ? Math.min(OPENROUTER_SAFE_AUTO_CAP, FREE_OUTPUT_AUTO_CAP)
+            : OPENROUTER_SAFE_AUTO_CAP)
+        : AUTO_OUTPUT_HARD_CAP);
 
   let limit = mode === OUTPUT_MODE_MANUAL
     ? (maxOutput > 0 ? maxOutput : (requested || 4096))
@@ -5734,6 +5753,7 @@ function resolveMaxTokens(body, modelConfig) {
     reasoning,
     minOutput,
     hardCap: cap,
+    freeModel,
   };
 }
 
@@ -6414,6 +6434,8 @@ async function handleGateway(request, env, pathname) {
       contextSize: tokenLimit.contextSize,
       promptEstimate: tokenLimit.promptEstimate,
       maxTokens: tokenLimit.maxTokens,
+      hardCap: tokenLimit.hardCap,
+      freeModel: tokenLimit.freeModel === true,
       error: tokenLimit.error || null,
     }));
     if (tokenLimit.error) {

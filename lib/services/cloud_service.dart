@@ -50,11 +50,24 @@ class QueueStatus {
   /// Perkiraan waktu tunggu (milidetik), 0 kalau tidak diketahui.
   final int waitMs;
 
+  /// True saat stream provider terputus dan aplikasi mencoba menyambung
+  /// ulang otomatis (bukan antrean server).
+  final bool retrying;
+
+  /// Percobaan retry ke berapa (1..[maxAttempts]).
+  final int attempt;
+
+  /// Jumlah maksimum percobaan retry.
+  final int maxAttempts;
+
   const QueueStatus({
     this.active = 0,
     this.queued = 0,
     this.position = 0,
     this.waitMs = 0,
+    this.retrying = false,
+    this.attempt = 0,
+    this.maxAttempts = 0,
   });
 
   /// Tidak ada antrean / request sudah mulai diproses.
@@ -62,7 +75,10 @@ class QueueStatus {
       : active = 0,
         queued = 0,
         position = 0,
-        waitMs = 0;
+        waitMs = 0,
+        retrying = false,
+        attempt = 0,
+        maxAttempts = 0;
 
   bool get isWaiting => position > 0;
 
@@ -171,6 +187,13 @@ class CloudService extends GetxService {
   }
 
   http.Client? _activeStreamClient;
+
+  /// Retry otomatis maksimum saat stream provider terputus sebelum ada
+  /// jawaban akhir (transient drop pada node gratis).
+  static const int _maxStreamRetries = 2;
+
+  /// True kalau user menekan Stop/Cancel — retry & request berikutnya batal.
+  bool _cancelled = false;
 
   // State request media yang diisi `sendMessage` (lihat [_pendingImageCapable]
   // & [_pendingWantsImage]) — dipakai untuk memilah respons media vs teks.
@@ -281,6 +304,7 @@ class CloudService extends GetxService {
   /// Aborts the streaming response in progress, if any. Closing the client
   /// drops the connection, so the provider stops generating (and billing).
   void cancel() {
+    _cancelled = true;
     final client = _activeStreamClient;
     _activeStreamClient = null;
     client?.close();
@@ -309,6 +333,7 @@ class CloudService extends GetxService {
     bool? wantsImage,
     String? modelOverride,
   }) async {
+    _cancelled = false;
     final previousModelOverride = _modelOverride;
     _modelOverride = modelOverride;
     final response = await _sendMessageInternal(
@@ -1573,6 +1598,7 @@ class CloudService extends GetxService {
     String? modelOverride,
     String? authOverride,
     bool allowNonStreamFallback = true,
+    int retryAttempt = 0,
   }) async {
     final request = http.Request('POST', Uri.parse(endpoint));
     request.headers.addAll({
@@ -1871,11 +1897,62 @@ class CloudService extends GetxService {
         onToken('$_thinkClose\n\n');
       }
       final text = buffer.toString();
+      // Diagnostik selalu dicatat (bukan hanya saat gagal) supaya provider,
+      // finish_reason, dan alokasi token bisa ditelusuri dari log.
+      final sentMax = response.headers['x-max-tokens'] ??
+          response.headers['X-Max-Tokens'];
+      final reason = finishReason ?? (finished ? 'stop' : 'null');
+      // ignore: avoid_print
+      print('[stream-diag] provider=$providerLabel model=$_model '
+          'sent_max_tokens=$sentMax finish_reason=$reason '
+          'reasoning_chars=${reasoningBuffer.length} '
+          'content_chars=$contentChars raw_last_chunk=$lastChunk');
+
       if (streamError != null) {
         return text.isEmpty
             ? 'ERROR: $providerLabel returned an error — $streamError'
             : '$text\n\n⚠️ $providerLabel stopped with an error: $streamError';
       }
+
+      // Transient drop: upstream menutup SSE sebelum jawaban akhir terbentuk.
+      // Gateway bisa menyuntikkan `[DONE]` walau upstream putus, jadi patokan
+      // utamanya `finish_reason == null` + content kosong (bukan `finished`).
+      final retryableDrop = contentChars == 0 && finishReason == null;
+      if (retryableDrop && retryAttempt < _maxStreamRetries) {
+        final nextAttempt = retryAttempt + 1;
+        final delay = retryAttempt == 0
+            ? const Duration(milliseconds: 500)
+            : const Duration(milliseconds: 1200);
+        // ignore: avoid_print
+        print('[stream-retry] attempt=$nextAttempt/$_maxStreamRetries '
+            'model=$_model reasoning_chars=${reasoningBuffer.length} '
+            'finish_reason=$reason');
+        onQueue?.call(QueueStatus(
+          retrying: true,
+          attempt: nextAttempt,
+          maxAttempts: _maxStreamRetries,
+        ));
+        await Future<void>.delayed(delay);
+        if (_cancelled) return 'ERROR: Request cancelled.';
+        // Jangan kirim ulang thinking percobaan gagal ke UI — cukup jawaban
+        // akhirnya (chat memakai nilai balik ini sebagai pesan).
+        return await _streamOpenAICompatible(
+          endpoint: endpoint,
+          providerLabel: providerLabel,
+          messages: messages,
+          imageBase64: imageBase64,
+          temperature: temperature,
+          maxTokens: maxTokens,
+          onToken: (_) {},
+          onQueue: onQueue,
+          extraHeaders: extraHeaders,
+          modelOverride: modelOverride,
+          authOverride: authOverride,
+          allowNonStreamFallback: allowNonStreamFallback,
+          retryAttempt: nextAttempt,
+        );
+      }
+
       if (text.isEmpty) {
         // A 200 with a JSON error body instead of SSE (credits, auth, ...).
         final raw = nonSseBody.toString();
@@ -1887,18 +1964,15 @@ class CloudService extends GetxService {
             }
           } catch (_) {}
         }
+        if (retryableDrop) {
+          return '⚠️ $providerLabel stream stopped before the final answer '
+              'was produced (model: $_model, finish_reason: $reason, '
+              'sent_max_tokens: ${sentMax ?? 'auto'}, '
+              'retries_used: $retryAttempt). Check the provider status or '
+              'try again.';
+        }
         return 'ERROR: $providerLabel returned an empty response.';
       }
-      // Diagnostik selalu dicatat (bukan hanya saat gagal) supaya provider,
-      // finish_reason, dan alokasi token bisa ditelusuri dari log.
-      final sentMax = response.headers['x-max-tokens'] ??
-          response.headers['X-Max-Tokens'];
-      final reason = finishReason ?? (finished ? 'stop' : 'null');
-      // ignore: avoid_print
-      print('[stream-diag] provider=$providerLabel model=$_model '
-          'sent_max_tokens=$sentMax finish_reason=$reason '
-          'reasoning_chars=${reasoningBuffer.length} '
-          'content_chars=$contentChars raw_last_chunk=$lastChunk');
 
       if (!hasContent && reasoningBuffer.isNotEmpty) {
         if (reason == 'length') {
@@ -1938,7 +2012,8 @@ class CloudService extends GetxService {
         return '$text\n\n⚠️ $providerLabel stream stopped before the final '
             'answer was produced (model: $_model, finish_reason: $reason, '
             'sent_max_tokens: ${sentMax ?? 'auto'}, '
-            'reasoning_chars: ${reasoningBuffer.length}). '
+            'reasoning_chars: ${reasoningBuffer.length}, '
+            'retries_used: $retryAttempt). '
             'Check the provider status or try again.';
       }
       // Jawaban sudah diterima: simpan/tampilkan apa adanya. Upstream gratis

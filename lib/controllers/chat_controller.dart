@@ -1118,7 +1118,8 @@ class ChatController extends GetxController {
             if (generationId != _generationSerial) return;
             // `position: 0` = request sudah mulai diproses → sembunyikan
             // indikator antrean, bukan menampilkan "Antrean ke-0".
-            queueStatus.value = status.isWaiting ? status : null;
+            queueStatus.value =
+                (status.isWaiting || status.retrying) ? status : null;
           },
           onToken: (token) {
             if (generationId != _generationSerial) return;
@@ -1175,7 +1176,8 @@ class ChatController extends GetxController {
                   wantsImage: wantsImg,
                   onQueue: (status) {
                     if (generationId != _generationSerial) return;
-                    queueStatus.value = status.isWaiting ? status : null;
+                    queueStatus.value =
+                (status.isWaiting || status.retrying) ? status : null;
                   },
                   onToken: (token) {
                     if (generationId != _generationSerial) return;

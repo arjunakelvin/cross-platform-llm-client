@@ -121,12 +121,44 @@ void main() {
     expect(result, contains('finish_reason: length'));
   });
 
-  test('an empty stream is an ERROR, not a blank reply', () async {
+  test('an empty stream retries then reports the drop', () async {
+    var attempts = 0;
     respond = (res) async {
+      attempts++;
       res.write('data: [DONE]\n\n');
       await res.close();
     };
-    expect(await send([]), startsWith('ERROR:'));
+    final result = await send([]);
+    // content kosong + finish_reason null → dua retry otomatis dulu.
+    expect(attempts, 3);
+    expect(result, contains('stream stopped before the final answer'));
+    expect(result, contains('retries_used: 2'));
+  });
+
+  test('a dropped reasoning-only stream retries and returns the answer',
+      () async {
+    var attempts = 0;
+    respond = (res) async {
+      attempts++;
+      if (attempts == 1) {
+        res.write('data: ${jsonEncode({
+              'choices': [
+                {
+                  'delta': {'reasoning': 'thinking hard...'},
+                  'finish_reason': null,
+                }
+              ]
+            })}\n\n');
+        await res.close();
+        return;
+      }
+      res.write(_chunk('Final answer', finish: 'stop'));
+      res.write('data: [DONE]\n\n');
+      await res.close();
+    };
+    final result = await send([]);
+    expect(result, 'Final answer');
+    expect(attempts, 2);
   });
 
   test('a stalled stream times out instead of hanging', () async {

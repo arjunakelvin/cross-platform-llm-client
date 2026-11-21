@@ -664,7 +664,11 @@ class ChatView extends GetView<ChatController> {
     // halaman error. `queueStatus` hanya terisi selama request masih antre.
     final queue = Get.find<ChatController>().queueStatus.value;
     String? msg;
-    if (queue != null && queue.isWaiting) {
+    if (queue != null && queue.retrying) {
+      // Stream provider terputus → retry otomatis berjalan di background.
+      msg = 'Provider connection dropped — reconnecting '
+          '(${queue.attempt}/${queue.maxAttempts})…';
+    } else if (queue != null && queue.isWaiting) {
       final eta =
           queue.waitMs >= 1000 ? ' • ±${(queue.waitMs / 1000).ceil()} dtk' : '';
       final total = queue.queued > 0 ? queue.queued : queue.position;
