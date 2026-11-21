@@ -1540,6 +1540,7 @@ class CloudService extends GetxService {
     Map<String, String> extraHeaders = const {},
     String? modelOverride,
     String? authOverride,
+    bool allowNonStreamFallback = true,
   }) async {
     final request = http.Request('POST', Uri.parse(endpoint));
     request.headers.addAll({
@@ -1855,6 +1856,32 @@ class CloudService extends GetxService {
               'while thinking (sent_max_tokens=$sentMax). Increase Max Output '
               'for this model in the admin dashboard (Server Manager / AI '
               'provider) and try again.';
+        }
+        // OpenRouter/upstream bisa memutus SSE sebelum `content` pertama.
+        // Coba sekali lagi dengan batas aman memakai request non-streaming,
+        // supaya project/coding task tetap selesai seperti di opencode.
+        if (allowNonStreamFallback) {
+          final safeCap = (maxTokens == null || maxTokens > 16384)
+              ? 16384
+              : maxTokens;
+          try {
+            final fallback = await _sendOpenAICompatible(
+              endpoint: endpoint,
+              providerLabel: providerLabel,
+              messages: messages,
+              imageBase64: imageBase64,
+              temperature: temperature,
+              maxTokens: safeCap,
+              extraHeaders: extraHeaders,
+              modelOverride: modelOverride,
+              authOverride: authOverride,
+            );
+            if (fallback.trim().isNotEmpty &&
+                !fallback.startsWith('ERROR:') &&
+                !fallback.contains('⚠️')) {
+              return fallback;
+            }
+          } catch (_) {}
         }
         return '$text\n\n⚠️ $providerLabel stream stopped before the final '
             'answer was produced (finish_reason: $reason, '

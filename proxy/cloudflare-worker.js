@@ -5380,6 +5380,30 @@ async function chargeUsage(env, account, options) {
   return fresh;
 }
 
+/// Catat request yang terputus tanpa usage event ke usage_logs supaya tetap
+/// terlihat di dashboard (bukan "hilang" karena token terhitung 0).
+async function recordIncompleteUsage(env, account, info) {
+  try {
+    const logs = await getJson(env.PB_KV, 'usage_logs', []);
+    logs.push({
+      accountId: account && account.id ? String(account.id) : '',
+      accountName: (account && account.name) || '',
+      modelId: String(info.modelId || ''),
+      modelName: String(info.modelName || info.modelId || ''),
+      tokens: 0,
+      credits: 0,
+      mode: String(info.mode || 'token'),
+      status: 'incomplete',
+      error: String(info.error || 'stream ended without finish_reason'),
+      finishReason: info.finishReason == null ? null : String(info.finishReason),
+      sentMaxTokens: Number(info.sentMaxTokens) || 0,
+      timestamp: Date.now(),
+    });
+    if (logs.length > 200) logs.splice(0, logs.length - 200);
+    await env.PB_KV.put('usage_logs', JSON.stringify(logs));
+  } catch (_) {}
+}
+
 async function hashApiKey(key) {
   const encoder = new TextEncoder();
   const data = encoder.encode(key);
@@ -5570,6 +5594,7 @@ const AUTO_OUTPUT_HARD_CAP = 16384;
 const MANUAL_OUTPUT_HARD_CAP = 1048576;
 const CONTEXT_SAFETY_BUFFER = 512;
 const OPENROUTER_SAFE_AUTO_CAP = 16384;
+const OPENROUTER_SAFE_MANUAL_CAP = 32768;
 
 function isReasoningModel(modelConfig) {
   if (!modelConfig) return false;
@@ -5629,7 +5654,9 @@ function resolveMaxTokens(body, modelConfig) {
   // context 262.144).
   const openRouter = modelConfig && modelConfig.isOpenRouter === true;
   const cap = mode === OUTPUT_MODE_MANUAL
-    ? (contextSize > 0 ? contextSize : MANUAL_OUTPUT_HARD_CAP)
+    ? (openRouter
+        ? OPENROUTER_SAFE_MANUAL_CAP
+        : (contextSize > 0 ? contextSize : MANUAL_OUTPUT_HARD_CAP))
     : (openRouter ? OPENROUTER_SAFE_AUTO_CAP : AUTO_OUTPUT_HARD_CAP);
 
   let limit = mode === OUTPUT_MODE_MANUAL
@@ -6629,7 +6656,19 @@ async function handleGateway(request, env, pathname) {
               tokensPerSec,
             });
           }
-          if (!promptTokens && !completionTokens) return;
+          if (!promptTokens && !completionTokens) {
+            await recordIncompleteUsage(env, account, {
+              modelId,
+              modelName: modelConfig.name || modelId,
+              mode: requestMode,
+              sentMaxTokens: tokenLimit.maxTokens,
+              finishReason,
+              error: finishReason == null
+                ? 'stream ended without finish_reason (no usage event)'
+                : 'stream ended with no usage event',
+            });
+            return;
+          }
           let credits = 0;
           try {
             const charged = await chargeUsage(env, account, {
