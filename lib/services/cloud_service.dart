@@ -595,10 +595,7 @@ class CloudService extends GetxService {
           break;
         }
       }
-      const core = 'Jawab dalam bahasa Indonesia teknis, langsung ke inti, '
-          'ringkas, tanpa basa-basi. Sebelum menjawab, simulasi eksekusi: '
-          'kode harus kompilabel, aman memori, bebas race/deadlock, memakai '
-          'header standar & RAII. Pertahankan signature fungsi yang ada.';
+      const core = 'Jawab singkat dalam bahasa Indonesia.';
       if (footerAt < 0) return {'role': 'system', 'content': core};
       final footer = lines.sublist(footerAt).join('\n').trim();
       return {
