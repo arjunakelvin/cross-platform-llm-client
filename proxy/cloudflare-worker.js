@@ -1222,6 +1222,36 @@ function apiProviderPublicId(provider, model, total) {
   return `api:${provider.id}:${model.key}`;
 }
 
+/// Id publik generik untuk response user/API key. Id asli tetap dipakai
+/// internal supaya model tersimpan tidak rusak dan worker tetap bisa routing.
+function publicModelAlias(modelId) {
+  const s = String(modelId || '');
+  let h = 0x811c9dc5;
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 0x01000193) >>> 0;
+  }
+  return `api:m-${h.toString(16).padStart(8, '0')}`;
+}
+
+function publicModelEntry(m) {
+  const out = { ...(m || {}) };
+  if (!out.modelId) return out;
+  out.modelId = publicModelAlias(out.modelId);
+  // Detail routing/internal tidak boleh terlihat dari response user.
+  delete out.providerIsOpenRouter;
+  delete out.providerName;
+  if (out.provider === 'external' || out.serverId === '__api__') {
+    out.backendModelId = '';
+    out.serverBaseUrl = '';
+  }
+  return out;
+}
+
+function publicModelList(list) {
+  return (Array.isArray(list) ? list : []).map(publicModelEntry);
+}
+
 /// Semua API key yang tersedia untuk provider (rotasi / failover).
 /// Key pertama adalah key utama legacy; sisanya cadangan. Format KV lama
 /// dengan satu `apiKey` tetap valid.
@@ -3144,7 +3174,7 @@ async function handleAuth(request, env, pathname) {
       // config — alamat hasil deteksi (IP VPS / tunnel) tidak dipublikasikan.
       aiServerUrl: config.aiServerUrl || '',
       servers,
-      models,
+      models: publicModelList(models),
       gatewayBaseUrl: `${origin}/api/gateway/v1`,
     });
   }
@@ -5878,14 +5908,19 @@ async function handleGateway(request, env, pathname) {
     }));
     return jsonResponse(request, 200, {
       object: 'list',
-      data: withPublicId.map(m => ({
-        id: m.modelId,
-        object: 'model',
-        owned_by: m.serverId || 'piercingblow',
-        name: m.name || m.modelId,
-        tier: tierTagForAccess(m.tierAccess),
-      })),
-      models: withPublicId,
+      data: withPublicId.map((m) => {
+        const pub = publicModelEntry(m);
+        return {
+          id: pub.modelId,
+          object: 'model',
+          owned_by: m.provider === 'external' || m.serverId === '__api__'
+            ? 'piercingblow'
+            : (m.serverId || 'piercingblow'),
+          name: m.name || pub.modelId,
+          tier: tierTagForAccess(m.tierAccess),
+        };
+      }),
+      models: publicModelList(withPublicId),
       tier: userTier,
       cached: cached.hit,
     });
@@ -6146,9 +6181,10 @@ async function handleGateway(request, env, pathname) {
       return jsonResponse(request, 400, { error: 'Invalid JSON body.' });
     }
 
-    // Model dikirim sebagai id publik (`uncensored:deepseek-v4.1-flash:free`).
-    // Tetap terima id lama (nama file / backend id) supaya klien lama jalan.
-    const wantedModel = String(body.model || '').trim();
+    // Model dikirim sebagai id publik (`api:m-xxxxxxxx` dari response user).
+    // Id lama (nama file / backend id / api:<id>:<key>) tetap diterima supaya
+    // klien & model tersimpan tidak rusak.
+    let wantedModel = String(body.model || '').trim();
     if (!wantedModel) {
       return jsonResponse(request, 400, { error: 'Missing "model" field.' });
     }
@@ -6165,6 +6201,29 @@ async function handleGateway(request, env, pathname) {
     const servers = await getJson(env.PB_KV, 'mgr_servers', []);
     const serverModels = await getJson(env.PB_KV, 'server_models', []);
     const providers = await apiProviderList(env);
+    // Alias generik → id asli. Pencarian ini hanya dipakai kalau client
+    // mengirim id `api:m-...`; routing internal tetap memakai id asli.
+    if (/^api:m-[0-9a-f]{8}$/.test(wantedModel)) {
+      const alias = wantedModel;
+      for (const m of serverModels) {
+        if (publicModelAlias(gatewayPublicIdFor(m, servers)) === alias) {
+          wantedModel = gatewayPublicIdFor(m, servers);
+          break;
+        }
+      }
+      if (wantedModel === alias) {
+        for (const p of providers) {
+          const models = apiProviderModels(p);
+          for (const m of models) {
+            if (publicModelAlias(apiProviderPublicId(p, m, models.length)) === alias) {
+              wantedModel = apiProviderPublicId(p, m, models.length);
+              break;
+            }
+          }
+          if (wantedModel !== alias) break;
+        }
+      }
+    }
     const wantedBackend = backendModelName(wantedModel);
     let providerConfig = null;
     let providerModel = null;
@@ -7228,3 +7287,6 @@ export default {
     ctx.waitUntil(purgeOldProofs(env, 3));
   },
 };
+
+// Dipakai test untuk memetakan id asli → alias publik.
+export { publicModelAlias };

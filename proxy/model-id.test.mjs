@@ -16,7 +16,7 @@ const source = await readFile(
   new URL('./cloudflare-worker.js', import.meta.url), 'utf8');
 const moduleUrl =
   'data:text/javascript;base64,' + Buffer.from(source).toString('base64');
-const { default: worker } = await import(moduleUrl);
+const { default: worker, publicModelAlias } = await import(moduleUrl);
 
 const ORIGIN = 'http://localhost';
 const ADMIN_KEY = 'test-admin';
@@ -100,7 +100,7 @@ test('/api/auth/config mengirim id publik dengan tier terbaru', async () => {
   const body = await res.json();
 
   assert.equal(res.status, 200);
-  assert.equal(body.models[0].modelId, FIXED_ID);
+  assert.equal(body.models[0].modelId, publicModelAlias(FIXED_ID));
   assert.deepEqual(body.models[0].tierAccess, ['pro', 'vip']);
 });
 

@@ -141,7 +141,7 @@ test('provider API: kemampuan multimodal terdeteksi (flux = gambar)', async () =
 
   const pub = await (await call(env, '/api/auth/config')).json();
   const entry = (pub.models || [])
-    .find((m) => m.modelId.includes('flux-schnell') || m.backendModelId === 'black-forest-labs/flux-schnell');
+    .find((m) => m.name === 'FLUX.1 Schnell');
   assert.ok(entry, 'flux masuk config publik');
   assert.deepEqual(entry.capabilities, ['image']);
 });

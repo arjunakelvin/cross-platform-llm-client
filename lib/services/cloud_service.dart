@@ -1703,7 +1703,6 @@ class CloudService extends GetxService {
       // both so they aren't shown as a normal, complete reply.
       var finished = false;
       String? finishReason;
-      String? lastChunk;
       String? streamError;
 
       await for (final line in lines) {
@@ -1777,9 +1776,6 @@ class CloudService extends GetxService {
         final choice =
             choices is List && choices.isNotEmpty ? choices.first : null;
         if (choice is! Map) continue;
-        lastChunk = jsonEncode(data).length > 600
-            ? jsonEncode(data).substring(0, 600)
-            : jsonEncode(data);
         if (choice['finish_reason'] != null) {
           finished = true;
           finishReason = choice['finish_reason'].toString();
@@ -1941,16 +1937,11 @@ class CloudService extends GetxService {
         onToken('$_thinkClose\n\n');
       }
       final text = buffer.toString();
-      // Diagnostik selalu dicatat (bukan hanya saat gagal) supaya provider,
-      // finish_reason, dan alokasi token bisa ditelusuri dari log.
+      // Diagnostik stream dipindah ke server log (worker) agar tidak muncul
+      // di console/log pengguna.
       final sentMax = response.headers['x-max-tokens'] ??
           response.headers['X-Max-Tokens'];
       final reason = finishReason ?? (finished ? 'stop' : 'null');
-      // ignore: avoid_print
-      print('[stream-diag] provider=$providerLabel model=$_model '
-          'sent_max_tokens=$sentMax finish_reason=$reason '
-          'reasoning_chars=${reasoningBuffer.length} '
-          'content_chars=$contentChars raw_last_chunk=$lastChunk');
 
       if (streamError != null) {
         return text.isEmpty

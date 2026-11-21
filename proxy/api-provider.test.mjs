@@ -20,7 +20,7 @@ const source = await readFile(
   new URL('./cloudflare-worker.js', import.meta.url), 'utf8');
 const moduleUrl =
   'data:text/javascript;base64,' + Buffer.from(source).toString('base64');
-const { default: worker } = await import(moduleUrl);
+const { default: worker, publicModelAlias } = await import(moduleUrl);
 
 const ORIGIN = 'http://localhost';
 const ADMIN_KEY = 'test-admin';
@@ -266,7 +266,8 @@ test('config aplikasi memuat model provider tanpa API key', async () => {
 
   const res = await call(env, '/api/auth/config');
   const body = await res.json();
-  const model = body.models.find((m) => m.modelId === MODEL_ID);
+  const model = body.models.find(
+    (m) => m.modelId === publicModelAlias(MODEL_ID));
 
   assert.equal(res.status, 200);
   assert.ok(model, 'model provider harus muncul di config');
@@ -321,7 +322,7 @@ test('createdAt model provider diisi saat simpan dan dipertahankan saat edit',
       // Config publik mengirim createdAt supaya app bisa menampilkan tanggal.
       const config = await (await call(env, '/api/auth/config')).json();
       const publicModel = config.models.find(
-        (m) => String(m.backendModelId) === 'model-satu');
+        (m) => m.name === 'Model Satu');
       assert.ok(publicModel, 'model tampil di config');
       assert.equal(publicModel.createdAt, firstModel.createdAt);
     } finally {
@@ -764,8 +765,10 @@ test('banyak model per provider: id unik, harga & context per model', async () =
   }]));
 
   const config = await (await call(env, '/api/auth/config')).json();
-  const kimi = config.models.find((m) => m.modelId === 'api:cf:kimi');
-  const llama = config.models.find((m) => m.modelId === 'api:cf:llama');
+  const kimi = config.models.find(
+    (m) => m.modelId === publicModelAlias('api:cf:kimi'));
+  const llama = config.models.find(
+    (m) => m.modelId === publicModelAlias('api:cf:llama'));
 
   assert.ok(kimi, 'model pertama memakai id api:<provider>:<key>');
   assert.equal(kimi.name, 'Kimi K2.7 Code');
@@ -1481,9 +1484,10 @@ test('config publik mengirim flag rpmEnabled ke aplikasi (provider + server mode
   const res = await call(env, '/api/auth/config');
   assert.equal(res.status, 200);
   const body = await res.json();
-  const providerModel = body.models.find((m) => m.modelId === 'api:cf-kimi:kimi-free');
+  const providerModel = body.models.find(
+    (m) => m.modelId === publicModelAlias('api:cf-kimi:kimi-free'));
   const serverModel = body.models.find(
-    (m) => m.modelId === 'qwen-3b:qwen2.5-coder-3b:pro');
+    (m) => m.modelId === publicModelAlias('qwen-3b:qwen2.5-coder-3b:pro'));
   assert.ok(providerModel, 'model provider tampil di config');
   assert.ok(serverModel, 'model server tampil di config');
   assert.equal(providerModel.rpmEnabled, false, 'flag rpmEnabled provider ikut');
