@@ -10,6 +10,7 @@ import 'package:google_fonts/google_fonts.dart';
 import '../controllers/chat_controller.dart';
 import '../controllers/settings_controller.dart';
 import '../controllers/model_controller.dart';
+import '../core/response_variants.dart';
 import '../controllers/home_controller.dart';
 import '../controllers/workspace_controller.dart';
 import '../services/cluster_service.dart';
@@ -222,6 +223,44 @@ class ChatView extends GetView<ChatController> {
         );
       }),
       actions: [
+        Obx(() {
+          final v = resolveResponseVariant(controller.responseVariant.value);
+          final color = isDark ? Colors.white70 : Colors.black87;
+          return PopupMenuButton<String>(
+            tooltip: 'Mode respons: ${v.label}',
+            onSelected: (key) => controller.setResponseVariant(key),
+            itemBuilder: (_) => responseVariants
+                .map((item) => PopupMenuItem<String>(
+                      value: item.key,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(item.label,
+                              style: GoogleFonts.inter(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w600,
+                                  color: Theme.of(context).textTheme.bodyLarge?.color)),
+                          const SizedBox(height: 2),
+                          Text(item.description,
+                              style: GoogleFonts.inter(
+                                  fontSize: 11, color: Theme.of(context).hintColor)),
+                        ],
+                      ),
+                    ))
+                .toList(),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 8),
+              child: Row(mainAxisSize: MainAxisSize.min, children: [
+                Icon(Icons.tune_rounded, size: 16, color: color),
+                const SizedBox(width: 4),
+                Text(v.label,
+                    style: GoogleFonts.inter(
+                        fontSize: 12, fontWeight: FontWeight.w600, color: color)),
+              ]),
+            ),
+          );
+        }),
         if (!kIsWeb)
           Obx(() {
             final wc = Get.isRegistered<WorkspaceController>()

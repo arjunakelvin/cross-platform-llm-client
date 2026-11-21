@@ -126,6 +126,9 @@ class AppConstants {
   static const String keyBatchModeWarningAccepted =
       'batch_mode_warning_accepted';
 
+  /// Varian respons chat (Default/Hemat/Low/Easy/High/Fast/Super Fast).
+  static const String keyResponseVariant = 'response_variant';
+
   // Default Model Config
   static const double defaultTemperature = 0.7;
   static const int defaultMaxTokens = 4096;

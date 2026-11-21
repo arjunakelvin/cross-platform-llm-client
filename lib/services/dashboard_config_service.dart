@@ -477,12 +477,11 @@ class DashboardConfigService extends GetxService {
   /// Refresh otomatis statistik cache/pemakaian tiap 20 dtk (tanpa perlu
   /// refresh manual) supaya grafik cache di Model List tetap "real-time".
   Timer? _cacheRefreshTimer;
-  static const Duration cacheRefreshInterval = Duration(seconds: 20);
+  static const Duration cacheRefreshInterval = Duration(seconds: 10);
 
-  /// Sisa RPM cukup diperbarui tiap menit (counter berubah hanya
-  /// saat user mengirim chat).
+  /// Sisa RPM ikut segar dalam 10 detik setelah user mengirim chat.
   Timer? _quotaRefreshTimer;
-  static const Duration quotaRefreshInterval = Duration(seconds: 60);
+  static const Duration quotaRefreshInterval = Duration(seconds: 10);
 
   void startCacheAutoRefresh() {
     stopCacheAutoRefresh();

@@ -15,6 +15,7 @@ import 'package:gal/gal.dart';
 import '../controllers/settings_controller.dart';
 import '../controllers/cloud_model_controller.dart';
 import '../core/constants.dart';
+import '../core/response_variants.dart';
 import '../core/ui.dart';
 import '../models/ai_model.dart';
 import '../models/chat_message.dart';
@@ -77,6 +78,15 @@ class ChatController extends GetxController {
   final currentSessionId = ''.obs;
   final isLoading = false.obs;
   final inputText = ''.obs;
+
+  /// Varian respons yang dipilih user. Default = deteksi otomatis model.
+  final responseVariant = 'auto'.obs;
+
+  void setResponseVariant(String key) {
+    final normalized = resolveResponseVariant(key).key;
+    responseVariant.value = normalized;
+    _hive.setSetting(AppConstants.keyResponseVariant, normalized);
+  }
   final selectedImagePath = Rxn<String>();
   final selectedImageBase64 = Rxn<String>();
   final selectedFileName = Rxn<String>();
@@ -167,6 +177,11 @@ class ChatController extends GetxController {
             AppConstants.keyBatchModeWarningAccepted,
             defaultValue: false) ??
         false;
+    final savedVariant = _hive.getSetting<String>(
+            AppConstants.keyResponseVariant,
+            defaultValue: 'auto') ??
+        'auto';
+    responseVariant.value = resolveResponseVariant(savedVariant).key;
     loadSessions();
     _initSpeech();
   }
@@ -1114,6 +1129,7 @@ class ChatController extends GetxController {
           imageCapable: imageCapable,
           textCapable: textCapable,
           wantsImage: wantsImg,
+          responseMode: responseVariant.value,
           onQueue: (status) {
             if (generationId != _generationSerial) return;
             // `position: 0` = request sudah mulai diproses → sembunyikan
@@ -1174,6 +1190,7 @@ class ChatController extends GetxController {
                   imageCapable: imageCapable,
                   textCapable: textCapable,
                   wantsImage: wantsImg,
+                  responseMode: responseVariant.value,
                   onQueue: (status) {
                     if (generationId != _generationSerial) return;
                     queueStatus.value =
@@ -1197,6 +1214,13 @@ class ChatController extends GetxController {
       if (thoughtStartedAt != null && thoughtDurationSeconds == null) {
         thoughtDurationSeconds =
             DateTime.now().difference(thoughtStartedAt!).inSeconds;
+      }
+
+      // Usage & RPM langsung segar setelah chat (tidak tunggu timer).
+      if (Get.isRegistered<DashboardConfigService>()) {
+        final cfg = Get.find<DashboardConfigService>();
+        unawaited(cfg.refreshCacheStats());
+        unawaited(cfg.refreshRequestQuota());
       }
 
       if (generationId != _generationSerial) return;

@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:get/get.dart';
 import 'package:http/http.dart' as http;
 import '../core/constants.dart';
+import '../core/response_variants.dart';
 import '../core/api_origin.dart';
 import '../core/format.dart';
 import 'dashboard_config_service.dart';
@@ -195,6 +196,9 @@ class CloudService extends GetxService {
   /// True kalau user menekan Stop/Cancel — retry & request berikutnya batal.
   bool _cancelled = false;
 
+  /// Varian respons aktif (Default/Hemat/Low/Easy/High/Fast/Super Fast).
+  String _responseMode = 'auto';
+
   // State request media yang diisi `sendMessage` (lihat [_pendingImageCapable]
   // & [_pendingWantsImage]) — dipakai untuk memilah respons media vs teks.
   bool _pendingImageCapable = false;
@@ -332,8 +336,12 @@ class CloudService extends GetxService {
     bool textCapable = true,
     bool? wantsImage,
     String? modelOverride,
+    String responseMode = 'auto',
   }) async {
     _cancelled = false;
+    _responseMode = resolveResponseVariant(responseMode).key;
+    final variant = resolveResponseVariant(_responseMode);
+    if (!variant.isAuto) maxTokens = variant.maxTokens ?? maxTokens;
     final previousModelOverride = _modelOverride;
     _modelOverride = modelOverride;
     // Model tier FREE (provider gratis) mudah memutus stream saat system
@@ -1551,6 +1559,10 @@ class CloudService extends GetxService {
     String? modelOverride,
     String? authOverride,
   }) async {
+    final modeHeaders = _responseMode == 'auto'
+        ? extraHeaders
+        : <String, String>{...extraHeaders, 'X-PB-Mode': _responseMode};
+    final variant = resolveResponseVariant(_responseMode);
     final apiMessages = <Map<String, dynamic>>[];
 
     apiMessages.addAll(_buildOpenAICompatibleMessages(messages, imageBase64));
@@ -1562,13 +1574,16 @@ class CloudService extends GetxService {
       'max_tokens': maxTokens ?? AppConstants.defaultMaxTokens,
     };
     if (_mediaModalities != null) body['modalities'] = _mediaModalities;
+    if (!variant.isAuto && variant.effort != null) {
+      body['reasoning'] = {'effort': variant.effort};
+    }
 
     final response = await _post(
       Uri.parse(endpoint),
       headers: {
         'Authorization': 'Bearer ${authOverride ?? _apiKey}',
         'Content-Type': 'application/json',
-        ...extraHeaders,
+        ...modeHeaders,
       },
       body: jsonEncode(body),
     );
@@ -1664,12 +1679,15 @@ class CloudService extends GetxService {
     bool allowNonStreamFallback = true,
     int retryAttempt = 0,
   }) async {
+    final modeHeaders = _responseMode == 'auto'
+        ? extraHeaders
+        : <String, String>{...extraHeaders, 'X-PB-Mode': _responseMode};
     final request = http.Request('POST', Uri.parse(endpoint));
     request.headers.addAll({
       'Authorization': 'Bearer ${authOverride ?? _apiKey}',
       'Content-Type': 'application/json',
       'Accept': 'text/event-stream',
-      ...extraHeaders,
+      ...modeHeaders,
     });
     final streamBody = <String, dynamic>{
       'model': modelOverride ?? _model,
@@ -1686,6 +1704,13 @@ class CloudService extends GetxService {
       streamBody['max_tokens'] = AppConstants.defaultMaxTokens;
     }
     if (_mediaModalities != null) streamBody['modalities'] = _mediaModalities;
+    final variant = resolveResponseVariant(_responseMode);
+    if (!variant.isAuto) {
+      streamBody['max_tokens'] = maxTokens ?? 4096;
+      if (variant.effort != null) {
+        streamBody['reasoning'] = {'effort': variant.effort};
+      }
+    }
     request.body = jsonEncode(streamBody);
 
     final client = http.Client();
@@ -2013,7 +2038,7 @@ class CloudService extends GetxService {
           // ulang ini (RPM akun tetap dihitung normal). `X-PB-Boost`
           // memberi izin gateway memakai cap besar untuk model free.
           extraHeaders: {
-            ...extraHeaders,
+            ...modeHeaders,
             'X-PB-Retry': '1',
             if (needBoost) 'X-PB-Boost': '1',
           },
@@ -2068,7 +2093,7 @@ class CloudService extends GetxService {
               imageBase64: imageBase64,
               temperature: temperature,
               maxTokens: safeCap,
-              extraHeaders: extraHeaders,
+              extraHeaders: modeHeaders,
               modelOverride: modelOverride,
               authOverride: authOverride,
             );

@@ -497,7 +497,7 @@ test('batas RPM tier free (default 15 per model) — reset periode', async () =>
     assert.match(String(body.error || ''), /RPM/);
     assert.equal(counter.calls, 15);
     const state = JSON.parse(store.get('rpm:u1'));
-    assert.equal(state.models['api:cf-kimi'], 15);
+    assert.equal(state.models[publicModelAlias(MODEL_ID)], 15);
     assert.equal(state.period, new Date().toISOString().slice(0, 10));
   } finally {
     restore();
@@ -531,7 +531,7 @@ test('batas RPM akun guest = 5 per model — reset periode', async () => {
     assert.equal(next.status, 429, 'RPM guest habis → ditolak 429');
     assert.equal(counter.calls, 5);
     const state = JSON.parse(store.get('rpm:u1'));
-    assert.equal(state.models['api:cf-kimi'], 5);
+    assert.equal(state.models[publicModelAlias(MODEL_ID)], 5);
   } finally {
     restore();
   }
@@ -688,7 +688,7 @@ test('RPM akun VIP dari tier (2 per model) — limit tier', async () => {
     const next = await chat(env);
     assert.equal(next.status, 429, 'RPM vip habis → 429');
     const state = JSON.parse(store.get('rpm:u1'));
-    assert.equal(state.models['api:cf-kimi'], 2);
+    assert.equal(state.models[publicModelAlias(MODEL_ID)], 2);
   } finally {
     restore();
   }
@@ -1311,7 +1311,7 @@ test('model Local AI (server) tetap memakai kuota RPM per model', async () => {
     const next = await chat(env, { model: 'qwen-3b:qwen2.5-coder-3b:pro' });
     assert.equal(next.status, 429, 'RPM pro habis → 429');
     const state = JSON.parse(store.get('rpm:u1'));
-    assert.equal(state.models['qwen-3b:qwen2.5-coder-3b:pro'], 3);
+    assert.equal(state.models[publicModelAlias('qwen-3b:qwen2.5-coder-3b:pro')], 3);
   } finally {
     restore();
   }
@@ -1336,8 +1336,9 @@ test('endpoint request-quota mengembalikan sisa RPM per model', async () => {
   const body = await res.json();
   assert.equal(res.status, 200);
   assert.equal(body.limit, 15, 'akun free default 15 RPM per model');
-  assert.equal(body.models['api:cf-kimi'].used, 2);
-  assert.equal(body.models['api:cf-kimi'].remaining, 13);
+  const alias = publicModelAlias(MODEL_ID);
+  assert.equal(body.models[alias].used, 2);
+  assert.equal(body.models[alias].remaining, 13);
   assert.equal(body.resetDays, 1);
   assert.equal(body.date, new Date().toISOString().slice(0, 10));
   assert.ok(body.resetAt > Date.now());
@@ -1405,7 +1406,7 @@ test('token cache provider dicatat untuk grafik per model', async () => {
   }
 
   const stats = JSON.parse(store.get('model_stats'));
-  const entry = stats[MODEL_ID];
+  const entry = stats[publicModelAlias(MODEL_ID)];
   assert.equal(entry.cachedTokens, 6);
   assert.equal(entry.hits, 1);
   assert.equal(entry.misses, 0);

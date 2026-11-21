@@ -1222,9 +1222,7 @@ function apiProviderPublicId(provider, model, total) {
   return `api:${provider.id}:${model.key}`;
 }
 
-/// Id publik generik untuk response user/API key. Id asli tetap dipakai
-/// internal supaya model tersimpan tidak rusak dan worker tetap bisa routing.
-function publicModelAlias(modelId) {
+function legacyPublicAlias(modelId) {
   const s = String(modelId || '');
   let h = 0x811c9dc5;
   for (let i = 0; i < s.length; i++) {
@@ -1234,10 +1232,59 @@ function publicModelAlias(modelId) {
   return `api:m-${h.toString(16).padStart(8, '0')}`;
 }
 
-function publicModelEntry(m) {
+/// Nama model yang dipakai user: `pbai/<nama-model>`. Prefix upstream
+/// (`ws/`, `@cf/`, `recursive/` ...) dan suffix tier (`free`, `pro`) dibuang
+/// supaya model terlihat seperti model sendiri.
+function aliasBase(modelId, name) {
+  const raw = String(modelId || '');
+  const parts = raw.split('/').filter(Boolean);
+  let base = parts.pop() || '';
+  if (base.includes(':')) {
+    const seg = base.split(':').filter(Boolean);
+    if (seg.length > 1 && /^(free|pro|vip|guest)$/i.test(seg[seg.length - 1])) {
+      seg.pop();
+    }
+    base = seg.pop() || base;
+  }
+  base = base.replace(/[^a-zA-Z0-9._-]+/g, '-').replace(/^-+|-+$/g, '');
+  for (;;) {
+    const stripped = base.replace(/[-_:](free|pro|vip|guest|preview|latest)$/i, '');
+    if (stripped === base) break;
+    base = stripped;
+  }
+  base = base.toLowerCase();
+  if (!base) base = String(name || 'model')
+    .replace(/[^a-zA-Z0-9._-]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .toLowerCase() || 'model';
+  return base.slice(0, 64);
+}
+
+function publicModelAlias(modelId, name) {
+  return `pbai/${aliasBase(modelId, name)}`;
+}
+
+/// Peta id asli → alias publik. Kalau ada nama model bentrok, beri suffix -2.
+function buildPublicAliases(entries) {
+  const map = new Map();
+  const used = new Set();
+  for (const entry of (Array.isArray(entries) ? entries : [])) {
+    const id = String((entry && entry.id) || '');
+    if (!id || map.has(id)) continue;
+    const base = aliasBase(id, entry && entry.name);
+    let alias = `pbai/${base}`;
+    let n = 2;
+    while (used.has(alias)) alias = `pbai/${base}-${n++}`;
+    used.add(alias);
+    map.set(id, alias);
+  }
+  return map;
+}
+
+function publicModelEntry(m, aliasOverride) {
   const out = { ...(m || {}) };
   if (!out.modelId) return out;
-  out.modelId = publicModelAlias(out.modelId);
+  out.modelId = aliasOverride || publicModelAlias(out.modelId, out.name);
   // Detail routing/internal tidak boleh terlihat dari response user.
   delete out.providerIsOpenRouter;
   delete out.providerName;
@@ -1248,8 +1295,29 @@ function publicModelEntry(m) {
   return out;
 }
 
-function publicModelList(list) {
-  return (Array.isArray(list) ? list : []).map(publicModelEntry);
+function publicModelList(list, aliasMap) {
+  return (Array.isArray(list) ? list : []).map((m) => publicModelEntry(
+    m, aliasMap && aliasMap.get(String(m && m.modelId))));
+}
+
+/// Peta alias yang sama seperti yang dipakai endpoint config, dipakai worker
+/// untuk RPM & statistik supaya kuncinya cocok dengan model di aplikasi.
+function buildGatewayAliasMap(servers, serverModels, providers) {
+  const entries = [];
+  for (const m of (Array.isArray(serverModels) ? serverModels : [])) {
+    const id = gatewayPublicIdFor(m, servers);
+    entries.push({ id, name: m.name });
+  }
+  for (const p of (Array.isArray(providers) ? providers : [])) {
+    const list = apiProviderModels(p);
+    for (const m of list) {
+      entries.push({
+        id: apiProviderPublicId(p, m, list.length),
+        name: m.name || m.modelId,
+      });
+    }
+  }
+  return buildPublicAliases(entries);
 }
 
 /// Semua API key yang tersedia untuk provider (rotasi / failover).
@@ -3168,13 +3236,16 @@ async function handleAuth(request, env, pathname) {
     });
     const servers = cached.value.servers || [];
     const models = cached.value.models || [];
+    const aliasMap = buildPublicAliases(models.map((m) => ({
+      id: m.modelId, name: m.name,
+    })));
     return jsonResponse(request, 200, {
       ...publicConfig(request, config),
       // Alamat AI server hanya diisi kalau admin menetapkannya sendiri di
       // config — alamat hasil deteksi (IP VPS / tunnel) tidak dipublikasikan.
       aiServerUrl: config.aiServerUrl || '',
       servers,
-      models: publicModelList(models),
+      models: publicModelList(models, aliasMap),
       gatewayBaseUrl: `${origin}/api/gateway/v1`,
     });
   }
@@ -5413,6 +5484,9 @@ async function chargeUsage(env, account, options) {
   const fresh = await getJson(
     env.PB_KV, `account:${account.id}`, account) || account;
   let credits = 0;
+  // Mode RPM: jatah request sudah dipotong oleh bumpRpm. Jangan potong
+  // token/kredit lagi — kalau tidak, kuota token ikut habis walaupun model
+  // memakai RPM.
   if (useCredits) {
     credits = priceSide(
       Number(pricing.inputPerReq) || 0,
@@ -5426,7 +5500,8 @@ async function chargeUsage(env, account, options) {
     fresh.creditBalance =
       Math.max(0, (Number(fresh.creditBalance) || 0) - credits);
     fresh.creditUsed = (Number(fresh.creditUsed) || 0) + credits;
-  } else {
+  } else if (mode !== 'rpm') {
+    // Mode RPM memakai jatah request (bumpRpm), jangan potong token juga.
     fresh.tokenUsed = (Number(fresh.tokenUsed) || 0) + totalTokens;
   }
   await env.PB_KV.put(`account:${account.id}`, JSON.stringify(fresh));
@@ -5441,7 +5516,7 @@ async function chargeUsage(env, account, options) {
       //   mode token  → jumlah token
       //   mode credit → jumlah kredit
       //   mode rpm    → tetap dipotong per harga (token/kredit), hanya label log
-      tokens: useCredits ? 0 : totalTokens,
+      tokens: mode === 'rpm' || useCredits ? 0 : totalTokens,
       credits: useCredits ? Math.round(credits * 1e8) / 1e8 : 0,
       mode,
       timestamp: Date.now(),
@@ -5672,6 +5747,17 @@ const CONTEXT_SAFETY_BUFFER = 512;
 const OPENROUTER_SAFE_AUTO_CAP = 16384;
 const OPENROUTER_SAFE_MANUAL_CAP = 32768;
 const FREE_OUTPUT_RETRY_CAP = 32768;
+
+// Varian respons yang dipilih user (header X-PB-Mode). Angka 0 = Auto.
+const RESPONSE_MODE_CAPS = {
+  'auto': 0,
+  'hemat': 4096,
+  'low': 8192,
+  'easy': 8192,
+  'high': 32768,
+  'fast': 4096,
+  'super': 4096,
+};
 // Model `:free` di OpenRouter memakai node gratis yang mudah memutus stream
 // saat reasoning panjang → batasi output auto agar thinking tidak berlarut.
 const FREE_OUTPUT_AUTO_CAP = 8192;
@@ -5731,7 +5817,7 @@ function trimMessagesForOutput(messages, contextSize, needed, safety) {
 }
 
 /// Hitung `max_tokens` efektif dengan mode Auto/Manual + jaminan reasoning.
-function resolveMaxTokens(body, modelConfig, boost = false) {
+function resolveMaxTokens(body, modelConfig, boost = false, modeCap = 0) {
   const contextSize = Number(modelConfig.contextSize) || 0;
   const maxOutput = Number(modelConfig.maxOutput) || 0;
   const requested = Number(body.max_tokens ?? body.max_completion_tokens) || 0;
@@ -5759,15 +5845,17 @@ function resolveMaxTokens(body, modelConfig, boost = false) {
         ? Math.max(baseCap, FREE_OUTPUT_RETRY_CAP)
         : Math.min(baseCap, FREE_OUTPUT_AUTO_CAP))
     : baseCap;
+  const hardCap = modeCap > 0 ? Math.max(cap, modeCap) : cap;
 
   let limit = mode === OUTPUT_MODE_MANUAL
     ? (maxOutput > 0 ? maxOutput : (requested || 4096))
     : Math.max(minOutput, Math.floor(contextSize * 0.8 || minOutput));
-  if (maxOutput > 0 && mode === OUTPUT_MODE_AUTO && !boost) {
+  if (maxOutput > 0 && mode === OUTPUT_MODE_AUTO && !boost && !modeCap) {
     // Config admin tetap dihormati, tapi tidak boleh memaksa angka raksasa.
     limit = Math.min(limit, Math.max(minOutput, maxOutput));
   }
-  limit = Math.min(limit, cap, GATEWAY_HARD_MAX_TOKENS);
+  limit = Math.min(limit, hardCap, GATEWAY_HARD_MAX_TOKENS);
+  if (modeCap > 0) limit = Math.min(limit, modeCap);
 
   let promptEstimate = estimatePromptTokens(body.messages);
   let room = contextSize > 0
@@ -5823,7 +5911,7 @@ function resolveMaxTokens(body, modelConfig, boost = false) {
     mode,
     reasoning,
     minOutput,
-    hardCap: cap,
+    hardCap,
     freeModel,
   };
 }
@@ -5909,10 +5997,13 @@ async function handleGateway(request, env, pathname) {
         : gatewayPublicIdFor(m, servers),
       backendModelId: backendModelName(m.backendModelId || m.modelId),
     }));
+    const aliasMap = buildPublicAliases(withPublicId.map((m) => ({
+      id: m.modelId, name: m.name,
+    })));
     return jsonResponse(request, 200, {
       object: 'list',
       data: withPublicId.map((m) => {
-        const pub = publicModelEntry(m);
+        const pub = publicModelEntry(m, aliasMap.get(String(m.modelId)));
         return {
           id: pub.modelId,
           object: 'model',
@@ -5923,7 +6014,7 @@ async function handleGateway(request, env, pathname) {
           tier: tierTagForAccess(m.tierAccess),
         };
       }),
-      models: publicModelList(withPublicId),
+      models: publicModelList(withPublicId, aliasMap),
       tier: userTier,
       cached: cached.hit,
     });
@@ -6204,26 +6295,33 @@ async function handleGateway(request, env, pathname) {
     const servers = await getJson(env.PB_KV, 'mgr_servers', []);
     const serverModels = await getJson(env.PB_KV, 'server_models', []);
     const providers = await apiProviderList(env);
-    // Alias generik → id asli. Pencarian ini hanya dipakai kalau client
-    // mengirim id `api:m-...`; routing internal tetap memakai id asli.
-    if (/^api:m-[0-9a-f]{8}$/.test(wantedModel)) {
-      const alias = wantedModel;
+    const publicAliases = buildGatewayAliasMap(servers, serverModels, providers);
+    // Alias `pbai/<nama-model>` → id asli. Dibangun ulang dari urutan model
+    // yang sama dengan endpoint config supaya suffix bentokan konsisten.
+    // Alias lama `api:m-xxxxxxxx` masih diterima untuk klien tersimpan.
+    if (wantedModel.startsWith('pbai/') ||
+        /^api:m-[0-9a-f]{8}$/.test(wantedModel)) {
+      const entries = [];
       for (const m of serverModels) {
-        if (publicModelAlias(gatewayPublicIdFor(m, servers)) === alias) {
-          wantedModel = gatewayPublicIdFor(m, servers);
-          break;
+        entries.push({
+          id: gatewayPublicIdFor(m, servers),
+          name: m.name,
+          legacy: legacyPublicAlias(gatewayPublicIdFor(m, servers)),
+        });
+      }
+      for (const p of providers) {
+        const list = apiProviderModels(p);
+        for (const m of list) {
+          const id = apiProviderPublicId(p, m, list.length);
+          entries.push({ id, name: m.name || m.modelId, legacy: legacyPublicAlias(id) });
         }
       }
-      if (wantedModel === alias) {
-        for (const p of providers) {
-          const models = apiProviderModels(p);
-          for (const m of models) {
-            if (publicModelAlias(apiProviderPublicId(p, m, models.length)) === alias) {
-              wantedModel = apiProviderPublicId(p, m, models.length);
-              break;
-            }
-          }
-          if (wantedModel !== alias) break;
+      const aliasMap = buildPublicAliases(entries);
+      for (const entry of entries) {
+        const alias = aliasMap.get(entry.id) || entry.legacy;
+        if (alias === wantedModel || entry.legacy === wantedModel) {
+          wantedModel = entry.id;
+          break;
         }
       }
     }
@@ -6345,7 +6443,9 @@ async function handleGateway(request, env, pathname) {
     // Berlaku untuk provider eksternal (Provider API) dan local.
     const rpmSuppressed = modelConfig && modelConfig.rpmEnabled === false;
     const rpmLimit = rpmSuppressed ? 0 : accountRpmLimit(config, account);
-    const rpmModelId = String((modelConfig && modelConfig.modelId) || wantedModel || '');
+    const rpmModelId = publicAliases.get(
+      String((modelConfig && modelConfig.modelId) || wantedModel)) ||
+      String((modelConfig && modelConfig.modelId) || wantedModel || '');
     let rpmExceeded = false;
     let rpmInfo = null; // { used, limit } — ikut dicatat di log pemakaian
     if (rpmLimit > 0) {
@@ -6524,9 +6624,13 @@ async function handleGateway(request, env, pathname) {
     // Batasi output sesuai context & max output model (hasil auto-detect
     // `/props`). Ini satu-satunya penentu ukuran jawaban — aplikasi tidak
     // perlu mengirim `max_tokens` sendiri.
+    const responseMode = String(
+      request.headers.get('x-pb-mode') || 'auto').trim().toLowerCase();
+    const modeCap = Number(RESPONSE_MODE_CAPS[responseMode]) || 0;
     const tokenLimit = resolveMaxTokens(
       body, modelConfig,
-      String(request.headers.get('x-pb-boost') || '').toLowerCase() === '1');
+      String(request.headers.get('x-pb-boost') || '').toLowerCase() === '1',
+      modeCap);
     console.log('[gateway] max_tokens resolver', JSON.stringify({
       model: modelId,
       mode: tokenLimit.mode,
@@ -6538,6 +6642,7 @@ async function handleGateway(request, env, pathname) {
       maxTokens: tokenLimit.maxTokens,
       hardCap: tokenLimit.hardCap,
       freeModel: tokenLimit.freeModel === true,
+      responseMode,
       boosted: String(request.headers.get('x-pb-boost') || '').toLowerCase() === '1',
       error: tokenLimit.error || null,
     }));
@@ -6799,12 +6904,13 @@ async function handleGateway(request, env, pathname) {
           // cache, dan berapa token yang dihasilkan.
           const tokensPerSec = Number(timings.predicted_per_second) || 0;
           if (promptTokens > 0 || completionTokens > 0) {
-            await recordModelUsage(env, modelId, {
-              promptTokens,
-              cachedTokens,
-              completionTokens,
-              tokensPerSec,
-            });
+            await recordModelUsage(
+              env, publicAliases.get(modelId) || modelId, {
+                promptTokens,
+                cachedTokens,
+                completionTokens,
+                tokensPerSec,
+              });
           }
           if (!promptTokens && !completionTokens) {
             await recordIncompleteUsage(env, account, {
@@ -6975,7 +7081,7 @@ async function handleGateway(request, env, pathname) {
     // Statistik prompt cache per model (non-stream).
     const timings = responseData.timings || {};
     if (promptTokens > 0 || completionTokens > 0 || timings.prompt_n) {
-      await recordModelUsage(env, modelId, {
+      await recordModelUsage(env, publicAliases.get(modelId) || modelId, {
         promptTokens: promptTokens ||
           ((Number(timings.prompt_n) || 0) + (Number(timings.cache_n) || 0)),
         cachedTokens: Number(usage.cached_tokens) ||
