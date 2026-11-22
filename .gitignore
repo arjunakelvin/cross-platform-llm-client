@@ -110,3 +110,4 @@ local_plugins/llama_flutter_android/ios/llama_ios/*
 .dev.vars*
 !.dev.vars.example
 !.env.example
+Dekstop-Win/
