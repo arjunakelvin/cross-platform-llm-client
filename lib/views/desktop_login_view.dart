@@ -25,6 +25,14 @@ class _DesktopLoginViewState extends State<DesktopLoginView> {
   final _discord = Get.find<DiscordService>();
   late final String _code;
   late final bool _approvedByCallback;
+  Map<String, String> get _params {
+    final u = Uri.base;
+    if (u.queryParameters.isNotEmpty) return u.queryParameters;
+    final parts = u.fragment.split('?');
+    return parts.length < 2
+        ? const <String, String>{}
+        : Uri.splitQueryString(parts.sublist(1).join('?'));
+  }
   bool _busy = false;
   bool _done = false;
   String? _error;
@@ -40,7 +48,7 @@ class _DesktopLoginViewState extends State<DesktopLoginView> {
         _discord.sessionUser.value != null) {
       WidgetsBinding.instance.addPostFrameCallback((_) => _approve());
     }
-    _approvedByCallback = Uri.base.queryParameters['approved'] == '1';
+    _approvedByCallback = _params['approved'] == '1';
   }
 
   Future<void> _login() async {

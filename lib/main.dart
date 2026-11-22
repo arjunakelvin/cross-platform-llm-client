@@ -45,7 +45,17 @@ bool get isDiscordCallbackRoute {
 
 bool get isDesktopLoginRoute {
   if (!kIsWeb) return false;
-  return Uri.base.path.endsWith(AppRoutes.desktopLogin);
+  final u = Uri.base;
+  return u.path.endsWith(AppRoutes.desktopLogin) ||
+      u.fragment.endsWith(AppRoutes.desktopLogin);
+}
+
+Map<String, String> _webQueryParameters() {
+  final u = Uri.base;
+  if (u.queryParameters.isNotEmpty) return u.queryParameters;
+  final parts = u.fragment.split('?');
+  if (parts.length < 2) return const <String, String>{};
+  return Uri.splitQueryString(parts.sublist(1).join('?'));
 }
 
 /// Rute awal aplikasi: halaman callback OAuth / login desktop kalau memang
@@ -56,7 +66,7 @@ String _initialRoute() => isDiscordCallbackRoute
 
 void main() {
   if (kIsWeb && isDesktopLoginRoute) {
-    initialDesktopLoginCode = Uri.base.queryParameters['code'] ?? '';
+    initialDesktopLoginCode = _webQueryParameters()['code'] ?? '';
   }
   final appLogBuffer = <String>[];
 
@@ -70,6 +80,8 @@ void main() {
     // ErrorWidget builder — kalau ada widget crash, tampilkan kotak error
     // (bukan seluruh halaman blank) + detail dicatat ke log aplikasi.
     ErrorWidget.builder = (FlutterErrorDetails details) {
+      // ignore: avoid_print
+      print('[widget-error] ${details.exceptionAsString()}');
       appLog.error(
         'Render error: ${details.exceptionAsString()}',
         details: details.exception,
@@ -86,6 +98,8 @@ void main() {
       );
     };
     FlutterError.onError = (details) {
+      // ignore: avoid_print
+      print('[flutter-error] ${details.exceptionAsString()}');
       appLog.error(
         'Flutter error: ${details.exceptionAsString()}',
         details: details.exception,
