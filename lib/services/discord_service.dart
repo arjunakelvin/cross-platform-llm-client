@@ -303,6 +303,13 @@ class DiscordService extends GetxService {
     }
   }
 
+  Future<bool> beginLoginWithState(String state) async {
+    if (!isReady || !kIsWeb) return false;
+    await _hive.setSetting(AppConstants.keyDiscordOAuthState, state);
+    dso.discordOpenUrl(buildAuthorizeUrl(state));
+    return true;
+  }
+
   /// Builds the Discord authorize page URL for the given CSRF state.
   String buildAuthorizeUrl(String state) =>
       _buildAuthorizeUrl(state, redirectUri);

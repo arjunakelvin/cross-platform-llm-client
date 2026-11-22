@@ -3142,7 +3142,7 @@ async function handleDesktopAuth(request, env, pathname) {
     return jsonResponse(request, 200, {
       code,
       userCode: pretty,
-      verificationUrl: `${origin}/auth/discord?state=pbdesktop:${code}`,
+      verificationUrl: `${origin}/desktop-login?code=${encodeURIComponent(code)}`,
       expiresAt,
       intervalMs: DESKTOP_LOGIN_POLL_MS,
     });

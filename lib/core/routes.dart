@@ -9,6 +9,7 @@ import '../views/home_view.dart';
 import '../views/chat_view.dart';
 import '../views/task_view.dart';
 import '../views/discord_callback_view.dart';
+import '../views/desktop_login_view.dart';
 
 abstract class AppRoutes {
   static const home = '/';
@@ -18,6 +19,9 @@ abstract class AppRoutes {
   /// Endpoint callback OAuth Discord — didaftarkan di Discord Developer
   /// Portal → Redirects (https://piercingblow.ai.id/auth/discord).
   static const authDiscord = '/auth/discord';
+
+  /// Halaman persetujuan login desktop, dipanggil Orca.
+  static const desktopLogin = '/desktop-login';
 }
 
 class AppPages {
@@ -37,6 +41,11 @@ class AppPages {
     GetPage(
       name: AppRoutes.authDiscord,
       page: () => const DiscordCallbackView(),
+      transition: Transition.fadeIn,
+    ),
+    GetPage(
+      name: AppRoutes.desktopLogin,
+      page: () => const DesktopLoginView(),
       transition: Transition.fadeIn,
     ),
     GetPage(

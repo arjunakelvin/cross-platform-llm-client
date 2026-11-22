@@ -38,6 +38,7 @@ class _DiscordCallbackViewState extends State<DiscordCallbackView> {
     final discord = Get.find<DiscordService>();
     final hasCode = Uri.base.queryParameters.containsKey('code');
     final state = Uri.base.queryParameters['state'];
+    String? desktopCode;
 
     if (!hasCode) {
       // Bukan hasil callback — rapikan URL supaya tidak ada sisa parameter.
@@ -66,6 +67,7 @@ class _DiscordCallbackViewState extends State<DiscordCallbackView> {
     // perangkat bisa mengambil token lewat /api/auth/desktop/poll.
     if (state != null && state.startsWith('pbdesktop:')) {
       final code = state.substring('pbdesktop:'.length);
+      desktopCode = code;
       try {
         final res = await http.post(
           Uri.parse('${resolveApiOrigin()}/api/auth/desktop/approve'),
@@ -81,7 +83,9 @@ class _DiscordCallbackViewState extends State<DiscordCallbackView> {
       }
     }
     // Bersihkan address bar: URL callback (+ ?code=/?iss=) jangan ditinggal.
-    discord.resetCallbackUrl('/');
+    discord.resetCallbackUrl(_desktopApproved && desktopCode != null
+        ? '/desktop-login?code=$desktopCode&approved=1'
+        : '/');
     setState(() {
       _busy = false;
       _ok = true;
