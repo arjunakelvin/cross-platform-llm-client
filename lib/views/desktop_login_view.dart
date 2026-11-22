@@ -35,6 +35,11 @@ class _DesktopLoginViewState extends State<DesktopLoginView> {
     _code = initialDesktopLoginCode.isNotEmpty
         ? initialDesktopLoginCode
         : (Uri.base.queryParameters['code'] ?? '');
+    if (!_approvedByCallback &&
+        _code.isNotEmpty &&
+        _discord.sessionUser.value != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _approve());
+    }
     _approvedByCallback = Uri.base.queryParameters['approved'] == '1';
   }
 
@@ -52,6 +57,7 @@ class _DesktopLoginViewState extends State<DesktopLoginView> {
   }
 
   Future<void> _approve() async {
+    if (_done || _code.isEmpty || _discord.sessionToken.isEmpty) return;
     setState(() {
       _busy = true;
       _error = null;
