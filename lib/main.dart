@@ -34,6 +34,7 @@ import 'services/app_log_service.dart';
 import 'services/crash_reporting_service.dart';
 import 'services/image_generation_notification_service.dart';
 import 'core/constants.dart';
+import 'core/desktop_login_code.dart';
 
 /// True kalau user sedang membuka endpoint callback OAuth Discord
 /// (https://piercingblow.ai.id/auth/discord).
@@ -54,6 +55,9 @@ String _initialRoute() => isDiscordCallbackRoute
     : (isDesktopLoginRoute ? AppRoutes.desktopLogin : AppRoutes.home);
 
 void main() {
+  if (kIsWeb && isDesktopLoginRoute) {
+    initialDesktopLoginCode = Uri.base.queryParameters['code'] ?? '';
+  }
   final appLogBuffer = <String>[];
 
   runZonedGuarded(() async {

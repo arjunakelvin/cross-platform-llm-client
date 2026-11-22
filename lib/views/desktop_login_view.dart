@@ -5,6 +5,7 @@ import 'package:get/get.dart';
 import 'package:http/http.dart' as http;
 
 import '../core/api_origin.dart';
+import '../core/desktop_login_code.dart';
 import '../core/ui.dart';
 import '../services/dashboard_config_service.dart';
 import '../services/discord_service.dart';
@@ -31,7 +32,9 @@ class _DesktopLoginViewState extends State<DesktopLoginView> {
   @override
   void initState() {
     super.initState();
-    _code = Uri.base.queryParameters['code'] ?? '';
+    _code = initialDesktopLoginCode.isNotEmpty
+        ? initialDesktopLoginCode
+        : (Uri.base.queryParameters['code'] ?? '');
     _approvedByCallback = Uri.base.queryParameters['approved'] == '1';
   }
 
