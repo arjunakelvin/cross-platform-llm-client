@@ -1,6 +1,9 @@
+import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
+import 'package:http/http.dart' as http;
 
+import '../core/api_origin.dart';
 import '../core/ui.dart';
 import '../services/discord_service.dart';
 
@@ -23,6 +26,7 @@ class _DiscordCallbackViewState extends State<DiscordCallbackView> {
   bool _ok = false;
   String? _username;
   String? _message;
+  bool _desktopApproved = false;
 
   @override
   void initState() {
@@ -33,6 +37,7 @@ class _DiscordCallbackViewState extends State<DiscordCallbackView> {
   Future<void> _run() async {
     final discord = Get.find<DiscordService>();
     final hasCode = Uri.base.queryParameters.containsKey('code');
+    final state = Uri.base.queryParameters['state'];
 
     if (!hasCode) {
       // Bukan hasil callback — rapikan URL supaya tidak ada sisa parameter.
@@ -57,6 +62,24 @@ class _DiscordCallbackViewState extends State<DiscordCallbackView> {
 
     await discord.loadSessionAndAccess();
     if (!mounted) return;
+    // Login yang dimulai desktop: sampaikan session ke worker supaya
+    // perangkat bisa mengambil token lewat /api/auth/desktop/poll.
+    if (state != null && state.startsWith('pbdesktop:')) {
+      final code = state.substring('pbdesktop:'.length);
+      try {
+        final res = await http.post(
+          Uri.parse('${resolveApiOrigin()}/api/auth/desktop/approve'),
+          headers: {'Content-Type': 'application/json'},
+          body: jsonEncode({
+            'code': code,
+            'sessionToken': discord.sessionToken,
+          }),
+        );
+        _desktopApproved = res.statusCode == 200;
+      } catch (_) {
+        _desktopApproved = false;
+      }
+    }
     // Bersihkan address bar: URL callback (+ ?code=/?iss=) jangan ditinggal.
     discord.resetCallbackUrl('/');
     setState(() {
@@ -107,6 +130,11 @@ class _DiscordCallbackViewState extends State<DiscordCallbackView> {
                           : (_message ?? 'Terjadi kesalahan.')),
                   style: t.caption,
                 ),
+                if (_desktopApproved) ...[
+                  const SizedBox(height: 8),
+                  Text('Desktop login approved — you can close this window.',
+                      style: t.small.copyWith(color: t.green)),
+                ],
                 if (!_busy) ...[
                   const SizedBox(height: 18),
                   SizedBox(

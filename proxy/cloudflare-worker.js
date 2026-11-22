@@ -3114,6 +3114,88 @@ async function sessionAccount(env, request) {
   return { token, account: await applyAccountLifecycle(env, account) };
 }
 
+async function accountBySessionToken(env, token) {
+  if (!token) return null;
+  const accountId = await env.PB_KV.get(`session:${token}`);
+  if (!accountId) return null;
+  const account = await getJson(env.PB_KV, `account:${accountId}`, null);
+  return account ? { token, account } : null;
+}
+
+const DESKTOP_LOGIN_TTL_MS = 10 * 60 * 1000;
+const DESKTOP_LOGIN_POLL_MS = 2000;
+
+function normalizeDesktopCode(raw) {
+  return String(raw || '').toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 40);
+}
+
+async function handleDesktopAuth(request, env, pathname) {
+  const origin = new URL(request.url).origin;
+  if (pathname === '/api/auth/desktop/start' && request.method === 'POST') {
+    const code = crypto.randomUUID().replace(/-/g, '') +
+      crypto.randomUUID().replace(/-/g, '').slice(0, 8);
+    const expiresAt = Date.now() + DESKTOP_LOGIN_TTL_MS;
+    await env.PB_KV.put(`desktop_login:${code}`, JSON.stringify({
+      status: 'pending', createdAt: Date.now(), expiresAt,
+    }), { expirationTtl: Math.ceil(DESKTOP_LOGIN_TTL_MS / 1000) });
+    const pretty = code.toUpperCase().replace(/(.{4})/g, '$1-').replace(/-$/, '');
+    return jsonResponse(request, 200, {
+      code,
+      userCode: pretty,
+      verificationUrl: `${origin}/auth/discord?state=pbdesktop:${code}`,
+      expiresAt,
+      intervalMs: DESKTOP_LOGIN_POLL_MS,
+    });
+  }
+  if (pathname === '/api/auth/desktop/poll' && request.method === 'POST') {
+    let body;
+    try { body = await request.json(); } catch { body = {}; }
+    const code = normalizeDesktopCode(body.code);
+    if (!code) return jsonResponse(request, 400, { error: 'Missing code.' });
+    const entry = await getJson(env.PB_KV, `desktop_login:${code}`, null);
+    if (!entry || (Number(entry.expiresAt) || 0) <= Date.now()) {
+      return jsonResponse(request, 410, { error: 'Kode login kedaluwarsa.' });
+    }
+    if (entry.status !== 'approved') {
+      return jsonResponse(request, 428, { status: 'pending' });
+    }
+    await env.PB_KV.delete(`desktop_login:${code}`);
+    return jsonResponse(request, 200, {
+      status: 'ok',
+      token: entry.token,
+      account: entry.account || null,
+    });
+  }
+  if (pathname === '/api/auth/desktop/approve' && request.method === 'POST') {
+    let body;
+    try { body = await request.json(); } catch { body = {}; }
+    const code = normalizeDesktopCode(body.code);
+    const sessionToken = String(body.sessionToken || '').trim();
+    const session = await accountBySessionToken(env, sessionToken);
+    if (!session) {
+      return jsonResponse(request, 401, { error: 'Session tidak valid.' });
+    }
+    const entry = await getJson(env.PB_KV, `desktop_login:${code}`, null);
+    if (!entry || (Number(entry.expiresAt) || 0) <= Date.now()) {
+      return jsonResponse(request, 410, { error: 'Kode login kedaluwarsa.' });
+    }
+    await env.PB_KV.put(`desktop_login:${code}`, JSON.stringify({
+      ...entry,
+      status: 'approved',
+      token: sessionToken,
+      approvedAt: Date.now(),
+      account: {
+        id: session.account.id,
+        name: session.account.name || '',
+        tier: session.account.tier || '',
+      },
+    }), { expirationTtl: Math.max(60,
+      Math.ceil(((Number(entry.expiresAt) || Date.now()) - Date.now()) / 1000)) });
+    return jsonResponse(request, 200, { ok: true });
+  }
+  return jsonResponse(request, 404, { error: 'Unknown desktop auth endpoint.' });
+}
+
 /// Akun dari `Authorization: Bearer <sesi Discord | API key user>`.
 /// Dipakai gateway & endpoint kuota request. Hasilnya `{ account }` atau
 /// `{ status, error }` siap dikirim sebagai respons.
@@ -7345,6 +7427,10 @@ export default {
       // API key per akun untuk gateway (harus dicek sebelum handleAuth umum).
       if (pathname.startsWith('/api/auth/api-key')) {
         return await handleApiKey(request, env, pathname);
+      }
+      // Login desktop: device code → browser Discord → session token.
+      if (pathname.startsWith('/api/auth/desktop/')) {
+        return await handleDesktopAuth(request, env, pathname);
       }
       if (pathname.startsWith('/api/auth/')) {
         return await handleAuth(request, env, pathname);
