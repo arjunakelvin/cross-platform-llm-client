@@ -42,10 +42,16 @@ bool get isDiscordCallbackRoute {
   return Uri.base.path.endsWith(AppRoutes.authDiscord);
 }
 
-/// Rute awal aplikasi: halaman callback OAuth Discord kalau memang dibuka
-/// dari link, selain itu home.
-String _initialRoute() =>
-    isDiscordCallbackRoute ? AppRoutes.authDiscord : AppRoutes.home;
+bool get isDesktopLoginRoute {
+  if (!kIsWeb) return false;
+  return Uri.base.path.endsWith(AppRoutes.desktopLogin);
+}
+
+/// Rute awal aplikasi: halaman callback OAuth / login desktop kalau memang
+/// dibuka dari link, selain itu home.
+String _initialRoute() => isDiscordCallbackRoute
+    ? AppRoutes.authDiscord
+    : (isDesktopLoginRoute ? AppRoutes.desktopLogin : AppRoutes.home);
 
 void main() {
   final appLogBuffer = <String>[];
