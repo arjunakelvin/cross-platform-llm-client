@@ -5905,7 +5905,14 @@ function resolveMaxTokens(body, modelConfig, boost = false, modeCap = 0) {
   const requested = Number(body.max_tokens ?? body.max_completion_tokens) || 0;
   const mode = outputModeOf(modelConfig);
   const reasoning = isReasoningModel(modelConfig);
-  const minOutput = reasoning ? REASONING_MIN_OUTPUT : 1024;
+  // Minimum output harus masuk akal terhadap context model. Model lokal
+  // 4096 token tidak mungkin menyisakan 4096 token untuk reasoning, jadi
+  // dulu gateway selalu mengembalikan "Context penuh" dan frontend memicu
+  // kompaksi di pesan pertama.
+  const desiredMin = reasoning ? REASONING_MIN_OUTPUT : 1024;
+  const minOutput = contextSize > 0
+    ? Math.min(desiredMin, Math.max(256, Math.floor(contextSize / 2)))
+    : desiredMin;
   // Manual: batas hanya context yang terdeteksi otomatis (bukan angka
   // hardcode). Auto: cap aman 16k agar thinking tidak berlarut.
   // OpenRouter sering hanya punya `context` tanpa `max_output`. Kirim angka
