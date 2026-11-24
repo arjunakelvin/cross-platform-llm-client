@@ -3271,6 +3271,7 @@ async function handleAuth(request, env, pathname) {
         .filter((m) => m.enabled !== false)
         .filter((m) => m.active !== false)
         .filter((m) => !m.serverId || serverById.has(String(m.serverId)))
+        .filter((m) => !eventExpired(m))
         .map((m) => {
           const server = serverById.get(String(m.serverId || ''));
           return {
@@ -3312,7 +3313,7 @@ async function handleAuth(request, env, pathname) {
         if (!provider || !provider.id || provider.enabled === false) continue;
         const providerModels = apiProviderModels(provider);
         for (const model of providerModels) {
-          if (model.enabled === false) continue;
+          if (model.enabled === false || eventExpired(model)) continue;
           models.push(apiProviderModelEntry(
             provider, model, providerModels.length));
         }
@@ -5869,6 +5870,11 @@ function isReasoningModel(modelConfig) {
   return /r1|reason|think|qwen3|o[134]|deepseek-r|phi-4-reason/.test(id);
 }
 
+function eventExpired(model) {
+  const end = Number(model && model.eventEndAt) || 0;
+  return end > 0 && end <= Date.now();
+}
+
 function eventEndAtOf(model) {
   const raw = (model && (model.eventEndAt || model.eventEndDate)) || '';
   if (raw) {
@@ -6061,6 +6067,7 @@ async function handleGateway(request, env, pathname) {
             if (m.enabled === false) return false;
             // Model yang AI-nya belum dimuat tidak ditawarkan ke user.
             if (m.active === false) return false;
+            if (eventExpired(m)) return false;
             if (m.serverId && disabled.has(String(m.serverId))) return false;
             const tiers = m.tierAccess || ['free', 'pro', 'vip'];
             return tierAllows(userTier, tiers);
@@ -6079,7 +6086,7 @@ async function handleGateway(request, env, pathname) {
           if (!provider || !provider.id || provider.enabled === false) continue;
           const providerModels = apiProviderModels(provider);
           for (const model of providerModels) {
-            if (model.enabled === false) continue;
+            if (model.enabled === false || eventExpired(model)) continue;
             const entry = apiProviderModelEntry(
               provider, model, providerModels.length);
             const tiers = entry.tierAccess || ['free', 'pro', 'vip'];
@@ -6511,6 +6518,12 @@ async function handleGateway(request, env, pathname) {
     if (modelConfig.enabled === false) {
       return jsonResponse(request, 403, {
         error: `Model "${modelId}" dinonaktifkan admin.`,
+      });
+    }
+    if (eventExpired(modelConfig)) {
+      return jsonResponse(request, 403, {
+        error: `Event model "${modelId}" sudah berakhir.`,
+        code: 'event_expired',
       });
     }
 
