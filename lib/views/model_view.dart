@@ -847,6 +847,15 @@ class ModelView extends GetView<ModelController> {
     return '${date.day} ${months[date.month - 1]} ${date.year}';
   }
 
+  /// Label event model: tanggal berakhir + sisa hari.
+  static String _eventLabel(DateTime end) {
+    final days = end.difference(DateTime.now()).inDays;
+    final date = _addedDateLabel(end);
+    if (days < 0) return 'Berakhir $date';
+    if (days == 0) return 'Berakhir hari ini ($date)';
+    return 's.d. $date · $days hari';
+  }
+
   /// Angka dengan pemisah ribuan, contoh: 32,768.
   static String _fmtThousands(int value) {
     final s = value.toString();
@@ -929,6 +938,14 @@ class ModelView extends GetView<ModelController> {
                     children: [
                       AppTag(vendorFor(model.vendor).label, color: t.accent),
                       AppTag(tier.toUpperCase()),
+                      if (model.eventEndDate != null)
+                        AppTag(
+                          _eventLabel(model.eventEndDate!),
+                          icon: model.isFreeTier
+                              ? Icons.card_giftcard_rounded
+                              : Icons.event_rounded,
+                          color: model.isFreeTier ? t.orange : t.accent,
+                        ),
                       AppTag(model.usesTokens ? 'Token quota' : 'Credit'),
                       if (!model.rpmEnabled) AppTag('Bebas RPM', color: t.accent),
                       if (model.provider == 'external')
@@ -1371,6 +1388,12 @@ class ModelView extends GetView<ModelController> {
                     ? 'Login Discord untuk melihat sisa RPM'
                     : _quotaLabel(quota, model.modelId),
               ),
+              if (model.eventEndDate != null)
+                _modelDetailRow(
+                  ctx,
+                  'Event',
+                  '${model.isFreeTier ? '🎁 ' : ''}${_eventLabel(model.eventEndDate!)}',
+                ),
               if (model.addedAt != null)
                 _modelDetailRow(
                     ctx, 'Ditambahkan', _addedDateLabel(model.addedAt!)),

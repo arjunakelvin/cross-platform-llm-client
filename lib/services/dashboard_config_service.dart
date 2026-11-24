@@ -30,6 +30,7 @@ class AdminModelInfo {
     this.capabilities = const ['text'],
     this.rpmEnabled = true,
     this.addedAt,
+    this.eventEndAt = 0,
     this.vendor = 'other',
     this.healthStatus = 'online',
     this.outputMode = 'auto',
@@ -69,6 +70,18 @@ class AdminModelInfo {
   /// Tanggal model ditambahkan ke dashboard (null untuk data lama yang
   /// belum punya `createdAt`).
   final DateTime? addedAt;
+
+  /// Tanggal berakhirnya event model (ms since epoch). 0 = tanpa event.
+  final int eventEndAt;
+
+  /// Model tier FREE menampilkan ikon kado & tanggal event di UI.
+  bool get isFreeTier => tierAccess
+      .map((t) => t.trim().toLowerCase())
+      .contains('free');
+
+  DateTime? get eventEndDate => eventEndAt > 0
+      ? DateTime.fromMillisecondsSinceEpoch(eventEndAt)
+      : null;
 
   /// Id vendor/perusahaan pembuat model (mis. `deepseek`, `anthropic`) —
   /// dipilih admin di dashboard. Dipakai untuk menampilkan logo brand dan
@@ -765,6 +778,7 @@ class DashboardConfigService extends GetxService {
               : 'auto',
           reasoning: item['reasoning'] == true || item['thinking'] == true,
           addedAt: _dateFromMillis(item['createdAt']),
+          eventEndAt: _int(item['eventEndAt']),
         ));
       }
     }

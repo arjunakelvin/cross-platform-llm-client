@@ -1471,6 +1471,7 @@ function cleanProviderModel(raw, index, defaults) {
       : !!source.capabilitiesAuto,
     // Tanggal ditambahkan; dipertahankan dari entri lama oleh cleanApiProvider.
     createdAt: Number(source.createdAt) || 0,
+    eventEndAt: Number(source.eventEndAt) || 0,
     pricing: cleanPricing(source.pricing, defaults.pricing),
     enabled: source.enabled === undefined ? true : !!source.enabled,
   };
@@ -2656,6 +2657,7 @@ function apiProviderModelEntry(provider, model, total) {
     vendor: resolveVendor(model.vendor, model),
     // Tanggal model ditambahkan ke provider (diisi server saat disimpan).
     createdAt: Number(model.createdAt) || 0,
+    eventEndAt: eventEndAtOf({ ...model, tierAccess: tiers }),
     // Aplikasi menyembunyikan baris "Sisa RPM" untuk model ini - kuotanya
     // dihitung lewat wallet (token untuk FREE, kredit untuk VIP/PRO berharga).
     rpmEnabled: model.rpmEnabled === false ? false : true,
@@ -3298,6 +3300,7 @@ async function handleAuth(request, env, pathname) {
             vendor: resolveVendor(m.vendor, m),
             // Tanggal model ditambahkan — ditampilkan di daftar model app.
             createdAt: Number(m.createdAt) || 0,
+            eventEndAt: eventEndAtOf(m),
             // Aplikasi tidak menampilkan sisa RPM untuk model yang bebas RPM.
             rpmEnabled: m.rpmEnabled === false ? false : true,
           };
@@ -5866,6 +5869,21 @@ function isReasoningModel(modelConfig) {
   return /r1|reason|think|qwen3|o[134]|deepseek-r|phi-4-reason/.test(id);
 }
 
+function eventEndAtOf(model) {
+  const raw = (model && (model.eventEndAt || model.eventEndDate)) || '';
+  if (raw) {
+    const n = Number(raw);
+    if (Number.isFinite(n) && n > 0) return n > 1e12 ? n : n * 1000;
+    const parsed = Date.parse(String(raw));
+    if (Number.isFinite(parsed)) return parsed;
+  }
+  const created = Number(model && model.createdAt) || 0;
+  const tiers = (model && Array.isArray(model.tierAccess))
+    ? model.tierAccess : [];
+  if (created && tiers.includes('free')) return created + 30 * 86400000;
+  return 0;
+}
+
 function outputModeOf(modelConfig) {
   const mode = String((modelConfig && modelConfig.outputMode) || '')
     .trim().toLowerCase();
@@ -7316,6 +7334,9 @@ async function handleServerModels(request, env, pathname) {
       rpmEnabled: body.rpmEnabled !== undefined
         ? !!body.rpmEnabled
         : (base.rpmEnabled === undefined ? true : !!base.rpmEnabled),
+      eventEndAt: body.eventEndAt !== undefined
+        ? Number(body.eventEndAt) || 0
+        : (Number(base.eventEndAt) || 0),
       capabilities: (() => {
         if (body.capabilities !== undefined) {
           return sanitizeCapabilities(body.capabilities);

@@ -1108,6 +1108,11 @@ async with aiohttp.ClientSession() as session:<br>
         <div class="hint">Kalau dinonaktifkan, model disembunyikan dari daftar
           user dan request ke model ini ditolak — walaupun harganya diisi.</div>
       </div>
+      <div style="margin-top:12px">
+        <label for="smEventEndAt">Event model berakhir</label>
+        <input type="date" id="smEventEndAt">
+        <div class="hint">Kosongkan untuk tanpa event. Model FREE menampilkan ikon kado &amp; tanggal event di aplikasi.</div>
+      </div>
       <div style="margin-top:14px;display:flex;gap:8px;justify-content:flex-end">
         <button id="cancelModelDialog">Batal</button>
         <button class="primary" id="saveModelEntry">Simpan perubahan</button>
@@ -3246,6 +3251,11 @@ function fillModelFormFrom(model) {
     $('smModeFree').checked = true;
   }
   $('smEnabled').checked = !model || model.enabled !== false;
+  const smEvent = $('smEventEndAt');
+  if (smEvent) {
+    const end = Number(model && model.eventEndAt) || 0;
+    smEvent.value = end > 0 ? new Date(end).toISOString().slice(0, 10) : '';
+  }
   updatePricingModeFields();
 }
 
@@ -3480,6 +3490,10 @@ $('saveModelEntry').addEventListener('click', async () => {
     inputPer1M: mode === '1m' ? (Number($('smInputPer1M').value) || 0) : 0,
     outputPer1M: mode === '1m' ? (Number($('smOutputPer1M').value) || 0) : 0,
   };
+  const eventRaw = ($('smEventEndAt') || {}).value || '';
+  const eventEndAt = eventRaw
+    ? new Date(eventRaw + 'T23:59:59').getTime()
+    : 0;
   try {
     await api('POST', '/api/admin/server-models', {
       modelId,
@@ -3498,6 +3512,7 @@ $('saveModelEntry').addEventListener('click', async () => {
       // Kemampuan terdeteksi otomatis oleh Worker — tidak dikirim dari sini.
       vendor: $('smVendor') ? $('smVendor').value : 'auto',
       enabled: $('smEnabled').checked,
+      eventEndAt,
     });
     await loadGatewayData(true);
     closeModelDialog();
@@ -3650,6 +3665,10 @@ function providerModelRowHtml(model) {
         '<label style="margin:0;font-size:11px;color:var(--muted);display:flex;align-items:center;gap:4px">' +
           '<input type="checkbox" data-f="reasoning"' + (m.reasoning ? ' checked' : '') + '> Reasoning / thinking</label>' +
       '</div>' +
+        '<label style="margin:0;font-size:11px;color:var(--muted);white-space:nowrap">Event berakhir</label>' +
+        '<input type="date" data-f="eventEndAt" style="width:150px" ' +
+          'value="' + escapeAttr(m.eventEndAt ? new Date(Number(m.eventEndAt)).toISOString().slice(0, 10) : '') + '">' +
+      '</div>' +
       '<div style="width:100%;font-size:10.5px;color:var(--muted)">Auto memakai 80% sisa context (maks 16k; reasoning minimal 4k). Manual dibatasi maks 32k &amp; sisa context. Kemampuan model terdeteksi otomatis.</div>' +
     '</div>' +
     '</div>';
@@ -3700,6 +3719,10 @@ function collectProviderModels() {
       reasoning: checked('reasoning'),
       // Kemampuan terdeteksi otomatis oleh Worker — tidak dikirim dari sini.
       vendor: (get('vendor') || {}).value || 'auto',
+      eventEndAt: (() => {
+        const v = (get('eventEndAt') || {}).value || '';
+        return v ? new Date(v + 'T23:59:59').getTime() : 0;
+      })(),
     };
   }).filter((m) => m.modelId);
 }
