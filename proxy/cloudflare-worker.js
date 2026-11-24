@@ -5877,10 +5877,6 @@ function eventEndAtOf(model) {
     const parsed = Date.parse(String(raw));
     if (Number.isFinite(parsed)) return parsed;
   }
-  const created = Number(model && model.createdAt) || 0;
-  const tiers = (model && Array.isArray(model.tierAccess))
-    ? model.tierAccess : [];
-  if (created && tiers.includes('free')) return created + 30 * 86400000;
   return 0;
 }
 

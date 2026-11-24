@@ -925,6 +925,14 @@ class ModelView extends GetView<ModelController> {
                           overflow: TextOverflow.ellipsis,
                         ),
                       ),
+                      if (model.isFreeTier) ...[
+                        const SizedBox(width: 6),
+                        Tooltip(
+                          message: 'Model FREE',
+                          child: Icon(Icons.card_giftcard_rounded,
+                              size: 14, color: t.orange),
+                        ),
+                      ],
                       if (isActive) ...[
                         const SizedBox(width: 8),
                         AppTag('Active', color: t.accent),
@@ -941,10 +949,8 @@ class ModelView extends GetView<ModelController> {
                       if (model.eventEndDate != null)
                         AppTag(
                           _eventLabel(model.eventEndDate!),
-                          icon: model.isFreeTier
-                              ? Icons.card_giftcard_rounded
-                              : Icons.event_rounded,
-                          color: model.isFreeTier ? t.orange : t.accent,
+                          icon: Icons.event_rounded,
+                          color: t.accent,
                         ),
                       AppTag(model.usesTokens ? 'Token quota' : 'Credit'),
                       if (!model.rpmEnabled) AppTag('Bebas RPM', color: t.accent),
