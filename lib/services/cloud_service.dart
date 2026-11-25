@@ -1264,6 +1264,13 @@ class CloudService extends GetxService {
     throw lastError ?? Exception('No custom endpoint configured');
   }
 
+  /// Status upstream yang bersifat sementara dan aman dicoba ulang.
+  /// Sama dengan daftar `isRetryableUpstreamStatus` di worker supaya perilaku
+  /// retry aplikasi dan gateway konsisten.
+  bool _isRetryableHttpStatus(int status) {
+    return status == 429 || status == 502 || status == 503 || status == 504;
+  }
+
   /// Turns an API error body into a readable message, pulling `error.message`
   /// out of OpenAI-style JSON instead of dumping the raw response.
   String _friendlyApiError(String label, int statusCode, String body) {
@@ -1302,6 +1309,12 @@ class CloudService extends GetxService {
       hint = ' Check that the model ID exists on this provider.';
     } else if (statusCode == 429) {
       hint = ' Rate limited — wait a moment and try again.';
+    } else if (statusCode == 431) {
+      // 431 = Request Header Fields Too Large. Biasanya berasal dari
+      // gateway/proxy di depan provider. Beri petunjuk concret supaya user
+      // tidak mengira jawaban model yang error.
+      hint = ' The gateway rejected the request (431). Retry once more or '
+          'switch model/provider if it keeps happening.';
     } else {
       hint = '';
     }
@@ -1716,9 +1729,57 @@ class CloudService extends GetxService {
     final client = http.Client();
     _activeStreamClient = client;
     try {
-      final response = await client.send(request).timeout(streamConnectTimeout);
+      var response = await client.send(request).timeout(streamConnectTimeout);
       if (response.statusCode != 200) {
         final body = await response.stream.bytesToString();
+        // Status transient (rate limit sementara / gateway timeout / backend
+        // sehat-sehat saja error sementara) → coba ulang sebelum menyerah.
+        // Sebelumnya langsung error out, padahal worker sudah punya retry
+        // key-level — sekarang retry aplikasi juga punya lapisan sendiri.
+        if (retryAttempt < _maxStreamRetries && _isRetryableHttpStatus(response.statusCode)) {
+          // Kuota RPM per model yang habis tidak bisa diselamatkan retry —
+          // laporkan apa adanya supaya UI bisa memulai hitung mundur.
+          var rpmQuota = false;
+          try {
+            final decoded = jsonDecode(body);
+            if (decoded is Map && decoded['quota'] == 'rpm') rpmQuota = true;
+          } catch (_) {}
+          if (response.statusCode == 429 && rpmQuota) {
+            return _friendlyApiError(providerLabel, response.statusCode, body);
+          }
+          final retryAfter = response.headers['retry-after'];
+          final serverDelay = retryAfter == null
+              ? null
+              : Duration(seconds: int.tryParse(retryAfter.trim()) ?? 0);
+          final delay = (response.statusCode == 429 &&
+                  serverDelay != null &&
+                  serverDelay.inSeconds > 0 &&
+                  serverDelay.inSeconds <= 30)
+              ? serverDelay
+              : (retryAttempt == 0
+                  ? const Duration(milliseconds: 500)
+                  : const Duration(milliseconds: 1200));
+          await Future<void>.delayed(delay);
+          if (_cancelled) return 'ERROR: Request cancelled.';
+          return await _streamOpenAICompatible(
+            endpoint: endpoint,
+            providerLabel: providerLabel,
+            messages: messages,
+            imageBase64: imageBase64,
+            temperature: temperature,
+            maxTokens: maxTokens,
+            extraHeaders: {
+              ...modeHeaders,
+              'X-PB-Retry': '1',
+            },
+            onToken: onToken,
+            onQueue: onQueue,
+            modelOverride: modelOverride,
+            authOverride: authOverride,
+            allowNonStreamFallback: allowNonStreamFallback,
+            retryAttempt: retryAttempt + 1,
+          );
+        }
         return _friendlyApiError(providerLabel, response.statusCode, body);
       }
       _captureGatewayUsage(response.headers);

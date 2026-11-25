@@ -98,6 +98,46 @@ void main() {
     expect(await send([]), startsWith('ERROR:'));
   });
 
+  test('a transient 429 is retried and answered', () async {
+    var attempts = 0;
+    respond = (res) async {
+      attempts++;
+      if (attempts == 1) {
+        res.statusCode = 429;
+        res.headers.add('Retry-After', '0');
+        res.write(jsonEncode({
+          'error': {'message': 'Rate limit exceeded'}
+        }));
+        await res.close();
+        return;
+      }
+      res.write(_chunk('Recovered answer', finish: 'stop'));
+      res.write('data: [DONE]\n\n');
+      await res.close();
+    };
+    final result = await send([]);
+    expect(result, 'Recovered answer');
+    expect(attempts, 2);
+  });
+
+  test('an exhausted RPM quota 429 is reported without useless retries',
+      () async {
+    var attempts = 0;
+    respond = (res) async {
+      attempts++;
+      res.statusCode = 429;
+      res.write(jsonEncode({
+        'error': 'RPM 15 untuk model "pbai/test" sudah habis.',
+        'quota': 'rpm',
+      }));
+      await res.close();
+    };
+    final result = await send([]);
+    expect(result, startsWith('ERROR:'));
+    expect(result, contains('RPM 15'));
+    expect(attempts, 1);
+  });
+
   test('a stream that ends without [DONE] keeps the partial answer', () async {
     respond = (res) async {
       res.write(_chunk('Half an answer'));

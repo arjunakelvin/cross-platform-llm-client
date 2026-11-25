@@ -1178,32 +1178,39 @@ class ChatController extends GetxController {
               final context = web.formatContext(query, results);
               streamingResponse.value = '';
               isStreaming.value = true;
-              rawResponse = await cloud.sendMessage(
-                  messages: [
-                    {
-                      'role': 'system',
-                      'content': '$systemPromptForSend\n\n$context',
+              try {
+                rawResponse = await cloud.sendMessage(
+                    messages: [
+                      {
+                        'role': 'system',
+                        'content': '$systemPromptForSend\n\n$context',
+                      },
+                      ...cloudHistory,
+                      {'role': 'user', 'content': effectiveText},
+                    ],
+                    imageCapable: imageCapable,
+                    textCapable: textCapable,
+                    wantsImage: wantsImg,
+                    responseMode: responseVariant.value,
+                    onQueue: (status) {
+                      if (generationId != _generationSerial) return;
+                      queueStatus.value =
+                  (status.isWaiting || status.retrying) ? status : null;
                     },
-                    ...cloudHistory,
-                    {'role': 'user', 'content': effectiveText},
-                  ],
-                  imageCapable: imageCapable,
-                  textCapable: textCapable,
-                  wantsImage: wantsImg,
-                  responseMode: responseVariant.value,
-                  onQueue: (status) {
-                    if (generationId != _generationSerial) return;
-                    queueStatus.value =
-                (status.isWaiting || status.retrying) ? status : null;
-                  },
-                  onToken: (token) {
-                    if (generationId != _generationSerial) return;
-                    queueStatus.value = null;
-                    streamingResponse.value += token;
-                    trackThoughtTiming();
-                    _scrollToBottom();
-                  },
-                );
+                    onToken: (token) {
+                      if (generationId != _generationSerial) return;
+                      queueStatus.value = null;
+                      streamingResponse.value += token;
+                      trackThoughtTiming();
+                      _scrollToBottom();
+                    },
+                  );
+              } catch (_) {
+                // Request kedua bisa gagal (rate limit / stream putus). Jangan
+                // buang jawaban pertama yang sudah bersih dari directive —
+                // tetap tampilkan supaya user tidak melihat error alih-alih
+                // jawaban, seperti yang terjadi pada semua model saat web search.
+              }
               }
             } finally {
               isSearching.value = false;

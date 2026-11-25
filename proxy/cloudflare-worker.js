@@ -104,7 +104,9 @@ async function ipRateLimitAllowed(env, request, account, config) {
     (limits[tier] || limits.free);
   const used = Number(await env.PB_KV.get(key)) || 0;
   if (used >= limit) return false;
-  await env.PB_KV.put(key, String(used + 1), { expirationTtl: 120 });
+  // Key sudah dipotong per menit → TTL 60 detik. TTL 2 menit membuat key
+  // menit lama bertumpang tindih dengan bucket baru saat KV masih konsisten.
+  await env.PB_KV.put(key, String(used + 1), { expirationTtl: 60 });
   return true;
 }
 
@@ -618,13 +620,14 @@ function corsHeaders(request) {
   return headers;
 }
 
-function jsonResponse(request, status, data) {
+function jsonResponse(request, status, data, extraHeaders = {}) {
   return new Response(JSON.stringify(data), {
     status,
     headers: {
       ...corsHeaders(request),
       'Content-Type': 'application/json; charset=utf-8',
       'Cache-Control': 'no-store',
+      ...extraHeaders,
     },
   });
 }
@@ -6395,11 +6398,14 @@ async function handleGateway(request, env, pathname) {
 
     // Anti-abuse: batasi request per IP sebelum menyentuh upstream.
     if (!await ipRateLimitAllowed(env, request, account, config)) {
+      // Bucket limiter per menit → beri tahu klien kapan jendela berikutnya
+      // dibuka supaya retry tidak membombardir worker terus-menerus.
+      const retryAfter = Math.max(1, 60 - (Math.floor(Date.now() / 1000) % 60));
       return jsonResponse(request, 429, {
         error: 'Terlalu banyak request dari alamat ini. Tunggu sebentar '
           + 'sebelum mencoba lagi.',
         code: 'ip_rate_limit',
-      });
+      }, { 'Retry-After': String(retryAfter) });
     }
 
     const servers = await getJson(env.PB_KV, 'mgr_servers', []);
@@ -6914,12 +6920,21 @@ async function handleGateway(request, env, pathname) {
         stream: body.stream === true,
         durationMs: Date.now() - startedAt,
       });
+      // Teruskan Retry-After penyedia (atau default 2 detik) supaya klien bisa
+      // mundur sebelum retry — mencegah 429 berulang saat web search mengirim
+      // request kedua untuk model yang sama.
+      const retryAfterRaw = Number(upstream.headers.get('retry-after'));
+      const retryAfter = Number.isFinite(retryAfterRaw) && retryAfterRaw > 0
+        ? Math.min(30, Math.ceil(retryAfterRaw))
+        : 2;
       return jsonResponse(request, upstream.status, {
         error: message,
         code: 'upstream_error',
         upstreamStatus: upstream.status,
         model: modelId,
-      });
+      }, upstream.status === 429
+        ? { 'Retry-After': String(retryAfter) }
+        : {});
     }
 
     // Streaming (SSE) dinormalisasi ke format OpenAI. Backend llama-server
