@@ -179,7 +179,7 @@ class SettingsView extends GetView<SettingsController> {
                       color: Color(0xFFFF41C8), size: 18),
                 ),
                 title: 'Portofolio',
-                subtitle: 'Arjuna Kelvin Pratama · cyberpunk neon',
+                subtitle: 'Arjuna Kelvin Pratama',
                 chevron: true,
                 onTap: () => Get.toNamed(AppRoutes.portfolio),
               ),
