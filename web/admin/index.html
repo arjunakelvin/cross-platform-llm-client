@@ -425,6 +425,86 @@
   @media (min-width: 1400px) {
     .ap-model-scroll { max-height: 420px; }
   }
+
+  /* ── Cyber theme ─────────────────────────────────────────────────── */
+  :root {
+    --bg: #04070e; --card: #090f1c; --line: #16344a;
+    --text: #d9f4ff; --muted: #7fa6bb;
+    --accent: #00e5ff; --green: #00ff9c; --red: #ff3b6b;
+    --orange: #ffb02e; --magenta: #ff41c8;
+  }
+  body {
+    background:
+      radial-gradient(circle at 14% -12%, rgba(0,229,255,.13), transparent 42%),
+      radial-gradient(circle at 96% 0%, rgba(255,65,200,.09), transparent 38%),
+      linear-gradient(rgba(0,229,255,.035) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(0,229,255,.035) 1px, transparent 1px),
+      var(--bg);
+    background-size: auto, auto, 36px 36px, 36px 36px, auto;
+  }
+  body::before {
+    content: ''; position: fixed; inset: 0; z-index: 999;
+    pointer-events: none;
+    background: repeating-linear-gradient(to bottom,
+      transparent 0 3px, rgba(0,0,0,.16) 3px 4px);
+    opacity: .32;
+  }
+  h1, h2 { text-shadow: 0 0 14px rgba(0,229,255,.32); }
+  .card {
+    background: linear-gradient(160deg, rgba(0,229,255,.05), transparent 38%), var(--card);
+    border-color: rgba(0,229,255,.27);
+    box-shadow: inset 0 0 0 1px rgba(0,229,255,.05),
+                0 0 22px rgba(0,229,255,.06);
+  }
+  .card h2::before { content: '// '; color: var(--magenta); }
+  .sidebar, .topbar { background: rgba(5,10,20,.93); }
+  .nav-label { color: var(--magenta); }
+  .nav-item:hover { background: rgba(0,229,255,.08); color: #eaffff; }
+  .nav-item.active {
+    background: rgba(0,229,255,.14); color: #eaffff;
+    border-color: rgba(0,229,255,.5);
+    box-shadow: 0 0 16px rgba(0,229,255,.2),
+                inset 0 0 12px rgba(0,229,255,.06);
+  }
+  .brand .logo {
+    background: linear-gradient(135deg, #00e5ff, #ff41c8);
+    color: #030812; box-shadow: 0 0 18px rgba(0,229,255,.4);
+  }
+  button {
+    background: linear-gradient(180deg, #10202e, #0a1420);
+    border-color: rgba(0,229,255,.25);
+  }
+  button:hover {
+    border-color: var(--accent); box-shadow: 0 0 12px rgba(0,229,255,.18);
+  }
+  button.primary {
+    background: linear-gradient(135deg, #00c8e6, #007d9c);
+    border-color: var(--accent); color: #02131a; font-weight: 600;
+  }
+  button.danger { color: var(--red); border-color: rgba(255,59,107,.4); }
+  input[type=text], input[type=password], input[type=number],
+  input[type=url], select, textarea {
+    background: #050b15; border-color: rgba(0,229,255,.22); color: #eaffff;
+  }
+  input:focus, select:focus, textarea:focus {
+    outline: 1px solid var(--accent);
+    box-shadow: 0 0 0 3px rgba(0,229,255,.08);
+  }
+  .mono { color: #7fe9ff; }
+  .hint { color: var(--muted); }
+  th { color: var(--magenta); }
+  .pill.active { background: rgba(0,255,156,.14); color: var(--green); }
+  .pill.banned { background: rgba(255,59,107,.14); color: var(--red); }
+  .status.ok { color: var(--green); text-shadow: 0 0 8px rgba(0,255,156,.4); }
+  .status.err { color: var(--red); }
+  .table-scroll { background: #050b15; }
+  .cyber-badge {
+    display: inline-block; padding: 1px 7px; border-radius: 4px;
+    border: 1px solid rgba(0,229,255,.45); color: var(--accent);
+    font: 10.5px/1.6 ui-monospace, SFMono-Regular, Menlo, monospace;
+    text-transform: uppercase; letter-spacing: .06em;
+    box-shadow: inset 0 0 8px rgba(0,229,255,.08);
+  }
 </style>
 </head>
 <body>
@@ -485,6 +565,8 @@
           <span class="ico">✓</span> Log ACC</button>
         <button class="nav-item" data-view="prompt">
           <span class="ico">✎</span> System prompt</button>
+        <button class="nav-item" data-view="skills">
+          <span class="ico">◈</span> Model skills</button>
         <button class="nav-item" data-view="update">
           <span class="ico">⬆</span> Update &amp; Download</button>
       </nav>
@@ -1446,6 +1528,69 @@ async with aiohttp.ClientSession() as session:<br>
     </div>
     </section>
 
+    <section class="view" id="view-skills">
+    <div class="card">
+      <h2>Model skills — file Markdown</h2>
+      <p class="hint" style="margin:0 0 12px">
+        Skill dari file <span class="mono">SKILL.md</span> disimpan di server
+        (worker) dan disuntikkan ke prompt model <b>sebelum</b> jawaban dibuat.
+        Isi file <b>tidak pernah</b> dikirim ke aplikasi/user. Kategori diambil
+        dari nama model: <span class="cyber-badge">claude</span> hanya untuk
+        Claude/Anthropic, <span class="cyber-badge">deepseek</span> untuk
+        DeepSeek, dan seterusnya. Skill baru <b>ditambahkan</b>, tidak menimpa
+        skill yang sudah ada.
+      </p>
+      <div class="row">
+        <div>
+          <label for="skillModel">Model tertentu (opsional)</label>
+          <select id="skillModel">
+            <option value="">— Semua model dalam kategori —</option>
+          </select>
+        </div>
+        <div>
+          <label for="skillCategory">Kategori (otomatis dari model)</label>
+          <select id="skillCategory">
+            <option value="claude">claude</option>
+            <option value="deepseek">deepseek</option>
+            <option value="gemini">gemini</option>
+            <option value="gpt">gpt</option>
+            <option value="qwen">qwen</option>
+            <option value="kimi">kimi</option>
+            <option value="mistral">mistral</option>
+            <option value="grok">grok</option>
+            <option value="llama">llama</option>
+            <option value="glm">glm</option>
+            <option value="minimax">minimax</option>
+            <option value="cohere">cohere</option>
+            <option value="nvidia">nvidia</option>
+            <option value="other">other</option>
+          </select>
+        </div>
+      </div>
+      <label for="skillMd">Isi file SKILL.md</label>
+      <textarea id="skillMd" rows="10" spellcheck="false"
+        placeholder="---&#10;name: nama-skill&#10;description: ...&#10;---&#10;Tulis instruksi skill di sini…"></textarea>
+      <div class="hint">Frontmatter <span class="mono">name:</span> dipakai sebagai
+        nama skill. Baris <span class="mono">---</span> tidak ikut disuntikkan ke model.</div>
+      <div style="margin-top:12px; display:flex; gap:8px; flex-wrap:wrap">
+        <button class="primary" id="saveSkillBtn">Tambah skill</button>
+        <button id="refreshSkillsBtn">Refresh daftar</button>
+      </div>
+      <div class="status" id="skillStatus"></div>
+    </div>
+    <div class="card">
+      <h2>Daftar skill tersimpan</h2>
+      <div class="table-scroll"><table>
+        <thead><tr>
+          <th>Nama</th><th>Kategori</th><th>Model</th>
+          <th>Ditambah</th><th>Aksi</th>
+        </tr></thead>
+        <tbody id="skillRows"></tbody>
+      </table></div>
+      <div class="hint">Hapus hanya mencabut satu entri — skill lain tetap utuh.</div>
+    </div>
+    </section>
+
     <section class="view" id="view-update">
     <div class="card">
       <h2>Update &amp; Download</h2>
@@ -1540,6 +1685,7 @@ const ADMIN_VIEWS = {
   logs: 'Log',
   devices: 'Perangkat & IP',
   prompt: 'System prompt',
+  skills: 'Model skills',
   update: 'Update & Download',
 };
 let currentView = 'server';
@@ -1583,6 +1729,8 @@ function showView(name) {
     loadPlanOrders(ordersFilter);
   } else if (name === 'update') {
     loadUpdateConfig();
+  } else if (name === 'skills') {
+    loadModelSkills();
   }
 }
 
@@ -1633,6 +1781,105 @@ function isMissingEndpoint(error) {
   return (error && error.status === 404) ||
     message.includes('unknown admin endpoint');
 }
+
+// ── Model skills (file Markdown, admin only) ──────────────────────────
+// Kategori diambil dari NAMA MODEL — sama dengan aturan di worker.
+const SKILL_CATEGORIES = ['claude', 'deepseek', 'gemini', 'gpt', 'qwen',
+  'kimi', 'mistral', 'grok', 'llama', 'glm', 'minimax', 'cohere', 'nvidia',
+  'other'];
+
+function skillCategoryForName(name) {
+  const text = String(name || '').toLowerCase();
+  const rules = [
+    ['claude', /claude|anthropic/],
+    ['deepseek', /deepseek/],
+    ['gemini', /gemini|google|gemma/],
+    ['gpt', /\bgpt\b|chatgpt|openai|\bo[1345](?:-|\b)/],
+    ['qwen', /qwen/],
+    ['kimi', /kimi|moonshot/],
+    ['mistral', /mistral/],
+    ['grok', /grok|\bxai\b/],
+    ['llama', /llama|meta/],
+    ['glm', /glm|zhipu/],
+    ['minimax', /minimax/],
+    ['cohere', /cohere|command-r/],
+    ['nvidia', /nvidia|nemotron/],
+  ];
+  for (const [category, pattern] of rules) {
+    if (pattern.test(text)) return category;
+  }
+  return 'other';
+}
+
+function skillProviderModelId(provider, model) {
+  const models = Array.isArray(provider.models)
+    ? provider.models.filter((m) => m && m.modelId) : [];
+  if (!models.length || (models.length === 1 && models[0].key === 'default')) {
+    return 'api:' + provider.id;
+  }
+  return 'api:' + provider.id + ':' + String((model && model.key) || '');
+}
+
+async function loadModelSkills() {
+  const status = $('skillStatus');
+  try {
+    const [skillData, modelData, providerData] = await Promise.all([
+      api('GET', '/api/admin/model-skills').catch(() => ({ skills: [] })),
+      api('GET', '/api/admin/server-models').catch(() => ({ models: [] })),
+      api('GET', '/api/admin/api-providers').catch(() => ({ providers: [] })),
+    ]);
+    const skills = Array.isArray(skillData.skills) ? skillData.skills : [];
+    const options = ['<option value="">— Semua model dalam kategori —</option>'];
+    skillModelNames = {};
+    for (const m of (modelData.models || [])) {
+      if (!m.modelId) continue;
+      const label = m.name || m.modelId;
+      skillModelNames[m.modelId] = label;
+      options.push('<option value="' + escapeAttr(m.modelId) + '">' +
+        escapeHtml(label) + ' · ' +
+        escapeHtml(skillCategoryForName(label)) + '</option>');
+    }
+    for (const p of (providerData.providers || [])) {
+      const models = Array.isArray(p.models) && p.models.length
+        ? p.models
+        : [{ key: 'default', modelId: p.model, name: p.name || p.model }];
+      for (const m of models) {
+        if (!m || !m.modelId) continue;
+        const id = skillProviderModelId(p, m);
+        const label = m.name || m.modelId;
+        skillModelNames[id] = label;
+        options.push('<option value="' + escapeAttr(id) + '">' +
+          escapeHtml(label) + ' · ' +
+          escapeHtml(skillCategoryForName(label)) + '</option>');
+      }
+    }
+    const select = $('skillModel');
+    const previous = select.value;
+    select.innerHTML = options.join('');
+    if (previous && Array.from(select.options).some((o) => o.value === previous)) {
+      select.value = previous;
+    }
+
+    const rows = $('skillRows');
+    rows.innerHTML = skills.length ? skills.map((s) => {
+      const created = s.createdAt
+        ? new Date(s.createdAt).toLocaleString() : '—';
+      return '<tr>' +
+        '<td>' + escapeHtml(s.name || 'skill') + '</td>' +
+        '<td><span class="cyber-badge">' + escapeHtml(s.category || '-') + '</span></td>' +
+        '<td class="mono">' + escapeHtml(s.modelId || 'kategori') + '</td>' +
+        '<td>' + escapeHtml(created) + '</td>' +
+        '<td><button class="danger" data-skill-del="' +
+          escapeAttr(s.id) + '">Hapus</button></td>' +
+        '</tr>';
+    }).join('')
+      : '<tr><td colspan="5" class="hint">Belum ada skill tersimpan.</td></tr>';
+    setStatus(status, skills.length + ' skill tersimpan', true);
+  } catch (e) {
+    setStatus(status, String((e && e.message) || e), false);
+  }
+}
+let skillModelNames = {};
 
 function tierOptions(selected) {
   const tiers = (config && config.tiers) || ['free'];
@@ -2639,6 +2886,52 @@ $('clearSystemPrompt').addEventListener('click', () => {
     + 'bawaannya.')) return;
   $('sysPrompt').value = '';
   saveSystemPrompt('');
+});
+
+// ─── Model skills (file MD) ────────────────────────────────────────
+$('skillModel').addEventListener('change', () => {
+  const id = $('skillModel').value;
+  if (id && skillModelNames[id]) {
+    $('skillCategory').value = skillCategoryForName(skillModelNames[id]);
+  }
+});
+
+$('saveSkillBtn').addEventListener('click', async () => {
+  const md = $('skillMd').value.trim();
+  if (!md) {
+    setStatus($('skillStatus'), 'Tempel isi file SKILL.md dulu.', false);
+    return;
+  }
+  try {
+    const result = await api('POST', '/api/admin/model-skills', {
+      modelId: $('skillModel').value.trim(),
+      category: $('skillCategory').value,
+      md,
+    });
+    $('skillMd').value = '';
+    setStatus($('skillStatus'), result.duplicate
+      ? 'Skill sudah tersimpan sebelumnya — tidak diduplikat.'
+      : 'Skill ditambahkan. Skill lama tidak ditimpa.', true);
+    await loadModelSkills();
+  } catch (e) {
+    setStatus($('skillStatus'), String((e && e.message) || e), false);
+  }
+});
+
+$('refreshSkillsBtn').addEventListener('click', () => loadModelSkills());
+
+$('skillRows').addEventListener('click', async (ev) => {
+  const btn = ev.target.closest('[data-skill-del]');
+  if (!btn) return;
+  if (!confirm('Cabut skill ini? Skill lain tetap tersimpan.')) return;
+  try {
+    await api('DELETE', '/api/admin/model-skills/' +
+      encodeURIComponent(btn.dataset.skillDel));
+    await loadModelSkills();
+    setStatus($('skillStatus'), 'Skill dicabut.', true);
+  } catch (e) {
+    setStatus($('skillStatus'), String((e && e.message) || e), false);
+  }
 });
 
 // ─── Plans & ACC ─────────────────────────────────────────────────
