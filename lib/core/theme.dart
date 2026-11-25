@@ -12,16 +12,20 @@ class AppTheme {
   static ThemeData _buildTheme(Brightness brightness) {
     final isDark = brightness == Brightness.dark;
 
-    // Apple system backgrounds
-    final bg = isDark ? Colors.black : Colors.white;
-    final surface = isDark ? const Color(0xFF1C1C1E) : const Color(0xFFF2F2F7);
-    final surfaceHigh = isDark ? const Color(0xFF2C2C2E) : const Color(0xFFE5E5EA);
-    final card = isDark ? const Color(0xFF1C1C1E) : Colors.white;
-    final textPrimary = isDark ? Colors.white : Colors.black;
-    final textMuted = isDark ? const Color(0xFF8E8E93) : const Color(0xFF8E8E93);
+    // Cyber palet: navy gelap + neon. Light tetap terang tapi bernuansa cyan.
+    final bg = isDark ? AppColors.bg : const Color(0xFFF2FAFF);
+    final surface = isDark ? AppColors.surface : const Color(0xFFE8F7FF);
+    final surfaceHigh = isDark ? AppColors.surfaceLight : const Color(0xFFD8EEF8);
+    final card = isDark ? AppColors.card : Colors.white;
+    final textPrimary =
+        isDark ? AppColors.textPrimary : const Color(0xFF06131C);
+    final textMuted =
+        isDark ? AppColors.textSecondary : const Color(0xFF42657A);
+    final accent = isDark ? AppColors.primary : const Color(0xFF007D9C);
+    final onAccent = isDark ? const Color(0xFF02131A) : Colors.white;
     final separator = isDark
-        ? Colors.white.withValues(alpha: 0.08)
-        : Colors.black.withValues(alpha: 0.08);
+        ? AppColors.primary.withValues(alpha: 0.16)
+        : AppColors.primary.withValues(alpha: 0.18);
 
     return ThemeData(
       brightness: brightness,
@@ -32,7 +36,7 @@ class AppTheme {
       dividerColor: separator,
       colorScheme: ColorScheme(
         brightness: brightness,
-        primary: isDark ? const Color(0xFF0A84FF) : AppColors.primary,
+        primary: accent,
         onPrimary: Colors.white,
         secondary: AppColors.secondary,
         onSecondary: textPrimary,
@@ -61,7 +65,7 @@ class AppTheme {
           fontWeight: FontWeight.w600,
           color: textPrimary,
         ),
-        iconTheme: IconThemeData(color: isDark ? const Color(0xFF0A84FF) : AppColors.primary),
+        iconTheme: IconThemeData(color: accent),
         systemOverlayStyle: isDark ? SystemUiOverlayStyle.light : SystemUiOverlayStyle.dark,
       ),
 
@@ -79,7 +83,7 @@ class AppTheme {
       // ── Bottom Nav ──
       bottomNavigationBarTheme: BottomNavigationBarThemeData(
         backgroundColor: bg,
-        selectedItemColor: isDark ? const Color(0xFF0A84FF) : AppColors.primary,
+        selectedItemColor: accent,
         unselectedItemColor: textMuted,
         type: BottomNavigationBarType.fixed,
         elevation: 0,
@@ -102,7 +106,7 @@ class AppTheme {
         ),
         focusedBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(12),
-          borderSide: BorderSide(color: isDark ? const Color(0xFF0A84FF) : AppColors.primary, width: 1),
+          borderSide: BorderSide(color: accent, width: 1),
         ),
         hintStyle: GoogleFonts.inter(color: textMuted, fontSize: 15),
         labelStyle: GoogleFonts.inter(color: textMuted, fontSize: 14),
@@ -111,8 +115,8 @@ class AppTheme {
       // ── Buttons ──
       elevatedButtonTheme: ElevatedButtonThemeData(
         style: ElevatedButton.styleFrom(
-          backgroundColor: isDark ? const Color(0xFF0A84FF) : AppColors.primary,
-          foregroundColor: Colors.white,
+          backgroundColor: accent,
+          foregroundColor: onAccent,
           elevation: 0,
           padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 14),
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
@@ -122,7 +126,7 @@ class AppTheme {
 
       outlinedButtonTheme: OutlinedButtonThemeData(
         style: OutlinedButton.styleFrom(
-          foregroundColor: isDark ? const Color(0xFF0A84FF) : AppColors.primary,
+          foregroundColor: accent,
           side: BorderSide(color: separator),
           padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
@@ -132,15 +136,15 @@ class AppTheme {
 
       textButtonTheme: TextButtonThemeData(
         style: TextButton.styleFrom(
-          foregroundColor: isDark ? const Color(0xFF0A84FF) : AppColors.primary,
+          foregroundColor: accent,
           textStyle: GoogleFonts.inter(fontSize: 15, fontWeight: FontWeight.w500),
         ),
       ),
 
       filledButtonTheme: FilledButtonThemeData(
         style: FilledButton.styleFrom(
-          backgroundColor: isDark ? const Color(0xFF0A84FF) : AppColors.primary,
-          foregroundColor: Colors.white,
+          backgroundColor: accent,
+          foregroundColor: onAccent,
           elevation: 0,
           padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
@@ -151,13 +155,13 @@ class AppTheme {
       // ── Switches & Sliders ──
       switchTheme: SwitchThemeData(
         thumbColor: WidgetStateProperty.resolveWith((states) {
-          if (states.contains(WidgetState.selected)) return Colors.white;
-          return isDark ? const Color(0xFF8E8E93) : Colors.white;
+          if (states.contains(WidgetState.selected)) return onAccent;
+          return textMuted;
         }),
         trackColor: WidgetStateProperty.resolveWith((states) {
           final color = states.contains(WidgetState.selected)
-              ? const Color(0xFF34C759)
-              : (isDark ? const Color(0xFF39393D) : const Color(0xFFD1D1D6));
+              ? AppColors.success
+              : surfaceHigh;
           // Fade locked switches so they don't look interactive.
           return states.contains(WidgetState.disabled)
               ? color.withValues(alpha: 0.4)
@@ -167,7 +171,7 @@ class AppTheme {
       ),
 
       sliderTheme: SliderThemeData(
-        activeTrackColor: isDark ? const Color(0xFF0A84FF) : AppColors.primary,
+        activeTrackColor: accent,
         inactiveTrackColor: surfaceHigh,
         thumbColor: Colors.white,
         overlayColor: AppColors.primary.withValues(alpha: 0.1),
@@ -178,7 +182,7 @@ class AppTheme {
       // ── Chips ──
       chipTheme: ChipThemeData(
         backgroundColor: surface,
-        selectedColor: (isDark ? const Color(0xFF0A84FF) : AppColors.primary).withValues(alpha: 0.14),
+        selectedColor: (accent).withValues(alpha: 0.14),
         labelStyle: GoogleFonts.inter(fontSize: 13, fontWeight: FontWeight.w500),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
         side: BorderSide(color: separator),
@@ -189,11 +193,11 @@ class AppTheme {
       segmentedButtonTheme: SegmentedButtonThemeData(
         style: ButtonStyle(
           backgroundColor: WidgetStateProperty.resolveWith((states) {
-            if (states.contains(WidgetState.selected)) return (isDark ? const Color(0xFF0A84FF) : AppColors.primary).withValues(alpha: 0.14);
+            if (states.contains(WidgetState.selected)) return (accent).withValues(alpha: 0.14);
             return Colors.transparent;
           }),
           foregroundColor: WidgetStateProperty.resolveWith((states) {
-            if (states.contains(WidgetState.selected)) return isDark ? const Color(0xFF0A84FF) : AppColors.primary;
+            if (states.contains(WidgetState.selected)) return accent;
             return textMuted;
           }),
           side: WidgetStateProperty.all(BorderSide(color: separator)),
@@ -205,17 +209,17 @@ class AppTheme {
       // ── Misc ──
       dividerTheme: DividerThemeData(color: separator, thickness: 0.5),
       dialogTheme: DialogThemeData(
-        backgroundColor: isDark ? const Color(0xFF2C2C2E) : Colors.white,
+        backgroundColor: surfaceHigh,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
         titleTextStyle: GoogleFonts.inter(fontSize: 17, fontWeight: FontWeight.w600, color: textPrimary),
       ),
       bottomSheetTheme: BottomSheetThemeData(
-        backgroundColor: isDark ? const Color(0xFF1C1C1E) : Colors.white,
+        backgroundColor: surface,
         shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(16))),
       ),
       floatingActionButtonTheme: FloatingActionButtonThemeData(
-        backgroundColor: isDark ? const Color(0xFF0A84FF) : AppColors.primary,
-        foregroundColor: Colors.white,
+        backgroundColor: accent,
+        foregroundColor: onAccent,
         elevation: 0,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
       ),
@@ -227,17 +231,17 @@ class AppTheme {
       ),
       radioTheme: RadioThemeData(
         fillColor: WidgetStateProperty.resolveWith((states) {
-          if (states.contains(WidgetState.selected)) return isDark ? const Color(0xFF0A84FF) : AppColors.primary;
+          if (states.contains(WidgetState.selected)) return accent;
           return textMuted;
         }),
       ),
       progressIndicatorTheme: ProgressIndicatorThemeData(
-        color: isDark ? const Color(0xFF0A84FF) : AppColors.primary,
+        color: accent,
         linearTrackColor: surfaceHigh,
       ),
       snackBarTheme: SnackBarThemeData(
-        backgroundColor: isDark ? const Color(0xFF2C2C2E) : const Color(0xFF1C1C1E),
-        contentTextStyle: GoogleFonts.inter(fontSize: 14, color: Colors.white),
+        backgroundColor: surfaceHigh,
+        contentTextStyle: GoogleFonts.inter(fontSize: 14, color: textPrimary),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
         behavior: SnackBarBehavior.floating,
       ),
@@ -247,19 +251,19 @@ class AppTheme {
   // Bubble colors
   static Color userBubbleColor(BuildContext context) {
     return Theme.of(context).brightness == Brightness.dark
-        ? const Color(0xFF0A84FF)
-        : const Color(0xFF007AFF);
+        ? AppColors.userBubble
+        : const Color(0xFF007D9C);
   }
 
   static Color aiBubbleColor(BuildContext context) {
     return Theme.of(context).brightness == Brightness.dark
-        ? const Color(0xFF1C1C1E)
-        : const Color(0xFFF2F2F7);
+        ? AppColors.aiBubble
+        : const Color(0xFFF2FAFF);
   }
 
   static Color cmdBubbleColor(BuildContext context) {
     return Theme.of(context).brightness == Brightness.dark
-        ? const Color(0xFF1A2E1A)
-        : const Color(0xFFDCFCE7);
+        ? AppColors.cmdBubble
+        : const Color(0xFFD8F8E8);
   }
 }

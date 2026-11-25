@@ -7,10 +7,8 @@ import 'haptics.dart';
 
 export '../widgets/tonal_button.dart';
 
-/// Shared design system — the same visual language as the home and chat
-/// screens: plain white/black pages, quiet neutral surfaces with hairline
-/// borders, sentence-case section labels, and one accent colour (blue) used
-/// sparingly for the primary action.
+/// Shared design system — cyber visual language: navy pages, neon-cyan
+/// accents, magenta highlights, hairline glow borders, and quiet surfaces.
 ///
 /// Prefer these widgets over hand-rolled containers so every screen matches.
 class AppTokens {
@@ -50,25 +48,25 @@ class AppTokens {
     final d = Theme.of(context).brightness == Brightness.dark;
     return AppTokens._(
       isDark: d,
-      bg: d ? Colors.black : Colors.white,
-      text: d ? Colors.white : const Color(0xFF0B0B0C),
-      muted: d ? const Color(0xFF8E8E93) : const Color(0xFF6E6E73),
-      faint: d ? const Color(0xFF5A5A5F) : const Color(0xFFAEAEB2),
-      accent: d ? const Color(0xFF0A84FF) : const Color(0xFF007AFF),
-      surface: d ? const Color(0xFF141416) : const Color(0xFFF5F5F7),
-      surfacePressed: d ? const Color(0xFF1E1E21) : const Color(0xFFEBEBED),
+      bg: d ? const Color(0xFF04070E) : const Color(0xFFF2FAFF),
+      text: d ? const Color(0xFFD9F4FF) : const Color(0xFF06131C),
+      muted: d ? const Color(0xFF7FA6BB) : const Color(0xFF42657A),
+      faint: d ? const Color(0xFF547588) : const Color(0xFF7BA0B4),
+      accent: d ? const Color(0xFF00E5FF) : const Color(0xFF007D9C),
+      surface: d ? const Color(0xFF0A1220) : const Color(0xFFE8F7FF),
+      surfacePressed: d ? const Color(0xFF10243A) : const Color(0xFFD8EEF8),
       fill: d
-          ? Colors.white.withValues(alpha: 0.08)
-          : Colors.black.withValues(alpha: 0.05),
+          ? const Color(0xFF00E5FF).withValues(alpha: 0.08)
+          : const Color(0xFF007D9C).withValues(alpha: 0.06),
       outline: d
-          ? Colors.white.withValues(alpha: 0.14)
-          : Colors.black.withValues(alpha: 0.10),
+          ? const Color(0xFF00E5FF).withValues(alpha: 0.28)
+          : const Color(0xFF007D9C).withValues(alpha: 0.20),
       hairline: d
-          ? Colors.white.withValues(alpha: 0.07)
-          : Colors.black.withValues(alpha: 0.06),
-      green: d ? const Color(0xFF30D158) : const Color(0xFF28A745),
-      orange: d ? const Color(0xFFFF9F0A) : const Color(0xFFE08600),
-      red: d ? const Color(0xFFFF453A) : const Color(0xFFE5342B),
+          ? const Color(0xFF00E5FF).withValues(alpha: 0.12)
+          : const Color(0xFF007D9C).withValues(alpha: 0.10),
+      green: d ? const Color(0xFF00FF9C) : const Color(0xFF008F63),
+      orange: d ? const Color(0xFFFFB02E) : const Color(0xFFB36900),
+      red: d ? const Color(0xFFFF3B6B) : const Color(0xFFC42450),
     );
   }
 

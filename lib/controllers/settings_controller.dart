@@ -25,7 +25,8 @@ class SettingsController extends GetxController {
   final SecureKeyStore _secure = Get.find<SecureKeyStore>();
 
   // Observable settings
-  final themeMode = ThemeMode.system.obs;
+  // Cyber palette paling enak di dark — jadi default aplikasi.
+  final themeMode = ThemeMode.dark.obs;
   final inferenceMode = 'local'.obs; // 'local' or 'cloud'
   final cloudProvider = 'openrouter'.obs;
   final openaiKey = ''.obs;
@@ -1618,7 +1619,8 @@ class SettingsController extends GetxController {
     SystemChrome.setSystemUIOverlayStyle(SystemUiOverlayStyle(
       statusBarColor: Colors.transparent,
       statusBarIconBrightness: isDark ? Brightness.light : Brightness.dark,
-      systemNavigationBarColor: isDark ? Colors.black : Colors.white,
+      systemNavigationBarColor:
+          isDark ? const Color(0xFF04070E) : const Color(0xFFF2FAFF),
       systemNavigationBarIconBrightness:
           isDark ? Brightness.light : Brightness.dark,
     ));
@@ -1631,7 +1633,7 @@ class SettingsController extends GetxController {
       case 'dark':
         return ThemeMode.dark;
       default:
-        return ThemeMode.system;
+        return ThemeMode.dark;
     }
   }
 }
