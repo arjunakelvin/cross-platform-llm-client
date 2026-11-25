@@ -48,7 +48,7 @@ class _PortfolioViewState extends State<PortfolioView>
   late final AnimationController _slide = AnimationController(
       vsync: this, duration: const Duration(milliseconds: 560));
   late final AnimationController _type = AnimationController(
-      vsync: this, duration: const Duration(milliseconds: 2300));
+      vsync: this, duration: const Duration(milliseconds: 4500));
 
   bool _introDone = false;
   bool _showIntro = true;
@@ -81,8 +81,9 @@ class _PortfolioViewState extends State<PortfolioView>
   }
 
   double _skillProgress(int index) {
-    final start = 0.42 + index * 0.08;
-    return ((_type.value - start) / 0.26).clamp(0.0, 1.0);
+    // Jendela tiap skill tidak saling bertumpuk dan semua selesai di 1.0.
+    final start = 0.40 + index * 0.07;
+    return ((_type.value - start) / 0.25).clamp(0.0, 1.0);
   }
 
   Future<void> _openExternal(String url) async {
@@ -210,7 +211,9 @@ class _PortfolioViewState extends State<PortfolioView>
                 ClipRRect(
                   borderRadius: BorderRadius.circular(99),
                   child: LinearProgressIndicator(
-                    value: p,
+                    // Isi bar mengikuti NILAI skill (78% → 0.78), bukan
+                    // progres animasi — supaya tidak terlihat penuh.
+                    value: (percent / 100) * p,
                     minHeight: 10,
                     backgroundColor: const Color(0xFF123047),
                     valueColor: AlwaysStoppedAnimation<Color>(neon),
