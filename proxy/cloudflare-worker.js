@@ -1380,28 +1380,53 @@ function isRetryableUpstreamStatus(status) {
 // dipakai model Claude/Anthropic, "deepseek" hanya model DeepSeek, dst.
 const MODEL_SKILLS_KEY = 'model_skills';
 
+// Aturan kategori dipakai dua arah: cocokkan NAMA MODEL (saat memakai skill)
+// dan NAMA FILE upload (saat admin menambah skill).
+const SKILL_CATEGORY_RULES = [
+  ['claude', /claude|anthropic/],
+  ['deepseek', /deepseek/],
+  ['gemini', /gemini|google|gemma/],
+  ['gpt', /\bgpt\b|chatgpt|openai|\bo[1345](?:-|\b)/],
+  ['qwen', /qwen/],
+  ['kimi', /kimi|moonshot/],
+  ['mistral', /mistral/],
+  ['grok', /grok|\bxai\b/],
+  ['llama', /llama|meta/],
+  ['glm', /glm|zhipu/],
+  ['minimax', /minimax/],
+  ['cohere', /cohere|command-r/],
+  ['nvidia', /nvidia|nemotron/],
+];
+
+function skillCategoryFromText(text) {
+  const value = String(text || '').toLowerCase();
+  for (const [category, pattern] of SKILL_CATEGORY_RULES) {
+    if (pattern.test(value)) return category;
+  }
+  return '';
+}
+
 function skillCategoryOfModel(model) {
   const text = String(
     (model && (model.name || '')) + ' ' +
     (model && (model.backendModelId || '')) + ' ' +
-    (model && (model.modelId || ''))).toLowerCase();
-  const rules = [
-    ['claude', /claude|anthropic/],
-    ['deepseek', /deepseek/],
-    ['gemini', /gemini|google|gemma/],
-    ['gpt', /\bgpt\b|chatgpt|openai|\bo[1345](?:-|\b)/],
-    ['qwen', /qwen/],
-    ['kimi', /kimi|moonshot/],
-    ['mistral', /mistral/],
-    ['grok', /grok|\bxai\b/],
-    ['llama', /llama|meta/],
-    ['glm', /glm|zhipu/],
-    ['minimax', /minimax/],
-    ['cohere', /cohere|command-r/],
-    ['nvidia', /nvidia|nemotron/],
-  ];
-  for (const [category, pattern] of rules) {
-    if (pattern.test(text)) return category;
+    (model && (model.modelId || '')) + ' ' +
+    (model && (model.vendor || ''))).toLowerCase();
+  return skillCategoryFromText(text) || 'other';
+}
+
+/// Kategori hasil upload: dibaca dari nama file / path folder, lalu dari
+/// frontmatter MD. File `SKILL.md` (nama generik, tanpa vendor) dianggap
+/// berasal dari folder Claude-BugHunter → kategori `claude`.
+function skillCategoryOfUpload(filename, md) {
+  const fromName = skillCategoryFromText(String(filename || ''));
+  if (fromName) return fromName;
+  const front = /^---\s*\n([\s\S]*?)\n---/.exec(String(md || ''));
+  const fromFront = skillCategoryFromText(front ? front[1] : '');
+  if (fromFront) return fromFront;
+  const base = String(filename || '').split(/[\\/]/).pop().toLowerCase();
+  if (base === 'skill.md' || base === 'skills.md' || base === 'readme.md') {
+    return 'claude';
   }
   return 'other';
 }
@@ -4048,52 +4073,19 @@ async function handleAdmin(request, env, pathname) {
       if (!parsed.body) {
         return jsonResponse(request, 400, { error: 'File MD tidak ada isinya.' });
       }
-      const modelId = String((data && data.modelId) || '').trim();
-      let category = String((data && data.category) || '')
-        .trim().toLowerCase().slice(0, 32);
-      if (modelId) {
-        const [serverModels, providers] = await Promise.all([
-          getJson(env.PB_KV, 'server_models', []),
-          apiProviderList(env),
-        ]);
-        const models = [];
-        for (const m of (Array.isArray(serverModels) ? serverModels : [])) {
-          models.push(m);
-        }
-        for (const provider of (Array.isArray(providers) ? providers : [])) {
-          for (const m of apiProviderModels(provider)) {
-            models.push({
-              ...m,
-              modelId: apiProviderPublicId(provider, m, apiProviderModels(provider).length),
-            });
-          }
-        }
-        const picked = models.find((m) =>
-          String(m.modelId) === modelId ||
-          String(m.backendModelId || '') === modelId ||
-          String(m.name || '') === modelId);
-        if (!picked) {
-          return jsonResponse(request, 404, {
-            error: `Model "${modelId}" tidak ditemukan di dashboard.`,
-          });
-        }
-        const detected = skillCategoryOfModel(picked);
-        if (category && category !== detected) {
-          return jsonResponse(request, 400, {
-            error: `Kategori "${category}" tidak cocok dengan model ` +
-              `"${picked.name || modelId}" (kategori: ${detected}).`,
-          });
-        }
-        category = detected;
-      }
-      if (!category) {
-        return jsonResponse(request, 400, {
-          error: 'Pilih model atau kategori skill dulu.',
-        });
-      }
-      // Sidik jari sederhana untuk mencegah duplikat kalau admin menekan
-      // "simpan" dua kali. Skill lama TIDAK pernah ditimpa/dihapus.
-      const input = `${modelId}|${category}|${parsed.body}`;
+      // MODE UPLOAD: server yang menentukan kategori dari NAMA FILE / folder,
+      // bukan dari pilihan browser. Admin tinggal upload — skill otomatis
+      // dipakai model dengan vendor/nama yang cocok (claude, deepseek, ...).
+      const filename = String((data && data.filename) || '')
+        .trim().slice(0, 200);
+      const detected = skillCategoryOfUpload(filename, rawMd);
+      // File SKILL.md generik (dari Claude-BugHunter) tidak menyebut vendor
+      // di namanya — default ke `claude`, sesuai aturan "khusus Claude".
+      const category = detected === 'other' ? 'claude' : detected;
+      const modelId = ''; // berlaku untuk semua model dalam kategori
+      // Sidik jari sederhana untuk mencegah duplikat kalau admin upload
+      // file yang sama dua kali. Skill lama TIDAK pernah ditimpa/dihapus.
+      const input = `${filename}|${category}|${parsed.body}`;
       let hash = 2166136261;
       for (let i = 0; i < input.length; i++) {
         hash ^= input.charCodeAt(i);
@@ -4109,6 +4101,7 @@ async function handleAdmin(request, env, pathname) {
         id: `sk_${Date.now().toString(36)}_${fingerprint.slice(0, 8)}`,
         modelId,
         category,
+        filename,
         name: parsed.name || String((data && data.name) || '').trim().slice(0, 80) ||
           `${category}-skill`,
         body: parsed.body,
@@ -6746,6 +6739,9 @@ async function handleGateway(request, env, pathname) {
             providerConfig, providerModel, apiProviderModels(providerConfig).length),
           backendModelId: providerModel.modelId,
           name: providerModel.name || providerModel.modelId,
+          // Vendor ikut dipakai saat mencocokkan kategori skill (mis.
+          // vendor "anthropic" → kategori claude).
+          vendor: providerModel.vendor || providerConfig.vendor || '',
           serverId: '',
           apiUrl: providerConfig.baseUrl,
           apiKey: providerConfig.apiKey,

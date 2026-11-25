@@ -1559,46 +1559,22 @@ async with aiohttp.ClientSession() as session:<br>
       <p class="hint" style="margin:0 0 12px">
         Skill dari file <span class="mono">SKILL.md</span> disimpan di server
         (worker) dan disuntikkan ke prompt model <b>sebelum</b> jawaban dibuat.
-        Isi file <b>tidak pernah</b> dikirim ke aplikasi/user. Kategori diambil
-        dari nama model: <span class="cyber-badge">claude</span> hanya untuk
-        Claude/Anthropic, <span class="cyber-badge">deepseek</span> untuk
-        DeepSeek, dan seterusnya. Skill baru <b>ditambahkan</b>, tidak menimpa
-        skill yang sudah ada.
+        Isi file <b>tidak pernah</b> dikirim ke aplikasi/user. Kategori
+        <b>dibaca otomatis dari nama file/folder</b> saat upload:
+        <span class="cyber-badge">claude.md</span> → Claude/Anthropic,
+        <span class="cyber-badge">deepseek.md</span> → DeepSeek, dst.
+        File <span class="mono">SKILL.md</span> generik dari folder
+        Claude-BugHunter otomatis masuk kategori <b>claude</b>. Skill baru
+        <b>ditambahkan</b>, tidak menimpa skill yang sudah ada.
       </p>
-      <div class="row">
-        <div>
-          <label for="skillModel">Model tertentu (opsional)</label>
-          <select id="skillModel">
-            <option value="">— Semua model dalam kategori —</option>
-          </select>
-        </div>
-        <div>
-          <label for="skillCategory">Kategori (otomatis dari model)</label>
-          <select id="skillCategory">
-            <option value="claude">claude</option>
-            <option value="deepseek">deepseek</option>
-            <option value="gemini">gemini</option>
-            <option value="gpt">gpt</option>
-            <option value="qwen">qwen</option>
-            <option value="kimi">kimi</option>
-            <option value="mistral">mistral</option>
-            <option value="grok">grok</option>
-            <option value="llama">llama</option>
-            <option value="glm">glm</option>
-            <option value="minimax">minimax</option>
-            <option value="cohere">cohere</option>
-            <option value="nvidia">nvidia</option>
-            <option value="other">other</option>
-          </select>
-        </div>
-      </div>
-      <label for="skillMd">Isi file SKILL.md</label>
-      <textarea id="skillMd" rows="10" spellcheck="false"
-        placeholder="---&#10;name: nama-skill&#10;description: ...&#10;---&#10;Tulis instruksi skill di sini…"></textarea>
-      <div class="hint">Frontmatter <span class="mono">name:</span> dipakai sebagai
-        nama skill. Baris <span class="mono">---</span> tidak ikut disuntikkan ke model.</div>
+      <label for="skillFiles">Upload file skill (.md, bisa banyak sekaligus)</label>
+      <input type="file" id="skillFiles" multiple
+        accept=".md,.markdown,.txt,text/markdown,text/plain">
+      <div class="hint">Nama file menentukan kategori — tidak perlu memilih model
+        atau kategori manual. Frontmatter <span class="mono">name:</span> dipakai
+        sebagai nama skill, baris <span class="mono">---</span> tidak disuntikkan.</div>
       <div style="margin-top:12px; display:flex; gap:8px; flex-wrap:wrap">
-        <button class="primary" id="saveSkillBtn">Tambah skill</button>
+        <button class="primary" id="uploadSkillsBtn">Upload &amp; aktifkan skill</button>
         <button id="refreshSkillsBtn">Refresh daftar</button>
       </div>
       <div class="status" id="skillStatus"></div>
@@ -1607,7 +1583,7 @@ async with aiohttp.ClientSession() as session:<br>
       <h2>Daftar skill tersimpan</h2>
       <div class="table-scroll"><table>
         <thead><tr>
-          <th>Nama</th><th>Kategori</th><th>Model</th>
+          <th>Nama</th><th>Kategori</th><th>File</th>
           <th>Ditambah</th><th>Aksi</th>
         </tr></thead>
         <tbody id="skillRows"></tbody>
@@ -1807,92 +1783,22 @@ function isMissingEndpoint(error) {
     message.includes('unknown admin endpoint');
 }
 
-// ── Model skills (file Markdown, admin only) ──────────────────────────
-// Kategori diambil dari NAMA MODEL — sama dengan aturan di worker.
-const SKILL_CATEGORIES = ['claude', 'deepseek', 'gemini', 'gpt', 'qwen',
-  'kimi', 'mistral', 'grok', 'llama', 'glm', 'minimax', 'cohere', 'nvidia',
-  'other'];
-
-function skillCategoryForName(name) {
-  const text = String(name || '').toLowerCase();
-  const rules = [
-    ['claude', /claude|anthropic/],
-    ['deepseek', /deepseek/],
-    ['gemini', /gemini|google|gemma/],
-    ['gpt', /\bgpt\b|chatgpt|openai|\bo[1345](?:-|\b)/],
-    ['qwen', /qwen/],
-    ['kimi', /kimi|moonshot/],
-    ['mistral', /mistral/],
-    ['grok', /grok|\bxai\b/],
-    ['llama', /llama|meta/],
-    ['glm', /glm|zhipu/],
-    ['minimax', /minimax/],
-    ['cohere', /cohere|command-r/],
-    ['nvidia', /nvidia|nemotron/],
-  ];
-  for (const [category, pattern] of rules) {
-    if (pattern.test(text)) return category;
-  }
-  return 'other';
-}
-
-function skillProviderModelId(provider, model) {
-  const models = Array.isArray(provider.models)
-    ? provider.models.filter((m) => m && m.modelId) : [];
-  if (!models.length || (models.length === 1 && models[0].key === 'default')) {
-    return 'api:' + provider.id;
-  }
-  return 'api:' + provider.id + ':' + String((model && model.key) || '');
-}
-
+// ── Model skills (upload file Markdown, admin only) ────────────────────
+// Kategori ditentukan SERVER dari nama file/folder — admin tinggal upload.
 async function loadModelSkills() {
   const status = $('skillStatus');
   try {
-    const [skillData, modelData, providerData] = await Promise.all([
-      api('GET', '/api/admin/model-skills').catch(() => ({ skills: [] })),
-      api('GET', '/api/admin/server-models').catch(() => ({ models: [] })),
-      api('GET', '/api/admin/api-providers').catch(() => ({ providers: [] })),
-    ]);
+    const skillData = await api('GET', '/api/admin/model-skills');
     const skills = Array.isArray(skillData.skills) ? skillData.skills : [];
-    const options = ['<option value="">— Semua model dalam kategori —</option>'];
-    skillModelNames = {};
-    for (const m of (modelData.models || [])) {
-      if (!m.modelId) continue;
-      const label = m.name || m.modelId;
-      skillModelNames[m.modelId] = label;
-      options.push('<option value="' + escapeAttr(m.modelId) + '">' +
-        escapeHtml(label) + ' · ' +
-        escapeHtml(skillCategoryForName(label)) + '</option>');
-    }
-    for (const p of (providerData.providers || [])) {
-      const models = Array.isArray(p.models) && p.models.length
-        ? p.models
-        : [{ key: 'default', modelId: p.model, name: p.name || p.model }];
-      for (const m of models) {
-        if (!m || !m.modelId) continue;
-        const id = skillProviderModelId(p, m);
-        const label = m.name || m.modelId;
-        skillModelNames[id] = label;
-        options.push('<option value="' + escapeAttr(id) + '">' +
-          escapeHtml(label) + ' · ' +
-          escapeHtml(skillCategoryForName(label)) + '</option>');
-      }
-    }
-    const select = $('skillModel');
-    const previous = select.value;
-    select.innerHTML = options.join('');
-    if (previous && Array.from(select.options).some((o) => o.value === previous)) {
-      select.value = previous;
-    }
-
     const rows = $('skillRows');
     rows.innerHTML = skills.length ? skills.map((s) => {
       const created = s.createdAt
         ? new Date(s.createdAt).toLocaleString() : '—';
+      const source = s.filename || s.modelId || 'kategori';
       return '<tr>' +
         '<td>' + escapeHtml(s.name || 'skill') + '</td>' +
         '<td><span class="cyber-badge">' + escapeHtml(s.category || '-') + '</span></td>' +
-        '<td class="mono">' + escapeHtml(s.modelId || 'kategori') + '</td>' +
+        '<td class="mono">' + escapeHtml(source) + '</td>' +
         '<td>' + escapeHtml(created) + '</td>' +
         '<td><button class="danger" data-skill-del="' +
           escapeAttr(s.id) + '">Hapus</button></td>' +
@@ -1904,7 +1810,6 @@ async function loadModelSkills() {
     setStatus(status, String((e && e.message) || e), false);
   }
 }
-let skillModelNames = {};
 
 function tierOptions(selected) {
   const tiers = (config && config.tiers) || ['free'];
@@ -2976,33 +2881,39 @@ $('clearSystemPrompt').addEventListener('click', () => {
 });
 
 // ─── Model skills (file MD) ────────────────────────────────────────
-$('skillModel').addEventListener('change', () => {
-  const id = $('skillModel').value;
-  if (id && skillModelNames[id]) {
-    $('skillCategory').value = skillCategoryForName(skillModelNames[id]);
-  }
-});
-
-$('saveSkillBtn').addEventListener('click', async () => {
-  const md = $('skillMd').value.trim();
-  if (!md) {
-    setStatus($('skillStatus'), 'Tempel isi file SKILL.md dulu.', false);
+$('uploadSkillsBtn').addEventListener('click', async () => {
+  const files = Array.from($('skillFiles').files || []);
+  if (!files.length) {
+    setStatus($('skillStatus'), 'Pilih file .md dulu.', false);
     return;
   }
-  try {
-    const result = await api('POST', '/api/admin/model-skills', {
-      modelId: $('skillModel').value.trim(),
-      category: $('skillCategory').value,
-      md,
-    });
-    $('skillMd').value = '';
-    setStatus($('skillStatus'), result.duplicate
-      ? 'Skill sudah tersimpan sebelumnya — tidak diduplikat.'
-      : 'Skill ditambahkan. Skill lama tidak ditimpa.', true);
-    await loadModelSkills();
-  } catch (e) {
-    setStatus($('skillStatus'), String((e && e.message) || e), false);
+  const notes = [];
+  for (const file of files) {
+    if (file.size > 160000) {
+      notes.push(file.name + ': terlalu besar (maks 160 KB)');
+      continue;
+    }
+    try {
+      const md = (await file.text()).trim();
+      if (!md) {
+        notes.push(file.name + ': file kosong');
+        continue;
+      }
+      // Kategori & model ditentukan SERVER dari nama file — otomatis.
+      const result = await api('POST', '/api/admin/model-skills', {
+        filename: file.webkitRelativePath || file.name,
+        md,
+      });
+      const last = (result.skills || []).slice(-1)[0];
+      notes.push(file.name + ' → ' + (last ? last.category : '?') +
+        (result.duplicate ? ' (sudah ada)' : ''));
+    } catch (e) {
+      notes.push(file.name + ': ' + String((e && e.message) || e));
+    }
   }
+  $('skillFiles').value = '';
+  await loadModelSkills();
+  setStatus($('skillStatus'), notes.join(' · '), true);
 });
 
 $('refreshSkillsBtn').addEventListener('click', () => loadModelSkills());
