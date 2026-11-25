@@ -124,6 +124,39 @@ test('GET /api/gateway/plans menampilkan paket untuk user login', async () => {
   assert.equal(body2.data.length, 0);
 });
 
+test('event Limited Sale yang sudah berakhir tidak tampil di plan user',
+  async () => {
+    const { store, env } = makeEnv();
+    seedAccount(store);
+    store.set('plans', JSON.stringify([
+      {
+        id: 'expired', kind: 'credit', name: 'Event Selesai', priceIdr: 10000,
+        credits: 1, tier: 'none', tokenBonus: 0, dailyReqLimit: 0,
+        active: true, saleType: 'limited', saleEvent: 'Harbolnas',
+        saleUntil: Date.now() - 1000, discountPercent: 50,
+      },
+      {
+        id: 'ongoing', kind: 'credit', name: 'Event Aktif', priceIdr: 10000,
+        credits: 1, tier: 'none', tokenBonus: 0, dailyReqLimit: 0,
+        active: true, saleType: 'limited', saleEvent: 'Harbolnas',
+        saleUntil: Date.now() + 86400000, discountPercent: 50,
+      },
+    ]));
+
+    const user = await call(env, '/api/gateway/plans', {
+      headers: authHeader(),
+    });
+    const body = await user.json();
+    assert.equal(body.data.length, 1);
+    assert.equal(body.data[0].id, 'ongoing');
+
+    // Admin tetap bisa melihat plan event yang lewat untuk diedit lagi.
+    const admin = await call(env, '/api/admin/plans', {
+      headers: { 'X-Admin-Key': ADMIN_KEY },
+    });
+    assert.ok((await admin.json()).plans.some((p) => p.id === 'expired'));
+  });
+
 test('admin menyimpan paket & wallet; user bisa pesan + approve', async () => {
   const { store, env } = makeEnv();
   seedAccount(store);

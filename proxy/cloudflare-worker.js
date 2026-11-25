@@ -6383,7 +6383,17 @@ async function handleGateway(request, env, pathname) {
 
   // GET /api/gateway/plans — daftar paket aktif (tanpa secret).
   if (pathname === '/api/gateway/plans' && request.method === 'GET') {
-    const plans = (await getPlans(env)).filter((p) => p.active !== false);
+    const plans = (await getPlans(env)).filter((p) => {
+      if (p.active === false) return false;
+      // Event Limited Sale yang sudah lewat tidak lagi ditampilkan ke user.
+      // Admin tetap melihat/mengeditnya lewat endpoint admin.
+      const type = String(p.saleType || '').trim().toLowerCase();
+      if (type === 'limited' && Number(p.saleUntil) > 0) {
+        const sale = saleState(p);
+        if (!sale.active && !sale.special) return false;
+      }
+      return true;
+    });
     const stockMap = await getPlanStockMap(env);
     return jsonResponse(request, 200, {
       object: 'list',

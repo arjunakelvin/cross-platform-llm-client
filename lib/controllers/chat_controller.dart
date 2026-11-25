@@ -1270,6 +1270,27 @@ class ChatController extends GetxController {
       // sees them in context.
       if (rawResponse.startsWith('ERROR:')) {
         final lower = rawResponse.toLowerCase();
+        final discord = Get.isRegistered<DiscordService>()
+            ? Get.find<DiscordService>()
+            : null;
+        final notLoggedIn = discord == null ||
+            (!discord.isLoggedIn && discord.sessionToken.isEmpty);
+        final needsLogin = notLoggedIn &&
+            (lower.contains('invalid api key') ||
+                lower.contains('session tidak valid') ||
+                lower.contains('invalid or expired session') ||
+                lower.contains('login required') ||
+                lower.contains('returned 401'));
+        // User yang belum login tidak perlu melihat pesan error teknis —
+        // beri notifikasi bahwa ia harus login dulu.
+        if (needsLogin) {
+          isLoading.value = false;
+          isStreaming.value = false;
+          imageGenStartTime.value = null;
+          _showLoginRequiredNotice();
+          _scrollToBottom(force: true);
+          return;
+        }
         // Model khusus tier (403 requires tier): ajak user upgrade ke Pro/VIP.
         if (lower.contains('requires tier')) {
           isLoading.value = false;
@@ -1534,6 +1555,47 @@ class ChatController extends GetxController {
     unawaited(Get.find<InferenceService>().stopGeneration());
     Get.find<LocalImageService>().cancelGeneration();
     Get.find<CloudService>().cancel();
+  }
+
+  /// User belum login: ganti pesan error teknis dengan notifikasi login.
+  void _showLoginRequiredNotice() {
+    final discord = Get.isRegistered<DiscordService>()
+        ? Get.find<DiscordService>()
+        : null;
+    if (Get.isSnackbarOpen) Get.closeCurrentSnackbar();
+    Get.snackbar(
+      'Login diperlukan',
+      'Ketuk Login untuk masuk dulu sebelum memakai AI.',
+      snackPosition: SnackPosition.BOTTOM,
+      duration: const Duration(seconds: 8),
+      backgroundColor: const Color(0xFF0A1220),
+      colorText: const Color(0xFFD9F4FF),
+      borderRadius: 14,
+      margin: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+      icon: const Icon(Icons.lock_outline_rounded,
+          color: Color(0xFF00E5FF), size: 24),
+      shouldIconPulse: false,
+      mainButton: TextButton(
+        onPressed: () {
+          Get.closeCurrentSnackbar();
+          discord?.beginLogin();
+        },
+        child: const Text('Login',
+            style: TextStyle(
+                color: Color(0xFFFF41C8),
+                fontWeight: FontWeight.w700,
+                fontSize: 15)),
+      ),
+      titleText: const Text('Login diperlukan',
+          style: TextStyle(
+              color: Color(0xFF00E5FF),
+              fontSize: 14,
+              fontWeight: FontWeight.w700)),
+      messageText: const Text(
+        'Masuk dulu untuk memakai AI. Ketuk Login untuk melanjutkan.',
+        style: TextStyle(color: Color(0xFF7FA6BB), fontSize: 13, height: 1.4),
+      ),
+    );
   }
 
   /// Model khusus tier (mis. PRO/VIP): toast + CTA "Upgrade →" ke halaman
