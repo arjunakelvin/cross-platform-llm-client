@@ -11,6 +11,7 @@ import '../services/discord_service.dart';
 import '../core/ui.dart';
 import '../core/routes.dart';
 import '../widgets/account_info_sheet.dart';
+import '../widgets/neon_app_icon.dart';
 import '../widgets/home_empty_state.dart' show providerLabel;
 import '../services/inference_service.dart';
 import '../services/local_image_service.dart';
@@ -184,11 +185,7 @@ class SettingsView extends GetView<SettingsController> {
                 onTap: () => Get.toNamed(AppRoutes.portfolio),
               ),
               AppRow(
-                leading: ClipRRect(
-                  borderRadius: BorderRadius.circular(8),
-                  child: Image.asset('assets/icons/appicon.png',
-                      width: 32, height: 32),
-                ),
+                leading: const NeonAppIcon(size: 32, radius: 8),
                 title: 'AI-Agent PiercingBlow',
                 subtitle: controller.appVersion.value.isEmpty
                     ? 'by distro-kelvin'

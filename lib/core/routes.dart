@@ -45,12 +45,10 @@ class AppPages {
     GetPage(
       name: AppRoutes.authDiscord,
       page: () => const DiscordCallbackView(),
-      transition: Transition.fadeIn,
     ),
     GetPage(
       name: AppRoutes.desktopLogin,
       page: () => const DesktopLoginView(),
-      transition: Transition.fadeIn,
     ),
     GetPage(
       name: AppRoutes.chat,
@@ -69,7 +67,6 @@ class AppPages {
     GetPage(
       name: AppRoutes.portfolio,
       page: () => const PortfolioView(),
-      transition: Transition.fadeIn,
     ),
   ];
 }

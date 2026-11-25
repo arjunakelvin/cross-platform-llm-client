@@ -65,7 +65,13 @@ class AppTheme {
           fontWeight: FontWeight.w600,
           color: textPrimary,
         ),
-        iconTheme: IconThemeData(color: accent),
+        // Ikon mengikuti aksen neon + cahaya tipis, seperti logo portofolio.
+        iconTheme: IconThemeData(
+          color: accent,
+          shadows: isDark
+              ? const [Shadow(color: Color(0x9900E5FF), blurRadius: 9)]
+              : const [Shadow(color: Color(0x55007D9C), blurRadius: 5)],
+        ),
         systemOverlayStyle: isDark ? SystemUiOverlayStyle.light : SystemUiOverlayStyle.dark,
       ),
 

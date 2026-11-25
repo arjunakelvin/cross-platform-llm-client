@@ -425,6 +425,9 @@ class PiercingBlowApp extends StatelessWidget {
         supportedLocales: const <Locale>[Locale('en', 'US')],
         initialRoute: _initialRoute(),
         getPages: AppPages.pages,
+        // Slide halus ke halaman mana pun (portofolio termasuk).
+        defaultTransition: Transition.rightToLeft,
+        transitionDuration: const Duration(milliseconds: 350),
         builder: (ctx, child) => MediaQuery(
           data: MediaQuery.of(ctx).copyWith(
             textScaler: TextScaler.linear(scale),

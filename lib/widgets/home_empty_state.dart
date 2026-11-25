@@ -11,6 +11,7 @@ import '../services/cluster_service.dart';
 import '../services/inference_service.dart';
 import '../services/local_image_service.dart';
 import '../core/haptics.dart';
+import 'neon_app_icon.dart';
 
 /// Landing screen shown in the Chat tab before the first message is sent.
 ///
@@ -190,7 +191,7 @@ class _Greeting extends StatelessWidget {
   Widget build(BuildContext context) {
     return Column(children: [
       if (!compact) ...[
-        Image.asset('assets/icons/appicon.png', width: 44, height: 44),
+        const NeonAppIcon(size: 44),
         const SizedBox(height: 18),
       ],
       Text(
