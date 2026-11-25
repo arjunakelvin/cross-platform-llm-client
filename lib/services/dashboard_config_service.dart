@@ -474,6 +474,12 @@ class DashboardConfigService extends GetxService {
   /// sensitif terhadap perubahan.
   final socialsJson = ''.obs;
 
+  /// Halaman portofolio: teks & foto dari admin; nama tetap.
+  final portfolioName = 'Arjuna Kelvin Pratama'.obs;
+  final portfolioTagline = ''.obs;
+  final portfolioAbout = ''.obs;
+  final portfolioPhotoUrl = ''.obs;
+
   /// Statistik cache daftar model (24 jam terakhir) dari server.
   final cacheHitRate = 0.0.obs;
   final cacheHits = 0.obs;
@@ -803,6 +809,17 @@ class DashboardConfigService extends GetxService {
     }
     socials.assignAll(parsedSocials);
     socialsJson.value = jsonEncode(parsedSocials);
+    // Portofolio (dari dashboard admin).
+    final rawPortfolio = data['portfolio'];
+    if (rawPortfolio is Map) {
+      final name = (rawPortfolio['name'] ?? '').toString().trim();
+      portfolioName.value =
+          name.isEmpty ? 'Arjuna Kelvin Pratama' : name;
+      portfolioTagline.value = (rawPortfolio['tagline'] ?? '').toString().trim();
+      portfolioAbout.value = (rawPortfolio['about'] ?? '').toString().trim();
+      portfolioPhotoUrl.value =
+          (rawPortfolio['photoUrl'] ?? '').toString().trim();
+    }
     loadedAt.value = DateTime.now();
     _loaded = true;
   }

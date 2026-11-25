@@ -9,6 +9,7 @@ import '../controllers/settings_controller.dart';
 import '../services/dashboard_config_service.dart';
 import '../services/discord_service.dart';
 import '../core/ui.dart';
+import '../core/routes.dart';
 import '../widgets/account_info_sheet.dart';
 import '../widgets/home_empty_state.dart' show providerLabel;
 import '../services/inference_service.dart';
@@ -161,6 +162,26 @@ class SettingsView extends GetView<SettingsController> {
                 title: 'Logs',
                 chevron: true,
                 onTap: () => Get.to(() => const LogView()),
+              ),
+              AppRow(
+                leading: Container(
+                  width: 32,
+                  height: 32,
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: const Color(0xFF00E5FF)),
+                    boxShadow: const [
+                      BoxShadow(
+                          color: Color(0x5500E5FF), blurRadius: 10),
+                    ],
+                  ),
+                  child: const Icon(Icons.auto_awesome,
+                      color: Color(0xFFFF41C8), size: 18),
+                ),
+                title: 'Portofolio',
+                subtitle: 'Arjuna Kelvin Pratama · cyberpunk neon',
+                chevron: true,
+                onTap: () => Get.toNamed(AppRoutes.portfolio),
               ),
               AppRow(
                 leading: ClipRRect(

@@ -635,6 +635,31 @@
       </div>
       <div class="status" id="socialsStatus"></div>
     </div>
+    <div class="card">
+      <h2>Portofolio (tampil di aplikasi)</h2>
+      <p class="hint" style="margin:0 0 12px">
+        Nama <b>Arjuna Kelvin Pratama</b> dan statistik skill bersifat tetap.
+        Teks &amp; foto bisa diatur di sini. Pakai <b>foto yang sama dengan
+        foto Instagram</b> di atas supaya konsisten. Link Instagram, Discord,
+        dan WhatsApp diambil dari media sosial di atas.
+      </p>
+      <label for="portTagline">Tagline</label>
+      <input type="text" id="portTagline"
+        placeholder="Creative Developer · Cyberpunk Enthusiast">
+      <label for="portAbout">Tentang / deskripsi</label>
+      <textarea id="portAbout" rows="6" spellcheck="false"
+        placeholder="Ceritakan singkat tentang dirimu…"></textarea>
+      <label for="portPhotoUrl">URL foto (http/https)</label>
+      <input type="text" id="portPhotoUrl" placeholder="https://…/foto-instagram.jpg">
+      <div class="hint">Atau unggah foto dari perangkat (disimpan sebagai data URL):</div>
+      <input type="file" id="portPhotoFile"
+        accept="image/png,image/jpeg,image/webp,image/gif">
+      <div id="portPhotoPreview" style="margin-top:10px"></div>
+      <div style="margin-top:12px">
+        <button class="primary" id="savePortfolio">Simpan portofolio</button>
+      </div>
+      <div class="status" id="portfolioStatus"></div>
+    </div>
     </section>
 
     <section class="view" id="view-discord">
@@ -2281,6 +2306,22 @@ function fillTierSelects() {
   }
 }
 
+// Foto portofolio: URL http(s) atau data URL hasil unggah admin.
+let portfolioPhotoData = '';
+
+function renderPortfolioPhoto(url) {
+  const box = $('portPhotoPreview');
+  if (!box) return;
+  if (!url) {
+    box.innerHTML = '<span class="hint">Belum ada foto.</span>';
+    return;
+  }
+  box.innerHTML = '<img src="' + escapeAttr(url) + '" alt="Foto portofolio" '
+    + 'style="max-width:120px;max-height:140px;object-fit:cover;'
+    + 'border:1px solid var(--accent);border-radius:10px;'
+    + 'box-shadow:0 0 16px rgba(0,229,255,.25)">';
+}
+
 async function loadConfig() {
   config = await api('GET', '/api/admin/config');
   $('dsEnabled').checked = !!config.discord.enabled;
@@ -2298,6 +2339,13 @@ async function loadConfig() {
   $('socInstagram').value = socials.instagram || '';
   $('socWhatsapp').value = socials.whatsapp || '';
   $('socTelegram').value = socials.telegram || '';
+  const portfolio = config.portfolio || {};
+  $('portTagline').value = portfolio.tagline || '';
+  $('portAbout').value = portfolio.about || '';
+  portfolioPhotoData = '';
+  $('portPhotoUrl').value = String(portfolio.photoUrl || '').startsWith('data:')
+    ? '' : (portfolio.photoUrl || '');
+  renderPortfolioPhoto(portfolio.photoUrl || '');
   $('tiers').value = (config.tiers || []).join(', ');
   const rpmCfg = config.rpm || {};
   $('rpmFree').value = rpmCfg.free ?? 15;
@@ -2806,6 +2854,45 @@ $('saveSocials').addEventListener('click', async () => {
     setStatus($('socialsStatus'), 'Media sosial disimpan.', true);
   } catch (e) {
     setStatus($('socialsStatus'), String(e.message || e), false);
+  }
+});
+
+$('portPhotoFile').addEventListener('change', (ev) => {
+  const file = ev.target.files && ev.target.files[0];
+  if (!file) return;
+  if (file.size > 1200000) {
+    setStatus($('portfolioStatus'),
+      'Foto terlalu besar (maks. 1,2 MB) — pakai URL saja.', false);
+    ev.target.value = '';
+    return;
+  }
+  const reader = new FileReader();
+  reader.onload = () => {
+    portfolioPhotoData = String(reader.result || '');
+    renderPortfolioPhoto(portfolioPhotoData);
+    setStatus($('portfolioStatus'),
+      'Foto siap. Klik "Simpan portofolio" untuk menyimpan.', true);
+  };
+  reader.onerror = () => {
+    setStatus($('portfolioStatus'), 'Gagal membaca foto.', false);
+  };
+  reader.readAsDataURL(file);
+});
+
+$('savePortfolio').addEventListener('click', async () => {
+  try {
+    await api('PATCH', '/api/admin/config', {
+      portfolio: {
+        tagline: $('portTagline').value.trim(),
+        about: $('portAbout').value.trim(),
+        photoUrl: portfolioPhotoData || $('portPhotoUrl').value.trim(),
+      },
+    });
+    await loadConfig();
+    setStatus($('portfolioStatus'),
+      'Portofolio disimpan — langsung tampil di aplikasi.', true);
+  } catch (e) {
+    setStatus($('portfolioStatus'), String(e.message || e), false);
   }
 });
 

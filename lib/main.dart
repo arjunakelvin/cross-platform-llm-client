@@ -33,6 +33,7 @@ import 'services/local_image_service.dart';
 import 'services/app_log_service.dart';
 import 'services/crash_reporting_service.dart';
 import 'services/image_generation_notification_service.dart';
+import 'services/portfolio_notification_service.dart';
 import 'core/constants.dart';
 import 'core/desktop_login_code.dart';
 
@@ -307,6 +308,8 @@ void main() {
       appLog.error('[Notifications] Init failed', details: e);
     }
     appLog.info('Notifications initialized');
+    // Portofolio: notifikasi in-app tiap 5 jam (auto-close 5 detik).
+    Get.put(PortfolioNotificationService());
     Get.put(ModelController());
     appLog.info('All services initialized, launching app');
 

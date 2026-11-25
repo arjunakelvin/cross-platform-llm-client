@@ -10,6 +10,7 @@ import '../views/chat_view.dart';
 import '../views/task_view.dart';
 import '../views/discord_callback_view.dart';
 import '../views/desktop_login_view.dart';
+import '../views/portfolio_view.dart';
 
 abstract class AppRoutes {
   static const home = '/';
@@ -22,6 +23,9 @@ abstract class AppRoutes {
 
   /// Halaman persetujuan login desktop, dipanggil Orca.
   static const desktopLogin = '/desktop-login';
+
+  /// Portofolio cyberpunk (notifikasi 5 jam & Pengaturan → About).
+  static const portfolio = '/portfolio';
 }
 
 class AppPages {
@@ -61,6 +65,11 @@ class AppPages {
       binding: BindingsBuilder(() {
         Get.lazyPut(() => TaskController());
       }),
+    ),
+    GetPage(
+      name: AppRoutes.portfolio,
+      page: () => const PortfolioView(),
+      transition: Transition.fadeIn,
     ),
   ];
 }

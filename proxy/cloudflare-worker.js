@@ -580,6 +580,13 @@ const DEFAULT_CONFIG = {
   tokenResetDays: 1, // durasi reset token (hari), bisa diubah di dashboard
   // Media sosial yang ditampilkan di aplikasi (Pengaturan → About).
   socials: { discord: '', instagram: '', whatsapp: '', telegram: '' },
+  // Halaman portofolio di aplikasi. Nama tetap; teks & foto diatur admin.
+  portfolio: {
+    name: 'Arjuna Kelvin Pratama',
+    tagline: '',
+    about: '',
+    photoUrl: '',
+  },
   // Kuota RPM per tier (request per model per akun). Key = tier.
   rpm: { ...DEFAULT_RPM_LIMITS },
   rpmResetDays: DEFAULT_RPM_RESET_DAYS,
@@ -661,6 +668,7 @@ async function getConfig(env) {
     rpm: { ...DEFAULT_CONFIG.rpm, ...storedRpm },
     discord: { ...DEFAULT_CONFIG.discord, ...(stored.discord || {}) },
     socials: { ...DEFAULT_CONFIG.socials, ...(stored.socials || {}) },
+    portfolio: { ...DEFAULT_CONFIG.portfolio, ...(stored.portfolio || {}) },
   };
 }
 
@@ -700,6 +708,30 @@ function cleanSocials(input) {
     instagram: clean(src.instagram),
     whatsapp: clean(src.whatsapp),
     telegram: clean(src.telegram),
+  };
+}
+
+/// Bersihkan data portofolio admin. Foto boleh http(s) atau data URL gambar
+/// (hasil unggah dari dashboard). Nama tidak bisa diubah admin.
+function cleanPortfolio(input) {
+  const src = input && typeof input === 'object' ? input : {};
+  const tagline = String(src.tagline || '').trim().slice(0, 160);
+  const about = String(src.about || '').trim().slice(0, 4000);
+  let photoUrl = String(src.photoUrl || '').trim().slice(0, 1500000);
+  if (photoUrl &&
+      !/^data:image\/(png|jpeg|webp|gif);base64,[A-Za-z0-9+/=]+$/i.test(photoUrl)) {
+    try {
+      const url = new URL(photoUrl);
+      if (url.protocol !== 'https:' && url.protocol !== 'http:') photoUrl = '';
+    } catch (_) {
+      photoUrl = '';
+    }
+  }
+  return {
+    name: 'Arjuna Kelvin Pratama',
+    tagline,
+    about,
+    photoUrl,
   };
 }
 
@@ -3008,6 +3040,8 @@ function publicConfig(request, config) {
     systemPrompt: (config.systemPrompt || '').trim(),
     // Media sosial (link publik yang tampil di Pengaturan → About aplikasi).
     socials: cleanSocials(config.socials),
+    // Portofolio (teks & foto dari admin, nama tetap).
+    portfolio: cleanPortfolio(config.portfolio),
   };
 }
 
@@ -4134,6 +4168,8 @@ async function handleAdmin(request, env, pathname) {
         systemPrompt: config.systemPrompt || '',
         // Media sosial yang tampil di aplikasi.
         socials: cleanSocials(config.socials),
+        // Portofolio yang tampil di aplikasi.
+        portfolio: cleanPortfolio(config.portfolio),
       });
     }
     if (request.method === 'PATCH') {
@@ -4191,6 +4227,12 @@ async function handleAdmin(request, env, pathname) {
       }
       if (body.socials && typeof body.socials === 'object') {
         next.socials = cleanSocials(body.socials);
+      }
+      if (body.portfolio && typeof body.portfolio === 'object') {
+        next.portfolio = cleanPortfolio({
+          ...(next.portfolio || {}),
+          ...body.portfolio,
+        });
       }
       if (typeof body.dailyRequestLimit === 'number' &&
           body.dailyRequestLimit >= 0) {
