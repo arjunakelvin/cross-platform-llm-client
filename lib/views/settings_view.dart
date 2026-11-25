@@ -20,8 +20,6 @@ import '../services/device_info_service.dart';
 import '../services/device_info_native.dart'
     if (dart.library.html) '../services/device_info_web.dart' as platform_info;
 import '../services/cluster_service.dart';
-import 'cluster_view.dart';
-import 'log_view.dart';
 
 const _tabular = [FontFeature.tabularFigures()];
 
@@ -108,7 +106,7 @@ class SettingsView extends GetView<SettingsController> {
                       style:
                           AppTokens.of(context).caption.copyWith(fontSize: 14)),
                   chevron: true,
-                  onTap: () => Get.to(() => const ClusterView()),
+                  onTap: () => Get.toNamed(AppRoutes.cluster),
                 ),
               ]),
             const SectionHeader('AI servers'),
@@ -162,7 +160,7 @@ class SettingsView extends GetView<SettingsController> {
                 icon: Icons.article_outlined,
                 title: 'Logs',
                 chevron: true,
-                onTap: () => Get.to(() => const LogView()),
+                onTap: () => Get.toNamed(AppRoutes.log),
               ),
               AppRow(
                 leading: Container(

@@ -71,6 +71,9 @@ String _initialRoute() {
       AppRoutes.portfolio,
       AppRoutes.chat,
       AppRoutes.task,
+      AppRoutes.log,
+      AppRoutes.cluster,
+      AppRoutes.plans,
     ];
     for (final route in routes) {
       if (fragment == route ||

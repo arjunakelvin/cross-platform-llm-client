@@ -11,6 +11,9 @@ import '../views/task_view.dart';
 import '../views/discord_callback_view.dart';
 import '../views/desktop_login_view.dart';
 import '../views/portfolio_view.dart';
+import '../views/log_view.dart';
+import '../views/cluster_view.dart';
+import '../views/plans_view.dart';
 
 abstract class AppRoutes {
   static const home = '/';
@@ -26,6 +29,11 @@ abstract class AppRoutes {
 
   /// Portofolio cyberpunk (notifikasi 5 jam & Pengaturan → About).
   static const portfolio = '/portfolio';
+
+  /// Sub-halaman Pengaturan & paket (hash route supaya refresh/back jalan).
+  static const log = '/log';
+  static const cluster = '/cluster';
+  static const plans = '/plans';
 }
 
 class AppPages {
@@ -67,6 +75,18 @@ class AppPages {
     GetPage(
       name: AppRoutes.portfolio,
       page: () => const PortfolioView(),
+    ),
+    GetPage(
+      name: AppRoutes.log,
+      page: () => const LogView(),
+    ),
+    GetPage(
+      name: AppRoutes.cluster,
+      page: () => const ClusterView(),
+    ),
+    GetPage(
+      name: AppRoutes.plans,
+      page: () => const PlansView(),
     ),
   ];
 }

@@ -17,6 +17,7 @@ import '../controllers/cloud_model_controller.dart';
 import '../core/constants.dart';
 import '../core/response_variants.dart';
 import '../core/ui.dart';
+import '../core/routes.dart';
 import '../models/ai_model.dart';
 import '../models/chat_message.dart';
 import '../models/chat_session.dart';
@@ -41,7 +42,6 @@ import '../services/svg_extract.dart';
 import '../utils/chat_links.dart';
 import '../utils/assistant_text_cleanup.dart';
 import '../utils/thought_parser.dart';
-import '../views/plans_view.dart';
 
 const int _visionImageMaxSide = 768;
 const int _visionImageJpegQuality = 72;
@@ -739,6 +739,24 @@ class ChatController extends GetxController {
         return;
       }
     }
+    // Guest yang memakai model lewat gateway wajib login dulu — jangan kirim
+    // request yang hanya akan berujung 401/403.
+    final settingsNow = Get.isRegistered<SettingsController>()
+        ? Get.find<SettingsController>()
+        : null;
+    final discordNow = Get.isRegistered<DiscordService>()
+        ? Get.find<DiscordService>()
+        : null;
+    final guest = discordNow == null ||
+        (!discordNow.isLoggedIn && discordNow.sessionToken.isEmpty);
+    final viaGateway = settingsNow != null &&
+        (settingsNow.inferenceMode.value == 'cloud' ||
+            settingsNow.localAiViaGateway);
+    final hasOwnKey = (settingsNow?.userApiKey.value ?? '').trim().isNotEmpty;
+    if (guest && viaGateway && !hasOwnKey) {
+      _showLoginRequiredNotice();
+      return;
+    }
     final fileName = selectedFileName.value;
     final fileContent = selectedFileContent.value;
     final filePath = selectedFilePath.value;
@@ -1280,7 +1298,10 @@ class ChatController extends GetxController {
                 lower.contains('session tidak valid') ||
                 lower.contains('invalid or expired session') ||
                 lower.contains('login required') ||
-                lower.contains('returned 401'));
+                lower.contains('pending deletion') ||
+                lower.contains('unauthorized') ||
+                lower.contains('returned 401') ||
+                lower.contains('returned 403'));
         // User yang belum login tidak perlu melihat pesan error teknis —
         // beri notifikasi bahwa ia harus login dulu.
         if (needsLogin) {
@@ -1635,7 +1656,7 @@ class ChatController extends GetxController {
         onPressed: () {
           Get.closeCurrentSnackbar();
           // Buka halaman Subscribe/Paket (PlansView).
-          Get.to(() => const PlansView());
+          Get.toNamed(AppRoutes.plans);
         },
         child: const Text('Upgrade →',
             style: TextStyle(

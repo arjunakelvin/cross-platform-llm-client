@@ -111,8 +111,23 @@ PreferredSizeWidget appScreenBar(
     surfaceTintColor: Colors.transparent,
     elevation: 0,
     scrolledUnderElevation: 0,
-    automaticallyImplyLeading: showBack,
-    leading: leading,
+    // Refresh langsung di sub-halaman bisa meninggalkan stack kosong —
+    // tombol back harus tetap bisa kembali ke home.
+    automaticallyImplyLeading: false,
+    leading: leading ??
+        (showBack
+            ? BackButton(
+                color: t.accent,
+                onPressed: () {
+                  final nav = Navigator.of(context);
+                  if (nav.canPop()) {
+                    nav.pop();
+                  } else {
+                    nav.pushNamedAndRemoveUntil('/', (_) => false);
+                  }
+                },
+              )
+            : null),
     iconTheme: IconThemeData(color: t.text),
     titleSpacing: leading == null && !showBack ? 20 : 0,
     title: Text(title,

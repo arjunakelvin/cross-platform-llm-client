@@ -35,6 +35,10 @@ migrate_working_dir/
 # Artefak lokal wrangler (cache, state dev, bundle dry-run)
 /proxy/.wrangler/
 
+# File skill privat & binary lokal — JANGAN pernah masuk repo/publik
+/Claude-BugHunter/
+/tools/cloudflared.exe
+
 # Symbolication related
 app.*.symbols
 

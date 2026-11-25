@@ -1,7 +1,7 @@
-// Akses model per API key: admin bisa membatasi model yang diizinkan.
-// Session login (web) tidak terkena pembatasan. Hash/API key tidak bocor.
+// Satu pengaturan global membatasi model untuk SEMUA API key user.
+// Session login (web) tidak terkena pembatasan.
 //
-// Jalankan: node --test proxy/api-key-access.test.mjs
+// Jalankan: node --test proxy/api-key-model-access.test.mjs
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -15,7 +15,7 @@ const { default: worker } = await import(moduleUrl);
 
 const ORIGIN = 'http://localhost';
 const ADMIN_KEY = 'test-admin';
-const SESSION = 'session-access-1';
+const SESSION = 'session-model-access-1';
 const ALLOWED = 'uji:model-satu:free';
 const BLOCKED = 'uji:model-dua:free';
 
@@ -105,46 +105,39 @@ function chat(env, model, bearer) {
   });
 }
 
-test('admin mengatur model yang diizinkan untuk API key', async () => {
+test('satu setting global membatasi semua API key; web tetap bebas', async () => {
   const { store, env } = makeEnv();
   seed(store);
   const apiKey = await createKey(env);
 
-  const adminList = await call(env, '/api/admin/api-key-access', {
-    headers: { 'X-Admin-Key': ADMIN_KEY },
-  });
-  assert.equal(adminList.status, 200);
-  const listed = (await adminList.json()).keys;
-  assert.equal(listed.length, 1);
-  assert.ok(listed[0].prefix, 'prefix ditampilkan');
-  assert.ok(!JSON.stringify(listed).includes(apiKey), 'API key tidak bocor');
-  assert.ok(!Object.values(listed[0]).some(
-    (v) => typeof v === 'string' && v.includes('hash')), 'hash tidak bocor');
-
-  const saved = await call(env, '/api/admin/api-key-access', {
-    method: 'POST',
+  const saved = await call(env, '/api/admin/config', {
+    method: 'PATCH',
     headers: { 'X-Admin-Key': ADMIN_KEY, 'Content-Type': 'application/json' },
     body: JSON.stringify({
-      prefix: listed[0].prefix,
-      modelRestricted: true,
-      allowedModels: [ALLOWED],
+      apiKeyModelsRestricted: true,
+      apiKeyAllowedModels: [ALLOWED],
     }),
   });
   assert.equal(saved.status, 200);
 
+  const config = await call(env, '/api/admin/config', {
+    headers: { 'X-Admin-Key': ADMIN_KEY },
+  });
+  const cfg = await config.json();
+  assert.equal(cfg.apiKeyModelsRestricted, true);
+  assert.deepEqual(cfg.apiKeyAllowedModels, [ALLOWED]);
+  assert.ok(!JSON.stringify(cfg).includes(apiKey), 'API key tidak bocor');
+
   const restore = mockUpstream();
   try {
     const blocked = await chat(env, BLOCKED, apiKey);
-    const blockedBody = await blocked.json();
-    assert.equal(blocked.status, 403, JSON.stringify(blockedBody));
-    assert.equal(blockedBody.code, 'api_key_model_not_allowed');
+    const body = await blocked.json();
+    assert.equal(blocked.status, 403, JSON.stringify(body));
+    assert.equal(body.code, 'api_key_model_not_allowed');
 
-    const allowed = await chat(env, ALLOWED, apiKey);
-    assert.equal(allowed.status, 200);
-
-    // Web (session login) tidak terkena pembatasan API key.
-    const web = await chat(env, BLOCKED, SESSION);
-    assert.equal(web.status, 200);
+    assert.equal((await chat(env, ALLOWED, apiKey)).status, 200);
+    // Sesi web tidak dibatasi.
+    assert.equal((await chat(env, BLOCKED, SESSION)).status, 200);
   } finally {
     restore();
   }

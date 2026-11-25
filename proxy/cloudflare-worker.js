@@ -580,6 +580,9 @@ const DEFAULT_CONFIG = {
   tokenResetDays: 1, // durasi reset token (hari), bisa diubah di dashboard
   // Media sosial yang ditampilkan di aplikasi (Pengaturan → About).
   socials: { discord: '', instagram: '', whatsapp: '', telegram: '' },
+  // Satu pembatasan model untuk SEMUA API key user (bukan per key).
+  apiKeyModelsRestricted: false,
+  apiKeyAllowedModels: [],
   // Halaman portofolio di aplikasi. Nama tetap; teks & foto diatur admin.
   portfolio: {
     name: 'Arjuna Kelvin Pratama',
@@ -3395,10 +3398,6 @@ async function accountFromBearer(env, request) {
       ? {
           account: await applyAccountLifecycle(env, account),
           viaApiKey: true,
-          modelRestricted: keyData.modelRestricted === true,
-          allowedModels: Array.isArray(keyData.allowedModels)
-            ? keyData.allowedModels.map((m) => String(m || '')).filter(Boolean)
-            : [],
         }
       : { status: 401, error: 'Invalid API key.' };
   }
@@ -4170,6 +4169,11 @@ async function handleAdmin(request, env, pathname) {
         socials: cleanSocials(config.socials),
         // Portofolio yang tampil di aplikasi.
         portfolio: cleanPortfolio(config.portfolio),
+        // Pembatasan model global untuk API key user.
+        apiKeyModelsRestricted: !!config.apiKeyModelsRestricted,
+        apiKeyAllowedModels: Array.isArray(config.apiKeyAllowedModels)
+          ? config.apiKeyAllowedModels.map((m) => String(m || '')).filter(Boolean)
+          : [],
       });
     }
     if (request.method === 'PATCH') {
@@ -4233,6 +4237,15 @@ async function handleAdmin(request, env, pathname) {
           ...(next.portfolio || {}),
           ...body.portfolio,
         });
+      }
+      if (typeof body.apiKeyModelsRestricted === 'boolean') {
+        next.apiKeyModelsRestricted = body.apiKeyModelsRestricted;
+      }
+      if (Array.isArray(body.apiKeyAllowedModels)) {
+        next.apiKeyAllowedModels = body.apiKeyAllowedModels
+          .map((m) => String(m || '').trim().slice(0, 120))
+          .filter(Boolean)
+          .slice(0, 200);
       }
       if (typeof body.dailyRequestLimit === 'number' &&
           body.dailyRequestLimit >= 0) {
@@ -6787,10 +6800,11 @@ async function handleGateway(request, env, pathname) {
       });
     }
     const modelId = String(modelConfig.modelId);
-    // API key user bisa dibatasi untuk model tertentu (diatur admin).
+    // SATU pembatasan model global untuk SEMUA API key user (diatur admin).
     // Session login dari aplikasi web TIDAK kena pembatasan ini.
-    if (auth.viaApiKey && auth.modelRestricted) {
-      const allowed = auth.allowedModels || [];
+    if (auth.viaApiKey && config.apiKeyModelsRestricted) {
+      const allowed = Array.isArray(config.apiKeyAllowedModels)
+        ? config.apiKeyAllowedModels : [];
       const alias = publicAliases.get(modelId) || '';
       const backend = backendModelName(modelConfig.backendModelId || modelId);
       if (!allowed.includes(modelId) &&
@@ -7723,66 +7737,6 @@ async function handleServerModels(request, env, pathname) {
     return jsonResponse(request, 200, { ok: true, deleted: modelId });
   }
 
-  // GET/POST /api/admin/api-key-access — atur model yang diizinkan untuk
-  // sebuah API key. Hanya prefix yang dikembalikan — hash/API key tidak
-  // pernah dikirim keluar, termasuk ke endpoint admin sekalipun.
-  if (pathname === '/api/admin/api-key-access') {
-    const list = await env.PB_KV.list({ prefix: 'apikey:' });
-    const rows = [];
-    for (const item of list.keys) {
-      const data = await getJson(env.PB_KV, item.name, null);
-      if (!data) continue;
-      const account = await getJson(
-        env.PB_KV, `account:${data.accountId}`, null);
-      rows.push({
-        prefix: String(data.prefix || ''),
-        accountId: String(data.accountId || ''),
-        accountName: account ? String(account.name || '') : '',
-        createdAt: Number(data.createdAt) || 0,
-        deleteAt: data.deleteAt || null,
-        modelRestricted: data.modelRestricted === true,
-        allowedModels: Array.isArray(data.allowedModels)
-          ? data.allowedModels.map((m) => String(m || '')).filter(Boolean)
-          : [],
-      });
-    }
-    rows.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
-    if (request.method === 'GET') {
-      return jsonResponse(request, 200, { keys: rows });
-    }
-    if (request.method === 'POST') {
-      let body;
-      try {
-        body = await request.json();
-      } catch (_) {
-        return jsonResponse(request, 400, { error: 'Invalid JSON body.' });
-      }
-      const prefix = String((body && body.prefix) || '').trim().slice(0, 20);
-      if (!prefix) {
-        return jsonResponse(request, 400, { error: 'Prefix API key wajib.' });
-      }
-      for (const item of list.keys) {
-        const data = await getJson(env.PB_KV, item.name, null);
-        if (!data || String(data.prefix || '') !== prefix || data.deleteAt) {
-          continue;
-        }
-        data.modelRestricted = !!(body && body.modelRestricted);
-        data.allowedModels = Array.isArray(body && body.allowedModels)
-          ? body.allowedModels
-              .map((m) => String(m || '').trim().slice(0, 120))
-              .filter(Boolean)
-              .slice(0, 200)
-          : [];
-        await env.PB_KV.put(item.name, JSON.stringify(data));
-        return jsonResponse(request, 200, { ok: true, prefix });
-      }
-      return jsonResponse(request, 404, {
-        error: `API key dengan prefix "${prefix}" tidak ditemukan/aktif.`,
-      });
-    }
-    return jsonResponse(request, 405, { error: 'Use GET or POST.' });
-  }
-
   // GET /api/admin/api-key-logs
   if (pathname === '/api/admin/api-key-logs' && request.method === 'GET') {
     const logs = await getJson(env.PB_KV, 'apikey_logs', []);
@@ -7858,7 +7812,6 @@ export default {
       if (pathname === '/api/admin/server-models' ||
           pathname.startsWith('/api/admin/server-models/') ||
           pathname === '/api/admin/api-key-logs' ||
-          pathname === '/api/admin/api-key-access' ||
           pathname === '/api/admin/usage-logs') {
         return await handleServerModels(request, env, pathname);
       }

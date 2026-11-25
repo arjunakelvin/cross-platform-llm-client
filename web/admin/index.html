@@ -817,15 +817,21 @@ async with aiohttp.ClientSession() as session:<br>
       </details>
     </div>
     <div class="card">
-      <h2>Akses model per API key</h2>
+      <h2>Akses model untuk API key (global)</h2>
       <p class="hint" style="margin:0 0 12px">
-        Batasi model yang boleh dipakai sebuah API key. Nonaktifkan pembatasan
-        (= semua model) untuk mengizinkan semua. Pemakaian dari aplikasi web
-        (login Discord) <b>tidak</b> terkena pembatasan ini. Hash/API key tidak
-        pernah ditampilkan — hanya prefix.
+        Satu pengaturan ini berlaku untuk <b>semua API key yang dibuat user</b> —
+        tidak perlu mengatur satu per satu. Pemakaian dari aplikasi web
+        (login Discord) <b>tidak</b> dibatasi.
       </p>
-      <div id="apiKeyAccessRows" class="hint">Memuat…</div>
-      <div class="status" id="apiKeyAccessStatus"></div>
+      <label class="switch">
+        <input type="checkbox" id="cfgKeyModelsRestricted">
+        <span>Batasi model yang boleh dipakai API key</span>
+      </label>
+      <div id="keyAllowedModels" style="margin-top:10px"></div>
+      <div style="margin-top:12px">
+        <button class="primary" id="saveKeyModelAccess">Simpan akses API key</button>
+      </div>
+      <div class="status" id="keyModelAccessStatus"></div>
     </div>
     </section>
 
@@ -1740,7 +1746,7 @@ function showView(name) {
     loadPlansAdmin();
     loadPlanOrders(ordersFilter);
   } else if (name === 'bot') {
-    loadApiKeyAccess();
+    loadKeyModelAccess();
   } else if (name === 'update') {
     loadUpdateConfig();
   } else if (name === 'skills') {
@@ -1824,13 +1830,12 @@ async function loadModelSkills() {
   }
 }
 
-// Akses model per API key (admin only). Tidak pernah menampilkan hash/key.
-async function loadApiKeyAccess() {
-  const box = $('apiKeyAccessRows');
+// Akses model untuk API key — SATU pengaturan global (bukan per key).
+async function loadKeyModelAccess() {
+  const box = $('keyAllowedModels');
   if (!box) return;
   try {
-    const [access, modelData, providerData] = await Promise.all([
-      api('GET', '/api/admin/api-key-access'),
+    const [modelData, providerData] = await Promise.all([
       api('GET', '/api/admin/server-models').catch(() => ({ models: [] })),
       api('GET', '/api/admin/api-providers').catch(() => ({ providers: [] })),
     ]);
@@ -1849,56 +1854,35 @@ async function loadApiKeyAccess() {
         options.push({ id, label: m.name || m.modelId });
       }
     }
-    const keys = Array.isArray(access.keys) ? access.keys : [];
-    if (!keys.length) {
-      box.innerHTML = '<span class="hint">Belum ada API key user.</span>';
-      return;
-    }
-    box.innerHTML = keys.map((k) => {
-      const prefix = escapeAttr(k.prefix);
-      const allowed = Array.isArray(k.allowedModels) ? k.allowedModels : [];
-      const checks = options.map((o) =>
-        '<label class="switch" style="margin:2px 0">' +
-        '<input type="checkbox" data-key-model="' + prefix + '" value="' +
-        escapeAttr(o.id) + '"' + (allowed.includes(o.id) ? ' checked' : '') + '>' +
-        '<span>' + escapeHtml(o.label) + ' <span class="mono">' +
-        escapeHtml(o.id) + '</span></span></label>'
-      ).join('');
-      return '<div style="margin:10px 0;padding:12px;border:1px solid var(--line);' +
-        'border-radius:10px;background:rgba(0,229,255,.03)">' +
-        '<b class="mono">' + prefix + '…</b> · ' +
-        escapeHtml(k.accountName || k.accountId) +
-        '<label class="switch"><input type="checkbox" data-key-toggle="' +
-        prefix + '"' + (k.modelRestricted ? ' checked' : '') + '>' +
-        '<span>Batasi ke model tertentu</span></label>' +
-        '<div>' + checks + '</div>' +
-        '<button data-key-save="' + prefix + '" style="margin-top:8px">' +
-        'Simpan akses</button></div>';
-    }).join('');
+    const allowed = Array.isArray(config.apiKeyAllowedModels)
+      ? config.apiKeyAllowedModels : [];
+    box.innerHTML = options.map((o) =>
+      '<label class="switch" style="margin:2px 0">' +
+      '<input type="checkbox" data-key-model value="' + escapeAttr(o.id) + '"' +
+      (allowed.includes(o.id) ? ' checked' : '') + '>' +
+      '<span>' + escapeHtml(o.label) + ' <span class="mono">' +
+      escapeHtml(o.id) + '</span></span></label>'
+    ).join('') || '<span class="hint">Belum ada model di dashboard.</span>';
+    $('cfgKeyModelsRestricted').checked = !!config.apiKeyModelsRestricted;
   } catch (e) {
-    setStatus($('apiKeyAccessStatus'), String((e && e.message) || e), false);
+    setStatus($('keyModelAccessStatus'), String((e && e.message) || e), false);
   }
 }
 
-$('apiKeyAccessRows').addEventListener('click', async (ev) => {
-  const btn = ev.target.closest('[data-key-save]');
-  if (!btn) return;
-  const prefix = btn.dataset.keySave;
-  const box = $('apiKeyAccessRows');
-  const toggle = Array.from(box.querySelectorAll('input[data-key-toggle]'))
-    .find((el) => el.dataset.keyToggle === prefix);
-  const allowed = Array.from(box.querySelectorAll('input[data-key-model]'))
-    .filter((el) => el.dataset.keyModel === prefix && el.checked)
-    .map((el) => el.value);
+$('saveKeyModelAccess').addEventListener('click', async () => {
+  const allowed = Array.from($('keyAllowedModels').querySelectorAll(
+    'input[data-key-model]:checked')).map((el) => el.value);
   try {
-    await api('POST', '/api/admin/api-key-access', {
-      prefix,
-      modelRestricted: !!(toggle && toggle.checked),
-      allowedModels: allowed,
+    await api('PATCH', '/api/admin/config', {
+      apiKeyModelsRestricted: $('cfgKeyModelsRestricted').checked,
+      apiKeyAllowedModels: allowed,
     });
-    setStatus($('apiKeyAccessStatus'), 'Akses API key disimpan.', true);
+    await loadConfig();
+    await loadKeyModelAccess();
+    setStatus($('keyModelAccessStatus'),
+      'Akses API key disimpan — berlaku untuk semua key.', true);
   } catch (e) {
-    setStatus($('apiKeyAccessStatus'), String((e && e.message) || e), false);
+    setStatus($('keyModelAccessStatus'), String((e && e.message) || e), false);
   }
 });
 
