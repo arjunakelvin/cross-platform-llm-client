@@ -19,12 +19,24 @@ String stripWebSearchDirectives(String text) {
         caseSensitive: false, dotAll: true),
     '',
   );
-  // Directive yang terpotong (max tokens / streaming) — buang sisanya.
+  // Directive yang terpotong (max tokens / streaming) — buang sisanya,
+  // termasuk bentuk setengah jadi seperti `[[web`, `[[websearch`, atau
+  // `[[websearch: kueri` tanpa tanda tutup.
   out = out.replaceAll(
-    RegExp(r'\[\[websearch:.*$', caseSensitive: false, dotAll: true),
+    RegExp(r'\[\[\s*web(?:search)?(?:\s*:[^\]\n]*)?\s*$',
+        caseSensitive: false),
     '',
   );
   return out.trimRight();
+}
+
+/// True kalau jawaban praktisnya hanya kutipan/tautan, bukan teks jawaban.
+bool isLinkOnlyAnswer(String text) {
+  final stripped = text
+      .replaceAll(RegExp(r'\[\d+\]\([^)]*\)'), '')
+      .replaceAll(RegExp(r'\[\d+\]'), '')
+      .replaceAll(RegExp(r'https?://\S+'), '');
+  return stripped.replaceAll(RegExp(r'[\s.,;:•\-–—()]+'), '').length < 24;
 }
 
 /// Ambil query web search pertama dari teks. Mengembalikan `null` bila tidak
@@ -35,15 +47,25 @@ String? extractWebSearchQuery(String text) {
     caseSensitive: false,
     dotAll: true,
   ).firstMatch(text);
-  if (match == null) return null;
-  var query = (match.group(1) ?? '').trim();
-  if (query.length >= 2) {
-    final first = query.codeUnitAt(0);
-    final last = query.codeUnitAt(query.length - 1);
-    if ((first == 0x22 && last == 0x22) ||
-        (first == 0x27 && last == 0x27)) {
-      query = query.substring(1, query.length - 1).trim();
-    }
+  var rawQuery = match?.group(1);
+  // Model sering memotong directive di tengah (stream habis). Kalau kuerinya
+  // sudah terbentuk, tetap pakai supaya pencarian tidak hilang.
+  if (rawQuery == null) {
+    final partial = RegExp(
+      r'\[\[\s*websearch\s*:\s*(.+?)\s*$',
+      caseSensitive: false,
+      dotAll: true,
+    ).firstMatch(text);
+    rawQuery = partial?.group(1);
+  }
+  if (rawQuery == null) return null;
+  var query = rawQuery.trim();
+  // Kutipan bisa terpotong (hanya di awal / hanya di akhir).
+  if (query.startsWith('"') || query.startsWith("'")) {
+    query = query.substring(1).trimLeft();
+  }
+  if (query.endsWith('"') || query.endsWith("'")) {
+    query = query.substring(0, query.length - 1).trimRight();
   }
   return query.isEmpty ? null : query;
 }

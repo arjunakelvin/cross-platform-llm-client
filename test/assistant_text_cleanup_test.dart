@@ -34,6 +34,25 @@ void main() {
         cleanAssistantText('Jawaban. [[websearch: volume air'),
         'Jawaban.',
       );
+      expect(cleanAssistantText('Jawaban. [[web'), 'Jawaban.');
+      expect(cleanAssistantText('Jawaban. [[websearch'), 'Jawaban.');
+    });
+
+    test('kueri directive terpotong tetap diambil', () {
+      expect(extractWebSearchQuery('[[websearch: "volume air danau'),
+        'volume air danau');
+      expect(extractWebSearchQuery('[[websearch: cuaca hari ini'),
+        'cuaca hari ini');
+    });
+
+    test('jawaban yang hanya berisi kutipan/link terdeteksi', () {
+      expect(isLinkOnlyAnswer('[1](https://a.test/x) [2](https://b.test/y)'),
+        isTrue);
+      expect(isLinkOnlyAnswer('[1] [2]'), isTrue);
+      expect(
+        isLinkOnlyAnswer('Danau Toba memiliki luas sekitar 1.530 km² [1].'),
+        isFalse,
+      );
     });
 
     test('kutipan [1] diubah jadi tautan markdown', () {

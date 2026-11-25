@@ -70,8 +70,12 @@ class WebSearchService extends GetxService {
       }
       sb.writeln();
     }
-    sb.writeln('Jawablah dengan merujuk ke sumber di atas dengan format '
-        '[1], [2], dan seterusnya.');
+    sb.writeln('TUGAS: Jawab pertanyaan user dengan penjelasan yang nyata '
+        '(minimal 2 paragraf ringkas, bukan sekadar daftar tautan). Gunakan '
+        'informasi dari sumber di atas, lalu sisipkan kutipan [1], [2], '
+        'dan seterusnya di akhir kalimat yang bersangkutan.');
+    sb.writeln('DILARANG: hanya menuliskan daftar link, hanya menulis angka '
+        '[1]/[2], atau mengulang daftar sumber tanpa menjawab pertanyaan.');
     return sb.toString();
   }
 }

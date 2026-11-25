@@ -1229,6 +1229,20 @@ class ChatController extends GetxController {
                 // tetap tampilkan supaya user tidak melihat error alih-alih
                 // jawaban, seperti yang terjadi pada semua model saat web search.
               }
+              // Model kadang hanya mengembalikan kutipan/[1] atau deretan
+              // link tanpa menjawab. Tampilkan ringkasan sumber supaya hasil
+              // pencarian tetap terlihat.
+              if (isLinkOnlyAnswer(rawResponse)) {
+                final summary = _pendingWebSources.take(5).map((c) {
+                  final body = c.snippet.trim().isEmpty
+                      ? c.url : c.snippet.trim();
+                  return '• ${c.title}: $body';
+                }).join('\n');
+                final answer = rawResponse.trim();
+                rawResponse = 'Berikut ringkasan dari sumber web untuk '
+                    '"$query":\n\n$summary'
+                    '${answer.isEmpty ? '' : '\n\n$answer'}';
+              }
               }
             } finally {
               isSearching.value = false;
