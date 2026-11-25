@@ -10,6 +10,7 @@ import 'plans_view.dart';
 import 'settings_view.dart';
 import 'workspace_view.dart';
 import '../core/haptics.dart';
+import '../core/ui.dart';
 import '../services/plans_service.dart';
 import '../widgets/sale_fx.dart';
 
@@ -47,12 +48,13 @@ class HomeView extends GetView<HomeController> {
 
   @override
   Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final t = AppTokens.of(context);
+    final isDark = t.isDark;
     return Obx(() => Scaffold(
           key: controller.scaffoldKey,
-          backgroundColor: isDark ? Colors.black : Colors.white,
+          backgroundColor: t.bg,
           drawer: const ChatDrawer(),
-          drawerScrimColor: Colors.black.withValues(alpha: isDark ? 0.6 : 0.32),
+          drawerScrimColor: t.bg.withValues(alpha: isDark ? 0.7 : 0.4),
           // Edge-swipe only where the sidebar makes sense.
           drawerEnableOpenDragGesture: controller.currentTab.value == 0,
           drawerEdgeDragWidth: 28,
@@ -74,39 +76,39 @@ class HomeView extends GetView<HomeController> {
                       SettingsView(),
                     ],
             );
+            // Slide halus dari kanan setiap kali pindah tab, tapi IndexedStack
+            // tetap menjaga state tiap halaman.
+            final animated = _AnimatedTabContent(
+              index: controller.currentTab.value,
+              child: content,
+            );
             if (_isWide) {
               return Row(children: [
-                _buildSidebar(context, isDark),
-                VerticalDivider(
-                    width: 0.5,
-                    thickness: 0.5,
-                    color: isDark
-                        ? Colors.white.withValues(alpha: 0.08)
-                        : Colors.black.withValues(alpha: 0.08)),
-                Expanded(child: content),
+                _buildSidebar(context, t),
+                VerticalDivider(width: 0.5, thickness: 0.5, color: t.hairline),
+                Expanded(child: animated),
               ]);
             }
-            return content;
+            return animated;
           }),
-          bottomNavigationBar:
-              _isWide ? null : _buildBottomNav(context, isDark),
+          bottomNavigationBar: _isWide ? null : _buildBottomNav(context, t),
         ));
   }
 
-  Widget _buildBottomNav(BuildContext context, bool isDark) {
-    final accent = isDark ? const Color(0xFF0A84FF) : const Color(0xFF007AFF);
-    final muted = isDark ? const Color(0xFF7C7C80) : const Color(0xFF8E8E93);
+  Widget _buildBottomNav(BuildContext context, AppTokens t) {
+    final accent = t.accent;
+    final muted = t.muted;
     final current = controller.currentTab.value;
     return Container(
       decoration: BoxDecoration(
-        color: isDark ? Colors.black : Colors.white,
-        border: Border(
-            top: BorderSide(
-          color: isDark
-              ? Colors.white.withValues(alpha: 0.08)
-              : Colors.black.withValues(alpha: 0.08),
-          width: 0.5,
-        )),
+        color: t.bg,
+        border: Border(top: BorderSide(color: t.hairline, width: 0.5)),
+        boxShadow: [
+          BoxShadow(
+              color: accent.withValues(alpha: t.isDark ? 0.06 : 0.03),
+              blurRadius: 18,
+              offset: const Offset(0, -4)),
+        ],
       ),
       child: SafeArea(
         top: false,
@@ -177,13 +179,13 @@ class HomeView extends GetView<HomeController> {
     );
   }
 
-  Widget _buildSidebar(BuildContext context, bool isDark) {
-    final accent = isDark ? const Color(0xFF0A84FF) : const Color(0xFF007AFF);
-    final muted = Theme.of(context).hintColor;
+  Widget _buildSidebar(BuildContext context, AppTokens t) {
+    final accent = t.accent;
+    final muted = t.muted;
 
     return Container(
       width: 76,
-      color: isDark ? Colors.black : Colors.white,
+      color: t.bg,
       child: Column(children: [
         // const SizedBox(height: 20),
         // Image.asset(
@@ -244,4 +246,52 @@ class _NavItem {
   final String label;
   const _NavItem(
       {required this.icon, required this.activeIcon, required this.label});
+}
+
+/// Slide masuk dari kanan saat index tab berubah, tanpa mengganti child
+/// (state tiap halaman tetap terjaga oleh IndexedStack).
+class _AnimatedTabContent extends StatefulWidget {
+  final int index;
+  final Widget child;
+  const _AnimatedTabContent({required this.index, required this.child});
+
+  @override
+  State<_AnimatedTabContent> createState() => _AnimatedTabContentState();
+}
+
+class _AnimatedTabContentState extends State<_AnimatedTabContent>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 320),
+  );
+  late final Animation<Offset> _slide = Tween<Offset>(
+    begin: const Offset(0.28, 0),
+    end: Offset.zero,
+  ).animate(CurvedAnimation(
+    parent: _controller,
+    curve: Curves.easeOutCubic,
+  ));
+
+  @override
+  void initState() {
+    super.initState();
+    _controller.forward();
+  }
+
+  @override
+  void didUpdateWidget(covariant _AnimatedTabContent oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.index != widget.index) _controller.forward(from: 0);
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) =>
+      SlideTransition(position: _slide, child: widget.child);
 }

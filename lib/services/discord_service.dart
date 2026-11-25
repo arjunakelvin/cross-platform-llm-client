@@ -244,7 +244,11 @@ class DiscordService extends GetxService {
     await _hive.setSetting(AppConstants.keyDiscordSessionToken, '');
     await _hive.setSetting(AppConstants.keyDiscordSessionAccount, const {});
     if (Get.isRegistered<SettingsController>()) {
-      Get.find<SettingsController>().syncTokenQuotaWithAuth(justLoggedIn: false);
+      final settings = Get.find<SettingsController>();
+      // Tanpa ini, CloudService masih memakai AI API key lama → request
+      // tetap tercatat atas akun yang sudah logout di log admin.
+      await settings.clearLocalApiKeyOnLogout();
+      settings.syncTokenQuotaWithAuth(justLoggedIn: false);
     }
     if (kIsWeb && token.isNotEmpty) {
       try {

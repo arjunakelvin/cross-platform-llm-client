@@ -60,10 +60,28 @@ Map<String, String> _webQueryParameters() {
 }
 
 /// Rute awal aplikasi: halaman callback OAuth / login desktop kalau memang
-/// dibuka dari link, selain itu home.
-String _initialRoute() => isDiscordCallbackRoute
-    ? AppRoutes.authDiscord
-    : (isDesktopLoginRoute ? AppRoutes.desktopLogin : AppRoutes.home);
+/// dibuka dari link, selain itu home. Hash route (mis. `#/portfolio`) juga
+/// dihormati supaya refresh tidak kembali ke home dan tombol back tidak buntu.
+String _initialRoute() {
+  if (isDiscordCallbackRoute) return AppRoutes.authDiscord;
+  if (isDesktopLoginRoute) return AppRoutes.desktopLogin;
+  if (kIsWeb) {
+    final fragment = Uri.base.fragment.replaceFirst(RegExp(r'^#?'), '');
+    const routes = [
+      AppRoutes.portfolio,
+      AppRoutes.chat,
+      AppRoutes.task,
+    ];
+    for (final route in routes) {
+      if (fragment == route ||
+          fragment.startsWith('$route?') ||
+          fragment.startsWith('$route/')) {
+        return route;
+      }
+    }
+  }
+  return AppRoutes.home;
+}
 
 void main() {
   if (kIsWeb && isDesktopLoginRoute) {

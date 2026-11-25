@@ -816,6 +816,17 @@ async with aiohttp.ClientSession() as session:<br>
         </div>
       </details>
     </div>
+    <div class="card">
+      <h2>Akses model per API key</h2>
+      <p class="hint" style="margin:0 0 12px">
+        Batasi model yang boleh dipakai sebuah API key. Nonaktifkan pembatasan
+        (= semua model) untuk mengizinkan semua. Pemakaian dari aplikasi web
+        (login Discord) <b>tidak</b> terkena pembatasan ini. Hash/API key tidak
+        pernah ditampilkan — hanya prefix.
+      </p>
+      <div id="apiKeyAccessRows" class="hint">Memuat…</div>
+      <div class="status" id="apiKeyAccessStatus"></div>
+    </div>
     </section>
 
     <section class="view active" id="view-server">
@@ -1728,6 +1739,8 @@ function showView(name) {
   } else if (name === 'plans') {
     loadPlansAdmin();
     loadPlanOrders(ordersFilter);
+  } else if (name === 'bot') {
+    loadApiKeyAccess();
   } else if (name === 'update') {
     loadUpdateConfig();
   } else if (name === 'skills') {
@@ -1810,6 +1823,84 @@ async function loadModelSkills() {
     setStatus(status, String((e && e.message) || e), false);
   }
 }
+
+// Akses model per API key (admin only). Tidak pernah menampilkan hash/key.
+async function loadApiKeyAccess() {
+  const box = $('apiKeyAccessRows');
+  if (!box) return;
+  try {
+    const [access, modelData, providerData] = await Promise.all([
+      api('GET', '/api/admin/api-key-access'),
+      api('GET', '/api/admin/server-models').catch(() => ({ models: [] })),
+      api('GET', '/api/admin/api-providers').catch(() => ({ providers: [] })),
+    ]);
+    const options = [];
+    for (const m of (modelData.models || [])) {
+      if (m.modelId) options.push({ id: m.modelId, label: m.name || m.modelId });
+    }
+    for (const p of (providerData.providers || [])) {
+      const list = Array.isArray(p.models) && p.models.length
+        ? p.models
+        : [{ key: 'default', modelId: p.model, name: p.name || p.model }];
+      for (const m of list) {
+        if (!m || !m.modelId) continue;
+        const id = (list.length === 1 && m.key === 'default')
+          ? 'api:' + p.id : 'api:' + p.id + ':' + m.key;
+        options.push({ id, label: m.name || m.modelId });
+      }
+    }
+    const keys = Array.isArray(access.keys) ? access.keys : [];
+    if (!keys.length) {
+      box.innerHTML = '<span class="hint">Belum ada API key user.</span>';
+      return;
+    }
+    box.innerHTML = keys.map((k) => {
+      const prefix = escapeAttr(k.prefix);
+      const allowed = Array.isArray(k.allowedModels) ? k.allowedModels : [];
+      const checks = options.map((o) =>
+        '<label class="switch" style="margin:2px 0">' +
+        '<input type="checkbox" data-key-model="' + prefix + '" value="' +
+        escapeAttr(o.id) + '"' + (allowed.includes(o.id) ? ' checked' : '') + '>' +
+        '<span>' + escapeHtml(o.label) + ' <span class="mono">' +
+        escapeHtml(o.id) + '</span></span></label>'
+      ).join('');
+      return '<div style="margin:10px 0;padding:12px;border:1px solid var(--line);' +
+        'border-radius:10px;background:rgba(0,229,255,.03)">' +
+        '<b class="mono">' + prefix + '…</b> · ' +
+        escapeHtml(k.accountName || k.accountId) +
+        '<label class="switch"><input type="checkbox" data-key-toggle="' +
+        prefix + '"' + (k.modelRestricted ? ' checked' : '') + '>' +
+        '<span>Batasi ke model tertentu</span></label>' +
+        '<div>' + checks + '</div>' +
+        '<button data-key-save="' + prefix + '" style="margin-top:8px">' +
+        'Simpan akses</button></div>';
+    }).join('');
+  } catch (e) {
+    setStatus($('apiKeyAccessStatus'), String((e && e.message) || e), false);
+  }
+}
+
+$('apiKeyAccessRows').addEventListener('click', async (ev) => {
+  const btn = ev.target.closest('[data-key-save]');
+  if (!btn) return;
+  const prefix = btn.dataset.keySave;
+  const box = $('apiKeyAccessRows');
+  const toggle = Array.from(box.querySelectorAll('input[data-key-toggle]'))
+    .find((el) => el.dataset.keyToggle === prefix);
+  const allowed = Array.from(box.querySelectorAll('input[data-key-model]'))
+    .filter((el) => el.dataset.keyModel === prefix && el.checked)
+    .map((el) => el.value);
+  try {
+    await api('POST', '/api/admin/api-key-access', {
+      prefix,
+      modelRestricted: !!(toggle && toggle.checked),
+      allowedModels: allowed,
+    });
+    setStatus($('apiKeyAccessStatus'), 'Akses API key disimpan.', true);
+  } catch (e) {
+    setStatus($('apiKeyAccessStatus'), String((e && e.message) || e), false);
+  }
+});
 
 function tierOptions(selected) {
   const tiers = (config && config.tiers) || ['free'];

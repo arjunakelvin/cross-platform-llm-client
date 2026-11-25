@@ -1206,6 +1206,17 @@ class SettingsController extends GetxController {
     }
   }
 
+  /// Logout: hapus API key dari perangkat supaya aplikasi tidak lagi
+  /// memakai kredensial akun lama (server-side key tetap berlaku untuk
+  /// pemakaian di luar aplikasi sampai dihapus pemiliknya).
+  Future<void> clearLocalApiKeyOnLogout() async {
+    userApiKey.value = '';
+    userApiKeyPrefix.value = '';
+    apiKeyTestResult.value = '';
+    await _secure.write(AppConstants.keyUserApiKey, '');
+    await _hive.setSetting(AppConstants.keyUserApiKeyPrefix, '');
+  }
+
   /// Hapus API key (server memberi masa tenggang 3 hari).
   Future<String?> deleteUserApiKey() async {
     final token = _sessionTokenForApiKey;

@@ -869,6 +869,23 @@ class ModelView extends GetView<ModelController> {
     return buf.toString().split('').reversed.join();
   }
 
+  /// Model dengan pemakaian terbanyak (request/cache stats) — ditandai
+  /// "BEST" di samping ikon kado supaya user tahu mana yang paling sering
+  /// dipakai.
+  String? _mostUsedModelId(DashboardConfigService config) {
+    String? best;
+    var top = 0;
+    for (final entry in config.modelStats.entries) {
+      final s = entry.value;
+      final used = s.requests + s.hits + s.misses;
+      if (used > top) {
+        top = used;
+        best = entry.key;
+      }
+    }
+    return best;
+  }
+
   Widget _buildAdminModelRow(
     BuildContext context,
     AdminModelInfo model,
@@ -878,6 +895,7 @@ class ModelView extends GetView<ModelController> {
     final settings = Get.find<SettingsController>();
     final config = Get.find<DashboardConfigService>();
     final stat = config.modelStats[model.modelId];
+    final mostUsed = _mostUsedModelId(config) == model.modelId;
     final isActive = settings.cloudProvider.value == 'local' &&
         settings.localCloudModel.value == model.modelId;
     final meta = [
@@ -931,6 +949,15 @@ class ModelView extends GetView<ModelController> {
                           message: 'Model FREE',
                           child: Icon(Icons.card_giftcard_rounded,
                               size: 14, color: t.orange),
+                        ),
+                      ],
+                      if (mostUsed) ...[
+                        const SizedBox(width: 6),
+                        Tooltip(
+                          message: 'Model paling sering dipakai',
+                          child: AppTag('BEST',
+                              icon: Icons.local_fire_department_rounded,
+                              color: t.green),
                         ),
                       ],
                       if (isActive) ...[

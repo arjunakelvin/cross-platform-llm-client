@@ -5,6 +5,7 @@ import 'package:flutter_svg/flutter_svg.dart';
 import 'package:get/get.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../core/routes.dart';
 import '../services/dashboard_config_service.dart';
 
 /// Halaman portofolio: intro neon → slide masuk → teks dan skill diketik.
@@ -386,7 +387,11 @@ class _PortfolioViewState extends State<PortfolioView>
         elevation: 0,
         leading: IconButton(
           icon: const Icon(Icons.arrow_back, color: _cyan),
-          onPressed: () => Get.back(),
+          onPressed: () {
+            // Setelah refresh langsung di `#/portfolio`, stack bisa kosong —
+            // kembali ke home supaya tombol back tidak buntu.
+            Get.offAllNamed(AppRoutes.home);
+          },
         ),
         title: const Text(
           'PORTFOLIO',

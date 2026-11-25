@@ -3392,7 +3392,14 @@ async function accountFromBearer(env, request) {
     const account = await getJson(
       env.PB_KV, `account:${keyData.accountId}`, null);
     return account
-      ? { account: await applyAccountLifecycle(env, account) }
+      ? {
+          account: await applyAccountLifecycle(env, account),
+          viaApiKey: true,
+          modelRestricted: keyData.modelRestricted === true,
+          allowedModels: Array.isArray(keyData.allowedModels)
+            ? keyData.allowedModels.map((m) => String(m || '')).filter(Boolean)
+            : [],
+        }
       : { status: 401, error: 'Invalid API key.' };
   }
   // Bukan API key → coba session token login. Nilai session di KV adalah
@@ -6780,6 +6787,25 @@ async function handleGateway(request, env, pathname) {
       });
     }
     const modelId = String(modelConfig.modelId);
+    // API key user bisa dibatasi untuk model tertentu (diatur admin).
+    // Session login dari aplikasi web TIDAK kena pembatasan ini.
+    if (auth.viaApiKey && auth.modelRestricted) {
+      const allowed = auth.allowedModels || [];
+      const alias = publicAliases.get(modelId) || '';
+      const backend = backendModelName(modelConfig.backendModelId || modelId);
+      if (!allowed.includes(modelId) &&
+          !allowed.includes(alias) &&
+          !allowed.includes(wantedModel) &&
+          !allowed.includes(backend)) {
+        return jsonResponse(request, 403, {
+          error: `Model "${modelConfig.name || modelId}" tidak diizinkan ` +
+            'untuk API key ini. Minta admin mengubah daftar model yang ' +
+            'diizinkan.',
+          code: 'api_key_model_not_allowed',
+          model: modelId,
+        });
+      }
+    }
     // Skill per-model (admin only) disuntikkan SERVER-SIDE sebelum request ke
     // provider. Isi file MD tidak pernah dikirim ke aplikasi/user — endapan
     // publik tidak mengembalikannya. Skill selalu DITAMBAHKAN ke system prompt
@@ -7697,6 +7723,66 @@ async function handleServerModels(request, env, pathname) {
     return jsonResponse(request, 200, { ok: true, deleted: modelId });
   }
 
+  // GET/POST /api/admin/api-key-access — atur model yang diizinkan untuk
+  // sebuah API key. Hanya prefix yang dikembalikan — hash/API key tidak
+  // pernah dikirim keluar, termasuk ke endpoint admin sekalipun.
+  if (pathname === '/api/admin/api-key-access') {
+    const list = await env.PB_KV.list({ prefix: 'apikey:' });
+    const rows = [];
+    for (const item of list.keys) {
+      const data = await getJson(env.PB_KV, item.name, null);
+      if (!data) continue;
+      const account = await getJson(
+        env.PB_KV, `account:${data.accountId}`, null);
+      rows.push({
+        prefix: String(data.prefix || ''),
+        accountId: String(data.accountId || ''),
+        accountName: account ? String(account.name || '') : '',
+        createdAt: Number(data.createdAt) || 0,
+        deleteAt: data.deleteAt || null,
+        modelRestricted: data.modelRestricted === true,
+        allowedModels: Array.isArray(data.allowedModels)
+          ? data.allowedModels.map((m) => String(m || '')).filter(Boolean)
+          : [],
+      });
+    }
+    rows.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+    if (request.method === 'GET') {
+      return jsonResponse(request, 200, { keys: rows });
+    }
+    if (request.method === 'POST') {
+      let body;
+      try {
+        body = await request.json();
+      } catch (_) {
+        return jsonResponse(request, 400, { error: 'Invalid JSON body.' });
+      }
+      const prefix = String((body && body.prefix) || '').trim().slice(0, 20);
+      if (!prefix) {
+        return jsonResponse(request, 400, { error: 'Prefix API key wajib.' });
+      }
+      for (const item of list.keys) {
+        const data = await getJson(env.PB_KV, item.name, null);
+        if (!data || String(data.prefix || '') !== prefix || data.deleteAt) {
+          continue;
+        }
+        data.modelRestricted = !!(body && body.modelRestricted);
+        data.allowedModels = Array.isArray(body && body.allowedModels)
+          ? body.allowedModels
+              .map((m) => String(m || '').trim().slice(0, 120))
+              .filter(Boolean)
+              .slice(0, 200)
+          : [];
+        await env.PB_KV.put(item.name, JSON.stringify(data));
+        return jsonResponse(request, 200, { ok: true, prefix });
+      }
+      return jsonResponse(request, 404, {
+        error: `API key dengan prefix "${prefix}" tidak ditemukan/aktif.`,
+      });
+    }
+    return jsonResponse(request, 405, { error: 'Use GET or POST.' });
+  }
+
   // GET /api/admin/api-key-logs
   if (pathname === '/api/admin/api-key-logs' && request.method === 'GET') {
     const logs = await getJson(env.PB_KV, 'apikey_logs', []);
@@ -7772,6 +7858,7 @@ export default {
       if (pathname === '/api/admin/server-models' ||
           pathname.startsWith('/api/admin/server-models/') ||
           pathname === '/api/admin/api-key-logs' ||
+          pathname === '/api/admin/api-key-access' ||
           pathname === '/api/admin/usage-logs') {
         return await handleServerModels(request, env, pathname);
       }
