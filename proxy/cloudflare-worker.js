@@ -2387,7 +2387,7 @@ function openAiContentToGemini(content) {
 }
 
 /// Body Google Gemini (v1beta) dari body OpenAI chat completions.
-function openAiToGemini(body, maxTokens) {
+function openAiToGemini(body, maxTokens, modelId = '') {
   const contents = [];
   const systemTexts = [];
   for (const message of Array.isArray(body && body.messages) ? body.messages : []) {
@@ -2410,6 +2410,11 @@ function openAiToGemini(body, maxTokens) {
     // Gemini mewajibkan maxOutputTokens ≥ 1.
     maxOutputTokens: Math.max(1, Number(maxTokens) || 1024),
   };
+  // Gemini 2.5 bisa menghabiskan hampir seluruh budget untuk thinking —
+  // hasil akhirnya cuma sisa berupa daftar tautan. Batasi thinking-nya.
+  if (/gemini-2\.5|gemini-3/i.test(String(modelId))) {
+    generationConfig.thinkingConfig = { thinkingBudget: 2048 };
+  }
   if (body && body.temperature !== undefined) {
     generationConfig.temperature = body.temperature;
   }
@@ -2423,7 +2428,17 @@ function openAiToGemini(body, maxTokens) {
   }
   const result = { contents, generationConfig };
   if (systemTexts.length) {
-    result.systemInstruction = { parts: [{ text: systemTexts.join('\n\n') }] };
+    // Google/Gemini punya kecenderungan menjawab hanya dengan link saat
+    // ada konteks pencarian — tegaskan supaya tetap menulis penjelasan.
+    const extra = /gemini/i.test(String(modelId))
+      ? '\n\n[PENTING UNTUK GEMINI] Jawab dengan narasi yang jelas dan '
+        + 'lengkap. JANGAN hanya mengembalikan daftar tautan atau angka '
+        + 'kutipan. Jelaskan faktanya, bandingkan sumber, lalu beri alasan '
+        + 'singkat mengapa informasi itu kamu pilih.'
+      : '';
+    result.systemInstruction = {
+      parts: [{ text: systemTexts.join('\n\n') + extra }],
+    };
   }
   return result;
 }
@@ -2436,7 +2451,7 @@ function apiProviderBody(provider, model, body, maxTokens) {
     return openAiToAnthropic(body, modelId, maxTokens);
   }
   if (mode === 'google') {
-    return openAiToGemini(body, maxTokens);
+    return openAiToGemini(body, maxTokens, modelId);
   }
   const base = { ...body, max_tokens: maxTokens };
   delete base.model;
@@ -6047,7 +6062,7 @@ async function handleUniversalSearch(request, env) {
   }
   const config = await getConfig(env);
   const tier = normalizeTier(auth.account.tier || config.defaultTier || 'free');
-  const limits = { guest: 3, free: 8, vip: 20, pro: 50 };
+  const limits = { guest: 5, free: 15, vip: 30, pro: 60 };
   const limit = Math.max(1, Number(config.webSearchRpm) || 0) ||
     (limits[tier] || limits.free);
   const minute = Math.floor(Date.now() / 60000);

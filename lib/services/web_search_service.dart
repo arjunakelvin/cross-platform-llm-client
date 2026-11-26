@@ -48,6 +48,25 @@ class UniversalWebSearchResult {
 class WebSearchService extends GetxService {
   String get _apiBase => '${resolveApiOrigin()}/api';
 
+  /// Cache lokal 10 menit: permintaan lanjutan dengan query sama tidak
+  /// mengulang request (lebih stabil & hemat kuota).
+  final _cache = <String, _CachedSearch>{};
+
+  void _remember(String key, UniversalWebSearchResult value) {
+    _cache[key] = _CachedSearch(value, DateTime.now());
+    if (_cache.length > 30) _cache.remove(_cache.keys.first);
+  }
+
+  UniversalWebSearchResult? _recall(String key) {
+    final hit = _cache[key];
+    if (hit == null) return null;
+    if (DateTime.now().difference(hit.at) > const Duration(minutes: 10)) {
+      _cache.remove(key);
+      return null;
+    }
+    return hit.result;
+  }
+
   String _bearer() {
     try {
       if (Get.isRegistered<DiscordService>()) {
@@ -72,14 +91,19 @@ class WebSearchService extends GetxService {
         results: [], executedQuery: '', empty: true,
       );
     }
+    final cacheKey = '${q.toLowerCase().replaceAll(RegExp(r'\s+'), ' ')}|$maxResults';
+    final cached = _recall(cacheKey);
+    if (cached != null) return cached;
     final token = _bearer();
     if (token.isEmpty) {
       final legacy = await search(q, maxResults: maxResults);
-      return UniversalWebSearchResult(
+      final result = UniversalWebSearchResult(
         results: legacy,
         executedQuery: q,
         empty: legacy.isEmpty,
       );
+      if (legacy.isNotEmpty) _remember(cacheKey, result);
+      return result;
     }
     try {
       final res = await http
@@ -114,12 +138,14 @@ class WebSearchService extends GetxService {
             credibility: (item['credibility'] ?? 'menengah').toString(),
           ));
         }
-        return UniversalWebSearchResult(
+        final result = UniversalWebSearchResult(
           results: results,
           executedQuery: (data['executed_query'] ?? q).toString(),
           isFallback: data['is_fallback'] == true,
           empty: results.isEmpty,
         );
+        if (results.isNotEmpty) _remember(cacheKey, result);
+        return result;
       }
     } catch (_) {
       // Timeout/gagal → pakai jalur lama supaya jawaban tetap tersusun.
@@ -194,4 +220,10 @@ class WebSearchService extends GetxService {
         'ada di sumber, katakan terus terang — jangan mengarang.');
     return sb.toString();
   }
+}
+
+class _CachedSearch {
+  const _CachedSearch(this.result, this.at);
+  final UniversalWebSearchResult result;
+  final DateTime at;
 }

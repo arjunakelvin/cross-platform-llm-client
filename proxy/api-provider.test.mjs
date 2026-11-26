@@ -1075,7 +1075,9 @@ test('Google Gemini (v1beta): body, header & respons dikonversi ke OpenAI', asyn
     assert.equal(captured.init.headers.get('x-goog-api-key'), 'AIza-test');
     assert.equal(captured.init.headers.get('Authorization'), null);
     const sent = JSON.parse(captured.init.body);
-    assert.equal(sent.systemInstruction.parts[0].text, 'Kamu asisten ringkas.');
+    assert.match(sent.systemInstruction.parts[0].text, /Kamu asisten ringkas/);
+    // Gemini harus diberi instruksi ekstra supaya tidak cuma balas link.
+    assert.match(sent.systemInstruction.parts[0].text, /JANGAN hanya/);
     assert.equal(sent.contents[0].role, 'user');
     assert.equal(sent.contents[0].parts[0].text, 'halo');
     assert.ok(sent.generationConfig.maxOutputTokens > 0);
@@ -1086,6 +1088,45 @@ test('Google Gemini (v1beta): body, header & respons dikonversi ke OpenAI', asyn
     restore();
   }
 });
+
+test('Gemini 2.5: thinking budget dibatasi supaya jawaban tidak cuma link',
+  async () => {
+    const { store, env } = makeEnv();
+    seedAccount(store);
+    seedCloudProvider(store, {
+      id: 'gemini25',
+      name: 'Gemini 2.5',
+      baseUrl: 'https://generativelanguage.googleapis.com/v1beta',
+      apiKey: 'AIza-test',
+      models: [{
+        key: 'flash',
+        modelId: 'gemini-2.5-flash',
+        name: 'Gemini 2.5 Flash',
+        contextSize: 1048576,
+        maxOutput: 65536,
+        pricing: {},
+        enabled: true,
+      }],
+    });
+    let sent = null;
+    const restore = mockFetch(async (_url, init) => {
+      sent = JSON.parse(init.body);
+      return new Response(JSON.stringify({
+        candidates: [{ content: { parts: [{ text: 'Jawaban lengkap.' }] },
+          finishReason: 'STOP' }],
+      }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    });
+    try {
+      const res = await chat(env, {
+        model: 'api:gemini25:flash',
+        messages: [{ role: 'user', content: 'halo' }],
+      });
+      assert.equal(res.status, 200);
+      assert.equal(sent.generationConfig.thinkingConfig.thinkingBudget, 2048);
+    } finally {
+      restore();
+    }
+  });
 
 test('Google Gemini (v1beta) stream: SSE dinormalisasi ke delta OpenAI', async () => {
   const { store, env } = makeEnv();
