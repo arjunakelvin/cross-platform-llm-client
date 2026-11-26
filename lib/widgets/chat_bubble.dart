@@ -13,6 +13,7 @@ import 'chat_video_card.dart';
 import 'svg_card.dart';
 import 'image_viewer.dart';
 import '../core/haptics.dart';
+import '../core/api_origin.dart';
 import 'thought_disclosure.dart';
 import '../utils/math_syntax.dart';
 import '../widgets/math_builder.dart';
@@ -535,11 +536,11 @@ class _SiteFavicon extends StatelessWidget {
       width: 14,
       height: 14,
       child: Image.network(
-        'https://www.google.com/s2/favicons?domain=$encoded&sz=32',
+        '${resolveApiOrigin()}/api/favicon?domain=$encoded',
         width: 14,
         height: 14,
         errorBuilder: (_, __, ___) => Image.network(
-          'https://icons.duckduckgo.com/ip3/$encoded.ico',
+          'https://www.google.com/s2/favicons?domain=$encoded&sz=32',
           width: 14,
           height: 14,
           errorBuilder: (_, __, ___) => Container(

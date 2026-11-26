@@ -65,6 +65,25 @@ test('GET /api/search mengembalikan hasil dari cache KV (tanpa jaringan)', async
   assert.equal(body.results[0].url, 'https://go.dev/');
 });
 
+test('GET /api/favicon mengambil favicon domain via worker', async () => {
+  const { env } = makeEnv();
+  const bad = await call(env, '/api/favicon?domain=http://evil/x');
+  assert.equal(bad.status, 400);
+
+  const original = globalThis.fetch;
+  globalThis.fetch = async () => new Response(new Uint8Array([1, 2, 3]), {
+    status: 200,
+    headers: { 'Content-Type': 'image/png' },
+  });
+  try {
+    const res = await call(env, '/api/favicon?domain=example.com');
+    assert.equal(res.status, 200);
+    assert.match(res.headers.get('content-type') || '', /image\//);
+  } finally {
+    globalThis.fetch = original;
+  }
+});
+
 test('GET /api/search tanpa parameter q → 400', async () => {
   const { env } = makeEnv();
   const res = await call(env, '/api/search');

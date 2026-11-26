@@ -872,7 +872,10 @@ class ModelView extends GetView<ModelController> {
   /// Model dengan pemakaian terbanyak (request/cache stats) — ditandai
   /// "BEST" di samping ikon kado supaya user tahu mana yang paling sering
   /// dipakai.
-  String? _mostUsedModelId(DashboardConfigService config) {
+  /// Kunci statistik gateway bisa memakai alias publik (`pbai/...`,
+  /// `api:m-...`) yang berbeda dengan id di daftar model — cocokkan lewat
+  /// id, backend id, dan nama model.
+  bool _isMostUsed(AdminModelInfo model, DashboardConfigService config) {
     String? best;
     var top = 0;
     for (final entry in config.modelStats.entries) {
@@ -883,7 +886,21 @@ class ModelView extends GetView<ModelController> {
         best = entry.key;
       }
     }
-    return best;
+    if (best == null || top <= 0) return false;
+    final candidates = <String>{
+      model.modelId,
+      model.backendModelId,
+      model.name,
+    }.where((s) => s.trim().isNotEmpty).toList();
+    final key = best.toLowerCase();
+    return candidates.any((c) {
+      final value = c.toLowerCase();
+      return key == value ||
+          key.endsWith(value) ||
+          value.endsWith(key) ||
+          key.contains(value) ||
+          value.contains(key);
+    });
   }
 
   Widget _buildAdminModelRow(
@@ -895,7 +912,7 @@ class ModelView extends GetView<ModelController> {
     final settings = Get.find<SettingsController>();
     final config = Get.find<DashboardConfigService>();
     final stat = config.modelStats[model.modelId];
-    final mostUsed = _mostUsedModelId(config) == model.modelId;
+    final mostUsed = _isMostUsed(model, config);
     final isActive = settings.cloudProvider.value == 'local' &&
         settings.localCloudModel.value == model.modelId;
     final meta = [

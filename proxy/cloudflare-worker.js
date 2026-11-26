@@ -6392,6 +6392,44 @@ async function handleGrounding(request, env) {
   });
 }
 
+/// Favicon situs lewat worker (same-origin): browser tidak perlu CORS dan
+/// tidak bergantung pada Google/DDG yang bisa diblokir jaringan.
+async function handleFavicon(request, url) {
+  const domain = String(url.searchParams.get('domain') || '')
+    .trim().toLowerCase().replace(/^www\./, '');
+  if (!domain || !/^[a-z0-9.-]{3,190}$/.test(domain) ||
+      domain.includes('..') || isBlockedProxyHost(domain)) {
+    return new Response('invalid domain', { status: 400 });
+  }
+  const sources = [
+    `https://www.google.com/s2/favicons?domain=${encodeURIComponent(domain)}&sz=32`,
+    `https://icons.duckduckgo.com/ip3/${encodeURIComponent(domain)}.ico`,
+    `https://${domain}/favicon.ico`,
+  ];
+  for (const target of sources) {
+    try {
+      const res = await fetch(target, {
+        headers: { 'User-Agent': 'PiercingBlowBot/1.0' },
+        signal: AbortSignal.timeout(5000),
+      });
+      if (!res.ok || !res.body) continue;
+      const bytes = await res.arrayBuffer();
+      if (!bytes.byteLength) continue;
+      const type = String(res.headers.get('content-type') || '').toLowerCase();
+      return new Response(bytes, {
+        status: 200,
+        headers: {
+          'Content-Type': type.includes('image/') ? type : 'image/x-icon',
+          'Cache-Control': 'public, max-age=86400',
+        },
+      });
+    } catch (_) {
+      // Coba sumber berikutnya.
+    }
+  }
+  return new Response('not found', { status: 404 });
+}
+
 async function handleCorsProxy(request) {
   const url = new URL(request.url);
   const target = url.searchParams.get('url');
@@ -8549,6 +8587,10 @@ export default {
       // POST /api/v1/search — web search universal + grounding (Gemini spec).
       if (pathname === '/api/v1/search' && request.method === 'POST') {
         return await handleUniversalSearch(request, env);
+      }
+      // GET /api/favicon?domain=... — favicon situs via worker (same-origin).
+      if (pathname === '/api/favicon' && request.method === 'GET') {
+        return await handleFavicon(request, url);
       }
       // GET /api/search?q=... — hasil pencarian web (DDG lite + Wikipedia).
       if (pathname === '/api/search' && request.method === 'GET') {
