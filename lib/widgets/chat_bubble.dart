@@ -503,17 +503,20 @@ class _WebSourcesRow extends StatelessWidget {
             ),
           ]),
         ),
-        Wrap(
-          spacing: 6,
-          runSpacing: 6,
-          children: [
-            for (var i = 0; i < sources.length; i++)
-              _SourceChip(
-                index: i + 1,
-                source: sources[i],
-                isDark: isDark,
-              ),
-          ],
+        SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Row(
+            children: [
+              for (var i = 0; i < sources.length; i++) ...[
+                _SourceChip(
+                  index: i + 1,
+                  source: sources[i],
+                  isDark: isDark,
+                ),
+                if (i < sources.length - 1) const SizedBox(width: 6),
+              ],
+            ],
+          ),
         ),
       ],
     );

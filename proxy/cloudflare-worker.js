@@ -605,6 +605,9 @@ const DEFAULT_CONFIG = {
   systemPrompt: '',
   // ZDR: log hanya metadata — isi prompt/ jawaban tidak pernah disimpan.
   zdrMode: true,
+  // Web search universal: provider berbayar opsional (key hanya di worker).
+  searchProvider: 'auto', // auto | tavily | brave | serper
+  searchApiKey: '',
 };
 
 function isAllowedOrigin(origin) {
@@ -4174,6 +4177,10 @@ async function handleAdmin(request, env, pathname) {
         apiKeyAllowedModels: Array.isArray(config.apiKeyAllowedModels)
           ? config.apiKeyAllowedModels.map((m) => String(m || '')).filter(Boolean)
           : [],
+        // Key search hanya bisa dilihat admin (masked di config publik).
+        searchProvider: String(config.searchProvider || 'auto'),
+        hasSearchApiKey: !!String(config.searchApiKey || '').trim(),
+        webSearchRpm: Number(config.webSearchRpm) || 0,
       });
     }
     if (request.method === 'PATCH') {
@@ -4246,6 +4253,19 @@ async function handleAdmin(request, env, pathname) {
           .map((m) => String(m || '').trim().slice(0, 120))
           .filter(Boolean)
           .slice(0, 200);
+      }
+      if (typeof body.searchProvider === 'string' &&
+          ['auto', 'tavily', 'brave', 'serper'].includes(
+            body.searchProvider.trim().toLowerCase())) {
+        next.searchProvider = body.searchProvider.trim().toLowerCase();
+      }
+      if (typeof body.searchApiKey === 'string' &&
+          body.searchApiKey.trim().length > 0) {
+        next.searchApiKey = body.searchApiKey.trim().slice(0, 500);
+      }
+      if (body.webSearchRpm !== undefined) {
+        next.webSearchRpm = Math.min(600, Math.max(0,
+          Math.floor(Number(body.webSearchRpm) || 0)));
       }
       if (typeof body.dailyRequestLimit === 'number' &&
           body.dailyRequestLimit >= 0) {
@@ -5733,6 +5753,240 @@ async function handleSearch(request, env, url) {
   } catch (error) {
     return jsonResponse(request, 502, { error: `Search failed: ${error}` });
   }
+}
+
+// ── Universal web search & grounding (POST /api/v1/search) ────────────
+// Query dibersihkan, CVE diarahkan ke NVD, penyedia opsional (Tavily/Brave/
+// Serper), fallback pelan-pelan bila kosong, tiap sumber dipotong 600 char.
+function sanitizeSearchQuery(raw) {
+  return String(raw || '')
+    .replace(/["'()\[\]]/g, ' ')
+    .replace(/\b(OR|AND|NOT)\b/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 200);
+}
+
+function broadenSearchQuery(query) {
+  return String(query || '').split(/\s+/).filter(Boolean).slice(0, 4).join(' ');
+}
+
+function compressSearchText(text, max = 600) {
+  return String(text || '').replace(/\s+/g, ' ').trim().slice(0, max);
+}
+
+async function nvdSearch(cveId) {
+  try {
+    const res = await fetch(
+      'https://services.nvd.nist.gov/rest/json/cves/2.0?cveId=' +
+        encodeURIComponent(cveId),
+      {
+        headers: { 'User-Agent': 'PiercingBlowBot/1.0', 'Accept': 'application/json' },
+        signal: AbortSignal.timeout(8000),
+      },
+    );
+    if (!res.ok) return null;
+    const data = await res.json();
+    const cve = (data && data.vulnerabilities && data.vulnerabilities[0] &&
+      data.vulnerabilities[0].cve) || null;
+    if (!cve) return null;
+    const descriptions = Array.isArray(cve.descriptions) ? cve.descriptions : [];
+    const desc = descriptions.find((d) => d && d.lang === 'en') ||
+      descriptions[0];
+    const content = compressSearchText(desc && desc.value);
+    const refs = Array.isArray(cve.references) ? cve.references : [];
+    const ref = refs.find((r) => r && Array.isArray(r.tags) &&
+      r.tags.includes('Vendor Advisory')) || refs[0];
+    return {
+      title: `${String(cve.id || cveId)} — NVD`,
+      url: (ref && ref.url) ||
+        `https://nvd.nist.gov/vuln/detail/${encodeURIComponent(cveId)}`,
+      content,
+      snippet: content,
+    };
+  } catch (_) {
+    return null;
+  }
+}
+
+async function paidSearch(query, config, maxResults) {
+  const provider = String(config.searchProvider || 'auto').toLowerCase();
+  const key = String(config.searchApiKey || '').trim();
+  if (provider === 'auto' || !key) return null;
+  let url = '';
+  let init = { method: 'GET', signal: AbortSignal.timeout(8000) };
+  let path = '';
+  let contentKey = 'content';
+  let urlKey = 'url';
+  if (provider === 'tavily') {
+    url = 'https://api.tavily.com/search';
+    init = {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        api_key: key, query, max_results: maxResults, search_depth: 'basic',
+      }),
+      signal: AbortSignal.timeout(8000),
+    };
+    path = 'results';
+    contentKey = 'content';
+  } else if (provider === 'brave') {
+    url = 'https://api.search.brave.com/res/v1/web/search?q=' +
+      encodeURIComponent(query) + '&count=' + maxResults;
+    init.headers = { 'X-Subscription-Token': key, 'Accept': 'application/json' };
+    path = 'web.results';
+    contentKey = 'description';
+  } else if (provider === 'serper') {
+    url = 'https://google.serper.dev/search';
+    init = {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-API-KEY': key },
+      body: JSON.stringify({ q: query, num: maxResults }),
+      signal: AbortSignal.timeout(8000),
+    };
+    path = 'organic';
+    urlKey = 'link';
+    contentKey = 'snippet';
+  } else {
+    return null;
+  }
+  try {
+    const res = await fetch(url, init);
+    if (!res.ok) return null;
+    const data = await res.json();
+    let list = data;
+    for (const part of path.split('.')) {
+      list = list && list[part];
+    }
+    if (!Array.isArray(list)) return null;
+    return list.slice(0, maxResults).map((item) => ({
+      title: compressSearchText(item && item.title, 200),
+      url: String((item && item[urlKey]) || ''),
+      content: compressSearchText(item && item[contentKey]),
+    })).filter((item) => item.title && /^https?:\/\//i.test(item.url));
+  } catch (_) {
+    return null;
+  }
+}
+
+async function autoSearch(query, maxResults) {
+  const [ddg, wiki] = await Promise.all([ddgSearch(query), wikiSearch(query)]);
+  const seen = new Set();
+  const out = [];
+  for (const item of [
+    ...((ddg && ddg.results) || []),
+    ...(Array.isArray(wiki) ? wiki : []),
+  ]) {
+    if (!item || !item.title || !item.url) continue;
+    const key = String(item.title).toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push({
+      title: compressSearchText(item.title, 200),
+      url: String(item.url),
+      content: compressSearchText(item.snippet || item.content),
+    });
+    if (out.length >= maxResults) break;
+  }
+  return out;
+}
+
+async function gatherSearchSources(query, config, maxResults) {
+  const found = [];
+  // CVE: NVD dulu, lalu hasil web umum untuk patch/exploit.
+  const cve = /CVE-\d{4}-\d+/i.exec(query);
+  if (cve) {
+    const nvd = await nvdSearch(cve[0].toUpperCase());
+    if (nvd) found.push(nvd);
+  }
+  const paid = await paidSearch(query, config, maxResults);
+  const rest = paid || await autoSearch(query, maxResults);
+  for (const item of rest) {
+    if (found.length >= maxResults) break;
+    if (found.some((s) => s.url === item.url)) continue;
+    found.push(item);
+  }
+  return found;
+}
+
+async function handleUniversalSearch(request, env) {
+  const auth = await accountFromBearer(env, request);
+  if (!auth.account) {
+    return jsonResponse(request, 401, {
+      error: auth.error || 'Login/API key diperlukan untuk pencarian web.',
+    });
+  }
+  const config = await getConfig(env);
+  const tier = normalizeTier(auth.account.tier || config.defaultTier || 'free');
+  const limits = { guest: 3, free: 8, vip: 20, pro: 50 };
+  const limit = Math.max(1, Number(config.webSearchRpm) || 0) ||
+    (limits[tier] || limits.free);
+  const minute = Math.floor(Date.now() / 60000);
+  const rlKey = `websearch_rl:${auth.account.id}:${minute}`;
+  const used = Number(await env.PB_KV.get(rlKey)) || 0;
+  if (used >= limit) {
+    return jsonResponse(request, 429, {
+      error: 'Batas pencarian web tercapai. Coba lagi sebentar.',
+      code: 'websearch_rate_limit',
+      limit,
+    }, { 'Retry-After': String(Math.max(1, 60 - (Math.floor(Date.now() / 1000) % 60))) });
+  }
+  await env.PB_KV.put(rlKey, String(used + 1), { expirationTtl: 120 });
+
+  let body;
+  try {
+    body = await request.json();
+  } catch (_) {
+    return jsonResponse(request, 400, { error: 'Invalid JSON body.' });
+  }
+  const rawQuery = String((body && body.query) || '').trim();
+  if (!rawQuery) {
+    return jsonResponse(request, 400, { error: 'Query wajib diisi.' });
+  }
+  const depth = String((body && body.search_depth) || 'basic').toLowerCase();
+  const maxResults = Math.min(8, Math.max(1,
+    Math.floor(Number((body && body.max_results) || 4)) || 4));
+  const query = sanitizeSearchQuery(rawQuery);
+  if (!query) {
+    return jsonResponse(request, 400, { error: 'Query tidak valid.' });
+  }
+  const cacheKey = 'websearch:v1:' + depth + ':' + maxResults + ':' +
+    query.toLowerCase().replace(/\s+/g, ' ').slice(0, 140);
+  try {
+    const cached = await getJson(env.PB_KV, cacheKey, null);
+    if (cached && Array.isArray(cached.sources)) {
+      return jsonResponse(request, 200, cached);
+    }
+  } catch (_) {}
+
+  let sources = await gatherSearchSources(query, config, maxResults);
+  let executedQuery = query;
+  let isFallback = false;
+  if (sources.length === 0) {
+    const broad = broadenSearchQuery(query);
+    if (broad && broad !== query) {
+      sources = await gatherSearchSources(broad, config, maxResults);
+      executedQuery = broad;
+      isFallback = sources.length > 0;
+    }
+  }
+  const payload = {
+    status: sources.length ? 'success' : 'empty',
+    executed_query: executedQuery,
+    is_fallback: isFallback,
+    sources: sources.slice(0, maxResults).map((item, i) => ({
+      index: i + 1,
+      title: compressSearchText(item.title, 200),
+      url: String(item.url || ''),
+      content: compressSearchText(item.content || item.snippet),
+    })),
+  };
+  try {
+    await env.PB_KV.put(cacheKey, JSON.stringify(payload), {
+      expirationTtl: 600,
+    });
+  } catch (_) {}
+  return jsonResponse(request, 200, payload);
 }
 
 async function handleCorsProxy(request) {
@@ -7849,6 +8103,10 @@ export default {
           androidUrl: String(releaseCfg.releaseAndroidUrl || ''),
           iosUrl: String(releaseCfg.releaseIosUrl || ''),
         });
+      }
+      // POST /api/v1/search — web search universal + grounding (Gemini spec).
+      if (pathname === '/api/v1/search' && request.method === 'POST') {
+        return await handleUniversalSearch(request, env);
       }
       // GET /api/search?q=... — hasil pencarian web (DDG lite + Wikipedia).
       if (pathname === '/api/search' && request.method === 'GET') {

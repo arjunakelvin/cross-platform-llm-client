@@ -105,6 +105,16 @@ class ChatController extends GetxController {
   /// indikator "Searching the web" di chat.
   final isSearching = false.obs;
 
+  /// User bisa mematikan web search (hemat kuota & token).
+  final isWebSearchEnabled = true.obs;
+
+  /// Progres pencarian: "Mencari…", "Membaca N sumber…", "Menyusun…".
+  final searchStatus = ''.obs;
+
+  void toggleWebSearch() {
+    isWebSearchEnabled.value = !isWebSearchEnabled.value;
+  }
+
   /// Buffer pre-directive — menahan token sampai bisa dipastikan apakah
   /// model akan menjawab biasa atau memilih [[websearch: ...]].
   String _preBuf = '';
@@ -690,6 +700,7 @@ class ChatController extends GetxController {
     _webSearchDirectiveSeen = false;
     _pendingWebSources = const <WebCitation>[];
     isSearching.value = false;
+    searchStatus.value = '';
   }
 
   Future<void> downloadLastBatch() async {
@@ -886,7 +897,10 @@ class ChatController extends GetxController {
     final basePrompt = pdfRequested
         ? '${_effectiveSystemPrompt}\n\n${PdfIntent.systemInstruction}'
         : _effectiveSystemPrompt;
-    final systemPromptForSend = '$basePrompt\n\n$_webSearchInstruction'
+    final searchInstruction = isWebSearchEnabled.value
+        ? '\n\n$_webSearchInstruction'
+        : '';
+    final systemPromptForSend = '$basePrompt$searchInstruction'
         '\n\nBefore answering, put your private reasoning inside a think block '
         '(the think tags the app shows as the live reasoning panel). Write '
         'that reasoning in English, even when the final answer is in '
@@ -1171,21 +1185,22 @@ class ChatController extends GetxController {
         // termasuk saat pencarian gagal / hasil kosong.
         final query = extractWebSearchQuery(rawResponse);
         rawResponse = stripWebSearchDirectives(rawResponse);
-        if (query != null && rawResponse.trim().isEmpty) {
-          rawResponse = 'Saya tidak menemukan sumber web yang bisa diandalkan '
-              'untuk "$query". Coba kata kunci lain atau pertanyaan yang lebih '
-              'spesifik.';
-        }
-        if (query != null && query.isNotEmpty) {
+        if (query != null && query.isNotEmpty && isWebSearchEnabled.value) {
           isSearching.value = true;
           try {
             final web = Get.isRegistered<WebSearchService>()
                 ? Get.find<WebSearchService>()
                 : null;
-            final results = web == null
-                ? const <WebSearchResult>[]
-                : await web.search(query, maxResults: 6);
-            if (results.isNotEmpty && web != null) {
+            searchStatus.value = 'Mencari di web: "$query"...';
+            final found = web == null
+                ? const UniversalWebSearchResult(
+                    results: [], executedQuery: '', empty: true)
+                : await web.searchUniversal(query, maxResults: 4);
+            final results = found.results;
+            searchStatus.value = results.isEmpty
+                ? 'Tidak ada sumber — menyusun jawaban...'
+                : 'Membaca ${results.length} sumber...';
+            if (web != null) {
               _pendingWebSources = results
                   .map((r) => WebCitation(
                         title: r.title,
@@ -1193,7 +1208,12 @@ class ChatController extends GetxController {
                         snippet: r.snippet,
                       ))
                   .toList(growable: false);
-              final context = web.formatContext(query, results);
+              final context = results.isEmpty
+                  ? 'Data web real-time tidak ditemukan untuk "$query". '
+                      'Jawab memakai pengetahuanmu dan sebutkan singkat bahwa '
+                      'data real-time belum tersedia. Berikan jawaban '
+                      'substansial, bukan daftar tautan.'
+                  : web.formatContext(found.executedQuery, results);
               streamingResponse.value = '';
               isStreaming.value = true;
               try {
@@ -1224,30 +1244,29 @@ class ChatController extends GetxController {
                     },
                   );
               } catch (_) {
-                // Request kedua bisa gagal (rate limit / stream putus). Jangan
-                // buang jawaban pertama yang sudah bersih dari directive —
-                // tetap tampilkan supaya user tidak melihat error alih-alih
-                // jawaban, seperti yang terjadi pada semua model saat web search.
+                // Request kedua bisa gagal (rate limit / stream putus) —
+                // jawaban pertama yang sudah bersih tetap dipakai.
               }
-              // Model kadang hanya mengembalikan kutipan/[1] atau deretan
-              // link tanpa menjawab. Tampilkan ringkasan sumber supaya hasil
-              // pencarian tetap terlihat.
-              if (isLinkOnlyAnswer(rawResponse)) {
+              if (isLinkOnlyAnswer(rawResponse) && results.isNotEmpty) {
                 final summary = _pendingWebSources.take(5).map((c) {
                   final body = c.snippet.trim().isEmpty
                       ? c.url : c.snippet.trim();
                   return '• ${c.title}: $body';
                 }).join('\n');
-                final answer = rawResponse.trim();
                 rawResponse = 'Berikut ringkasan dari sumber web untuk '
-                    '"$query":\n\n$summary'
-                    '${answer.isEmpty ? '' : '\n\n$answer'}';
+                    '"$query":\n\n$summary';
               }
-              }
-            } finally {
-              isSearching.value = false;
+              searchStatus.value = 'Menyusun jawaban dengan sitasi...';
             }
+          } finally {
+            isSearching.value = false;
+            searchStatus.value = '';
           }
+        } else if (query != null && rawResponse.trim().isEmpty) {
+          rawResponse = 'Saya tidak menemukan sumber web yang bisa diandalkan '
+              'untuk "$query". Coba kata kunci lain atau pertanyaan yang lebih '
+              'spesifik.';
+        }
       }
 
       if (thoughtStartedAt != null && thoughtDurationSeconds == null) {
@@ -2033,16 +2052,20 @@ class ChatController extends GetxController {
   /// Instruksi web search — hanya dipakai untuk mode cloud (model bisa
   /// memilih melakukan pencarian web dengan membalas baris khusus).
   String get _webSearchInstruction =>
-      'Hanya jika kamu membutuhkan data terkini dari web untuk menjawab '
-      'dengan benar dan akurat (mis. berita, cuaca, harga, versi/rilis '
-      'terbaru, jadwal, perubahan yang baru terjadi), balas HANYA dengan '
-      'satu baris:\n[[websearch: <kata pencarian>]]\n'
-      'Jika kamu bisa menjawab dari pengetahuanmu (termasuk matematika), '
-      'jawab seperti biasa tanpa baris tersebut. Jangan pakai baris tersebut '
-      'untuk hal yang tidak butuh data terkini dari web. Jangan pernah '
-      'menyisipkan tag XML/parameter atau menuliskan directive websearch di '
-      'dalam jawaban akhir — jawaban akhir harus bersih dan langsung bisa '
-      'dibaca.';
+      '[INSTRUKSI PENCARIAN WEB]\n'
+      '1. Pakai pencarian hanya untuk data terkini, dokumentasi teknis, '
+      'fakta spesifik, atau kode CVE. Untuk matematika/pengetahuan umum, '
+      'jawab langsung.\n'
+      '2. Jika perlu mencari, balas HANYA satu baris:\n'
+      '[[websearch: <kata kunci natural, maksimal 5-6 kata>]]\n'
+      'DILARANG memakai tanda kutip, kurung, atau operator OR/AND/NOT.\n'
+      '3. Saat aplikasi memberikan hasil pencarian, jawab langsung dan '
+      'objektif, sertakan sitasi inline [1], [2] sesuai nomor sumber. '
+      'Jika informasinya sebagian, rangkum apa yang ada — jangan menolak.\n'
+      '4. Jika hasil kosong, jawab dengan pengetahuanmu dan sebutkan '
+      'singkat bahwa data real-time belum ditemukan.\n'
+      '5. Jangan pernah menulis directive [[websearch: ...]] atau tag XML '
+      'di jawaban akhir.';
 
   String get _effectiveSystemPrompt {
     final settings = Get.find<SettingsController>();

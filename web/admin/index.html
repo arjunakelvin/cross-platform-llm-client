@@ -833,6 +833,36 @@ async with aiohttp.ClientSession() as session:<br>
       </div>
       <div class="status" id="keyModelAccessStatus"></div>
     </div>
+    <div class="card">
+      <h2>Web Search &amp; Grounding</h2>
+      <p class="hint" style="margin:0 0 12px">
+        Query dibersihkan otomatis, kode CVE diambil langsung dari NVD, dan
+        hasil dibatasi 600 karakter per sumber. API key pencarian disimpan di
+        worker — <b>tidak pernah</b> dikirim ke aplikasi/user.
+      </p>
+      <div class="row">
+        <div>
+          <label for="cfgSearchProvider">Provider pencarian</label>
+          <select id="cfgSearchProvider">
+            <option value="auto">Auto — DuckDuckGo + Wikipedia (gratis)</option>
+            <option value="tavily">Tavily</option>
+            <option value="brave">Brave Search</option>
+            <option value="serper">Serper.dev</option>
+          </select>
+        </div>
+        <div>
+          <label for="cfgSearchApiKey">API key pencarian (secret)</label>
+          <input type="password" id="cfgSearchApiKey" autocomplete="new-password"
+            placeholder="Kosongkan = pakai key yang tersimpan">
+        </div>
+      </div>
+      <label for="cfgWebSearchRpm">Batas pencarian per akun per menit (0 = default tier)</label>
+      <input type="number" id="cfgWebSearchRpm" min="0" max="600" value="0">
+      <div style="margin-top:12px">
+        <button class="primary" id="saveSearchConfig">Simpan pengaturan search</button>
+      </div>
+      <div class="status" id="searchConfigStatus"></div>
+    </div>
     </section>
 
     <section class="view active" id="view-server">
@@ -2322,6 +2352,12 @@ async function loadConfig() {
   const portfolio = config.portfolio || {};
   $('portTagline').value = portfolio.tagline || '';
   $('portAbout').value = portfolio.about || '';
+  $('cfgSearchProvider').value = config.searchProvider || 'auto';
+  $('cfgSearchApiKey').value = '';
+  $('cfgSearchApiKey').placeholder = config.hasSearchApiKey
+    ? 'Tersimpan di server — kosongkan = tidak diubah'
+    : 'Belum diset (auto memakai sumber gratis)';
+  $('cfgWebSearchRpm').value = config.webSearchRpm || 0;
   portfolioPhotoData = '';
   $('portPhotoUrl').value = String(portfolio.photoUrl || '').startsWith('data:')
     ? '' : (portfolio.photoUrl || '');
@@ -2873,6 +2909,23 @@ $('savePortfolio').addEventListener('click', async () => {
       'Portofolio disimpan — langsung tampil di aplikasi.', true);
   } catch (e) {
     setStatus($('portfolioStatus'), String(e.message || e), false);
+  }
+});
+
+$('saveSearchConfig').addEventListener('click', async () => {
+  const payload = {
+    searchProvider: $('cfgSearchProvider').value,
+    webSearchRpm: Number($('cfgWebSearchRpm').value) || 0,
+  };
+  const key = $('cfgSearchApiKey').value.trim();
+  if (key) payload.searchApiKey = key;
+  try {
+    await api('PATCH', '/api/admin/config', payload);
+    await loadConfig();
+    setStatus($('searchConfigStatus'),
+      'Pengaturan web search disimpan.', true);
+  } catch (e) {
+    setStatus($('searchConfigStatus'), String((e && e.message) || e), false);
   }
 });
 

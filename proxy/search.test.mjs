@@ -71,6 +71,93 @@ test('GET /api/search tanpa parameter q → 400', async () => {
   assert.equal(res.status, 400);
 });
 
+function seedUser(store, token = 'search-session') {
+  store.set('account:u1', JSON.stringify({
+    id: 'u1', name: 'User', tier: 'free', status: 'active',
+    tokenBalance: 1000, tokenUsed: 0, creditBalance: 1, creditUsed: 0,
+  }));
+  store.set(`session:${token}`, 'u1');
+  return token;
+}
+
+function postSearch(env, payload, token) {
+  return call(env, '/api/v1/search', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    },
+    body: JSON.stringify(payload),
+  });
+}
+
+test('POST /api/v1/search butuh auth', async () => {
+  const { env } = makeEnv();
+  const res = await postSearch(env, { query: 'hello' });
+  assert.equal(res.status, 401);
+});
+
+test('sanitizer + CVE diarahkan ke NVD, konten dipotong 600 char', async () => {
+  const { store, env } = makeEnv();
+  const token = seedUser(store);
+  const original = globalThis.fetch;
+  globalThis.fetch = async (url) => {
+    const u = String(url);
+    if (u.includes('services.nvd.nist.gov')) {
+      return new Response(JSON.stringify({
+        vulnerabilities: [{
+          cve: {
+            id: 'CVE-2026-119618',
+            descriptions: [{ lang: 'en', value: 'x'.repeat(1200) }],
+            references: [{ url: 'https://nvd.nist.gov/vuln/detail/CVE-2026-119618' }],
+          },
+        }],
+      }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    }
+    return new Response('blocked', { status: 503 });
+  };
+  try {
+    const res = await postSearch(env, {
+      query: '"CVE-2026-119618" OR "CVE-2026"',
+      max_results: 4,
+    }, token);
+    assert.equal(res.status, 200);
+    const body = await res.json();
+    assert.equal(body.status, 'success');
+    assert.equal(body.executed_query, 'CVE-2026-119618 CVE-2026');
+    assert.ok(body.sources[0].title.includes('CVE-2026-119618'));
+    assert.ok(body.sources[0].content.length <= 600);
+  } finally {
+    globalThis.fetch = original;
+  }
+});
+
+test('POST /api/v1/search mengembalikan empty (bukan 500) saat hulu gagal', async () => {
+  const { store, env } = makeEnv();
+  const token = seedUser(store);
+  const original = globalThis.fetch;
+  globalThis.fetch = async () => new Response('blocked', { status: 503 });
+  try {
+    const res = await postSearch(env, { query: 'topik langka xyzab' }, token);
+    assert.equal(res.status, 200);
+    const body = await res.json();
+    assert.equal(body.status, 'empty');
+    assert.deepEqual(body.sources, []);
+  } finally {
+    globalThis.fetch = original;
+  }
+});
+
+test('rate limit web search per akun', async () => {
+  const { store, env } = makeEnv();
+  const token = seedUser(store);
+  const minute = Math.floor(Date.now() / 60000);
+  store.set(`websearch_rl:u1:${minute}`, '99');
+  const res = await postSearch(env, { query: 'berita' }, token);
+  assert.equal(res.status, 429);
+  assert.equal((await res.json()).code, 'websearch_rate_limit');
+});
+
 test('GET /api/search menebalkan query panjang & tetap menerima cache', async () => {
   const { store, env } = makeEnv();
   const q = 'a'.repeat(500);
