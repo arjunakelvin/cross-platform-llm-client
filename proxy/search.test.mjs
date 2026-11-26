@@ -97,35 +97,33 @@ test('POST /api/v1/search butuh auth', async () => {
   assert.equal(res.status, 401);
 });
 
-test('sanitizer + CVE diarahkan ke NVD, konten dipotong 600 char', async () => {
+test('sanitizer query & konten sumber dipotong 600 char', async () => {
   const { store, env } = makeEnv();
   const token = seedUser(store);
   const original = globalThis.fetch;
   globalThis.fetch = async (url) => {
     const u = String(url);
-    if (u.includes('services.nvd.nist.gov')) {
-      return new Response(JSON.stringify({
-        vulnerabilities: [{
-          cve: {
-            id: 'CVE-2026-119618',
-            descriptions: [{ lang: 'en', value: 'x'.repeat(1200) }],
-            references: [{ url: 'https://nvd.nist.gov/vuln/detail/CVE-2026-119618' }],
-          },
-        }],
-      }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    if (u.includes('news.google.com/rss')) {
+      const desc = 'x'.repeat(1200);
+      const xml = '<?xml version="1.0"?><rss><channel><item>' +
+        '<title>Berita terbaru presiden</title>' +
+        '<link>https://news.example.com/presiden</link>' +
+        '<description>' + desc + '</description>' +
+        '</item></channel></rss>';
+      return new Response(xml, { status: 200 });
     }
     return new Response('blocked', { status: 503 });
   };
   try {
     const res = await postSearch(env, {
-      query: '"CVE-2026-119618" OR "CVE-2026"',
+      query: '"berita" OR "terbaru" presiden',
       max_results: 4,
     }, token);
     assert.equal(res.status, 200);
     const body = await res.json();
     assert.equal(body.status, 'success');
-    assert.equal(body.executed_query, 'CVE-2026-119618 CVE-2026');
-    assert.ok(body.sources[0].title.includes('CVE-2026-119618'));
+    assert.equal(body.executed_query, 'berita terbaru presiden');
+    assert.ok(!JSON.stringify(body).includes('NVD'));
     assert.ok(body.sources[0].content.length <= 600);
   } finally {
     globalThis.fetch = original;

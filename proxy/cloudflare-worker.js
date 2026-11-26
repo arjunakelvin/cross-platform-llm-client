@@ -6001,27 +6001,41 @@ async function autoSearch(query, maxResults) {
   return out;
 }
 
+/// Skor kredibilitas sederhana: bantu model memilih informasi paling akurat
+/// dari beberapa sumber, bukan sekadar mengutip sumber pertama.
+function searchCredibility(url) {
+  let host = '';
+  try {
+    host = new URL(String(url || '')).hostname.toLowerCase();
+  } catch (_) {
+    return 'menengah';
+  }
+  if (/\.gov$|wikipedia\.org|\.edu$/.test(host)) return 'tinggi';
+  const trusted = [
+    'bbc.com', 'reuters.com', 'apnews.com', 'kompas.com', 'detik.com',
+    'tempo.co.id', 'antaranews.com', 'theverge.com', 'techcrunch.com',
+  ];
+  if (trusted.some((d) => host === d || host === 'www.' + d)) return 'tinggi';
+  return 'menengah';
+}
+
 async function gatherSearchSources(query, config, maxResults) {
+  // Pencarian umum dari berbagai sumber — tidak dikhususkan untuk CVE/NVD.
+  const paid = await paidSearch(query, config, maxResults * 2);
+  const rest = paid || await autoSearch(query, maxResults * 2);
+  const seen = new Set();
   const found = [];
-  // CVE: NVD hanya kalau kode CVE memang topik utamanya (bukan sekadar
-  // disebut di tengah pertanyaan berita umum).
-  const cveHit = /CVE-\d{4}-\d+/i.exec(query);
-  const otherWords = cveHit
-    ? query.replace(cveHit[0], '').trim().split(/\s+/).filter(Boolean).length
-    : 0;
-  const cve = cveHit && otherWords <= 3 ? cveHit : null;
-  if (cve) {
-    const nvd = await nvdSearch(cve[0].toUpperCase());
-    if (nvd) found.push(nvd);
-  }
-  const paid = await paidSearch(query, config, maxResults);
-  const rest = paid || await autoSearch(query, maxResults);
   for (const item of rest) {
-    if (found.length >= maxResults) break;
-    if (found.some((s) => s.url === item.url)) continue;
-    found.push(item);
+    if (!item || !item.url || seen.has(item.url)) continue;
+    seen.add(item.url);
+    found.push({ ...item, credibility: searchCredibility(item.url) });
   }
-  return found;
+  // Utamakan sumber kredibilitas tinggi & konten yang benar-benar ada.
+  const rank = { tinggi: 0, menengah: 1 };
+  found.sort((a, b) =>
+    (rank[a.credibility] ?? 1) - (rank[b.credibility] ?? 1) ||
+    (b.content || '').length - (a.content || '').length);
+  return found.slice(0, maxResults);
 }
 
 async function handleUniversalSearch(request, env) {
@@ -6094,6 +6108,7 @@ async function handleUniversalSearch(request, env) {
       title: compressSearchText(item.title, 200),
       url: String(item.url || ''),
       content: compressSearchText(item.content || item.snippet || item.title),
+      credibility: item.credibility || 'menengah',
     })),
   };
   try {

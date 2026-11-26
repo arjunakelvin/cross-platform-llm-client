@@ -14,11 +14,16 @@ class WebSearchResult {
     required this.title,
     required this.url,
     required this.snippet,
+    this.credibility = 'menengah',
   });
 
   final String title;
   final String url;
   final String snippet;
+
+  /// 'tinggi' / 'menengah' dari worker — dipakai model untuk memilih info
+  /// yang paling akurat saat menyusun jawaban.
+  final String credibility;
 }
 
 /// Hasil endpoint universal `/api/v1/search` (query bersih + fallback).
@@ -106,6 +111,7 @@ class WebSearchService extends GetxService {
             snippet: (item['content'] ?? item['snippet'] ?? '')
                 .toString()
                 .trim(),
+            credibility: (item['credibility'] ?? 'menengah').toString(),
           ));
         }
         return UniversalWebSearchResult(
@@ -169,22 +175,23 @@ class WebSearchService extends GetxService {
       ..writeln();
     for (var i = 0; i < results.length; i++) {
       final r = results[i];
-      sb.writeln('[${i + 1}] ${r.title}');
+      sb.writeln('[${i + 1}] ${r.title} (kredibilitas: ${r.credibility})');
       sb.writeln('    URL: ${r.url}');
       if (r.snippet.isNotEmpty) {
         sb.writeln('    Ringkasan: ${r.snippet}');
       }
       sb.writeln();
     }
-    sb.writeln('TUGAS: Beri jawaban yang JELAS dan LANGSUNG seperti Gemini — '
-        'nyatakan faktanya dulu dalam 2-4 paragraf atau poin-poin, baru '
-        'sisipkan kutipan [1], [2], dst. di akhir kalimat yang bersangkutan. '
-        'Gunakan semua sumber yang relevan dan gabungkan informasinya; '
-        'abaikan sumber yang tidak relevan atau hanya judul.');
-    sb.writeln('DILARANG: hanya menuliskan daftar link/judul, hanya menulis '
-        'angka [1]/[2], atau mengulang daftar sumber tanpa menjawab '
-        'pertanyaan. Kalau sebuah fakta tidak ada di sumber, katakan terus '
-        'terang, bukan mengarang.');
+    sb.writeln('TUGAS: Bandingkan informasi dari berbagai sumber di atas. '
+        'Pilih fakta yang PALING AKURAT dan saling konsisten — utamakan '
+        'sumber berkredibilitas tinggi dan informasi terbaru. Beri jawaban '
+        'yang JELAS dan LANGSUNG seperti Gemini: nyatakan faktanya dulu '
+        '(2-4 paragraf atau poin-poin), lalu JELASKAN singkat mengapa '
+        'informasi itu kamu pilih dan sumber mana yang mendukungnya. '
+        'Sisipkan kutipan [1], [2], dst. di akhir kalimat yang bersangkutan.');
+    sb.writeln('DILARANG: hanya menuliskan daftar link/judul, hanya angka '
+        '[1]/[2], atau mengulang sumber tanpa menjawab. Kalau fakta tidak '
+        'ada di sumber, katakan terus terang — jangan mengarang.');
     return sb.toString();
   }
 }
