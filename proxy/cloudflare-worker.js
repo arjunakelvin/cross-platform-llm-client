@@ -5869,16 +5869,116 @@ async function paidSearch(query, config, maxResults) {
   }
 }
 
+/// Google News RSS — sumber berita terbaru, bebas API key.
+async function googleNewsSearch(query) {
+  try {
+    const url = 'https://news.google.com/rss/search?q=' +
+      encodeURIComponent(query) + '&hl=id&gl=ID&ceid=ID:id';
+    const res = await fetch(url, {
+      headers: { 'User-Agent': 'PiercingBlowBot/1.0' },
+      signal: AbortSignal.timeout(8000),
+    });
+    if (!res.ok) return [];
+    const xml = await res.text();
+    const out = [];
+    const itemRe = /<item>[\s\S]*?<\/item>/g;
+    let match;
+    while ((match = itemRe.exec(xml)) !== null && out.length < 6) {
+      const block = match[0];
+      const title = stripHtml(
+        /<title>([\s\S]*?)<\/title>/.exec(block)?.[1] || '');
+      const link = /<link>([\s\S]*?)<\/link>/.exec(block)?.[1] || '';
+      const desc = stripHtml(
+        /<description>([\s\S]*?)<\/description>/.exec(block)?.[1] || '');
+      if (!title || !/^https?:\/\//.test(link)) continue;
+      out.push({
+        title: compressSearchText(title, 200),
+        url: link,
+        content: compressSearchText(desc || title),
+      });
+    }
+    return out;
+  } catch (_) {
+    return [];
+  }
+}
+
+/// DuckDuckGo Instant Answer — cocok untuk fakta ("siapa presiden ...").
+async function ddgInstantAnswer(query) {
+  try {
+    const url = 'https://api.duckduckgo.com/?q=' + encodeURIComponent(query) +
+      '&format=json&no_html=1&skip_disambig=1';
+    const res = await fetch(url, {
+      headers: { 'User-Agent': 'PiercingBlowBot/1.0' },
+      signal: AbortSignal.timeout(8000),
+    });
+    if (!res.ok) return [];
+    const data = await res.json();
+    const out = [];
+    const abstract = compressSearchText(data && data.AbstractText);
+    if (abstract && data.AbstractURL) {
+      out.push({
+        title: compressSearchText(data.AbstractHeading || query, 200),
+        url: String(data.AbstractURL),
+        content: abstract,
+      });
+    }
+    for (const topic of (data && data.RelatedTopics) || []) {
+      const text = compressSearchText(topic && topic.Text);
+      if (!text || !topic.FirstURL) continue;
+      out.push({
+        title: compressSearchText(topic.Text.split(' - ')[0], 200),
+        url: String(topic.FirstURL),
+        content: text,
+      });
+      if (out.length >= 3) break;
+    }
+    return out;
+  } catch (_) {
+    return [];
+  }
+}
+
+/// Ambil ringkasan teks dari halaman bila search engine tidak memberi
+/// cuplikan — supaya model tidak hanya menerima judul + URL.
+async function fetchPageText(url) {
+  try {
+    const res = await fetch(url, {
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (compatible; PiercingBlowBot/1.0)',
+        'Accept': 'text/html',
+      },
+      signal: AbortSignal.timeout(5000),
+    });
+    if (!res.ok) return '';
+    const html = await res.text();
+    let text = html
+      .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+      .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+      .replace(/<[^>]+>/g, ' ');
+    return compressSearchText(stripHtml(text));
+  } catch (_) {
+    return '';
+  }
+}
+
 async function autoSearch(query, maxResults) {
-  const [ddg, wiki] = await Promise.all([ddgSearch(query), wikiSearch(query)]);
+  const [ddg, wiki, news, instant] = await Promise.all([
+    ddgSearch(query),
+    wikiSearch(query),
+    googleNewsSearch(query),
+    ddgInstantAnswer(query),
+  ]);
   const seen = new Set();
   const out = [];
   for (const item of [
+    ...(instant || []),
     ...((ddg && ddg.results) || []),
     ...(Array.isArray(wiki) ? wiki : []),
+    ...(news || []),
   ]) {
     if (!item || !item.title || !item.url) continue;
-    const key = String(item.title).toLowerCase();
+    const key = String(item.url).toLowerCase();
     if (seen.has(key)) continue;
     seen.add(key);
     out.push({
@@ -5888,13 +5988,28 @@ async function autoSearch(query, maxResults) {
     });
     if (out.length >= maxResults) break;
   }
+  // Lengkapi sumber yang cuma punya judul/URL (maks. 2 halaman).
+  let filled = 0;
+  for (const item of out) {
+    if (item.content || filled >= 2) continue;
+    const text = await fetchPageText(item.url);
+    if (text) {
+      item.content = text;
+      filled++;
+    }
+  }
   return out;
 }
 
 async function gatherSearchSources(query, config, maxResults) {
   const found = [];
-  // CVE: NVD dulu, lalu hasil web umum untuk patch/exploit.
-  const cve = /CVE-\d{4}-\d+/i.exec(query);
+  // CVE: NVD hanya kalau kode CVE memang topik utamanya (bukan sekadar
+  // disebut di tengah pertanyaan berita umum).
+  const cveHit = /CVE-\d{4}-\d+/i.exec(query);
+  const otherWords = cveHit
+    ? query.replace(cveHit[0], '').trim().split(/\s+/).filter(Boolean).length
+    : 0;
+  const cve = cveHit && otherWords <= 3 ? cveHit : null;
   if (cve) {
     const nvd = await nvdSearch(cve[0].toUpperCase());
     if (nvd) found.push(nvd);
@@ -5978,7 +6093,7 @@ async function handleUniversalSearch(request, env) {
       index: i + 1,
       title: compressSearchText(item.title, 200),
       url: String(item.url || ''),
-      content: compressSearchText(item.content || item.snippet),
+      content: compressSearchText(item.content || item.snippet || item.title),
     })),
   };
   try {

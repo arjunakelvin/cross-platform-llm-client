@@ -132,6 +132,35 @@ test('sanitizer + CVE diarahkan ke NVD, konten dipotong 600 char', async () => {
   }
 });
 
+test('berita umum memakai Google News RSS dan punya isi, bukan cuma link',
+  async () => {
+    const { store, env } = makeEnv();
+    const token = seedUser(store);
+    const original = globalThis.fetch;
+    globalThis.fetch = async (url) => {
+      const u = String(url);
+      if (u.includes('news.google.com/rss')) {
+        const xml = '<?xml version="1.0"?><rss><channel><item>' +
+          '<title>Presiden baru diumumkan hari ini</title>' +
+          '<link>https://news.example.com/presiden-baru</link>' +
+          '<description>Presiden baru diumumkan setelah rapat parlemen.</description>' +
+          '</item></channel></rss>';
+        return new Response(xml, { status: 200 });
+      }
+      return new Response('blocked', { status: 503 });
+    };
+    try {
+      const res = await postSearch(env, { query: 'berita terbaru presiden' }, token);
+      assert.equal(res.status, 200);
+      const body = await res.json();
+      assert.equal(body.status, 'success');
+      assert.ok(body.sources.some((s) => s.title.includes('Presiden baru')));
+      assert.ok(body.sources.every((s) => s.content.length > 0));
+    } finally {
+      globalThis.fetch = original;
+    }
+  });
+
 test('POST /api/v1/search mengembalikan empty (bukan 500) saat hulu gagal', async () => {
   const { store, env } = makeEnv();
   const token = seedUser(store);

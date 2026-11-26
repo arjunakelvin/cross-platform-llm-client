@@ -176,12 +176,15 @@ class WebSearchService extends GetxService {
       }
       sb.writeln();
     }
-    sb.writeln('TUGAS: Jawab pertanyaan user dengan penjelasan yang nyata '
-        '(minimal 2 paragraf ringkas, bukan sekadar daftar tautan). Gunakan '
-        'informasi dari sumber di atas, lalu sisipkan kutipan [1], [2], '
-        'dan seterusnya di akhir kalimat yang bersangkutan.');
-    sb.writeln('DILARANG: hanya menuliskan daftar link, hanya menulis angka '
-        '[1]/[2], atau mengulang daftar sumber tanpa menjawab pertanyaan.');
+    sb.writeln('TUGAS: Beri jawaban yang JELAS dan LANGSUNG seperti Gemini — '
+        'nyatakan faktanya dulu dalam 2-4 paragraf atau poin-poin, baru '
+        'sisipkan kutipan [1], [2], dst. di akhir kalimat yang bersangkutan. '
+        'Gunakan semua sumber yang relevan dan gabungkan informasinya; '
+        'abaikan sumber yang tidak relevan atau hanya judul.');
+    sb.writeln('DILARANG: hanya menuliskan daftar link/judul, hanya menulis '
+        'angka [1]/[2], atau mengulang daftar sumber tanpa menjawab '
+        'pertanyaan. Kalau sebuah fakta tidak ada di sumber, katakan terus '
+        'terang, bukan mengarang.');
     return sb.toString();
   }
 }
