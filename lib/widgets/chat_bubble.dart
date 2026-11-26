@@ -507,13 +507,9 @@ class _WebSourcesRow extends StatelessWidget {
           scrollDirection: Axis.horizontal,
           child: Row(
             children: [
-              for (var i = 0; i < sources.length; i++) ...[
-                _SourceChip(
-                  index: i + 1,
-                  source: sources[i],
-                  isDark: isDark,
-                ),
-                if (i < sources.length - 1) const SizedBox(width: 6),
+              for (final source in sources) ...[
+                _SourceChip(source: source, isDark: isDark),
+                const SizedBox(width: 6),
               ],
             ],
           ),
@@ -524,13 +520,8 @@ class _WebSourcesRow extends StatelessWidget {
 }
 
 class _SourceChip extends StatelessWidget {
-  const _SourceChip({
-    required this.index,
-    required this.source,
-    required this.isDark,
-  });
+  const _SourceChip({required this.source, required this.isDark});
 
-  final int index;
   final WebCitation source;
   final bool isDark;
 
@@ -556,18 +547,16 @@ class _SourceChip extends StatelessWidget {
           border: Border.all(color: border),
         ),
         child: Row(mainAxisSize: MainAxisSize.min, children: [
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
-            decoration: BoxDecoration(
-              color: primary.withValues(alpha: 0.14),
-              borderRadius: BorderRadius.circular(4),
-            ),
-            child: Text(
-              '$index',
-              style: GoogleFonts.inter(
-                  fontSize: 10,
-                  color: primary,
-                  fontWeight: FontWeight.w700),
+          // Favicon sesuai domain sumber (bukan angka urut).
+          Image.network(
+            'https://www.google.com/s2/favicons?domain='
+            '${Uri.encodeComponent(label)}&sz=32',
+            width: 14,
+            height: 14,
+            errorBuilder: (_, __, ___) => Icon(
+              Icons.language_rounded,
+              size: 13,
+              color: primary,
             ),
           ),
           const SizedBox(width: 6),

@@ -68,8 +68,9 @@ void main() {
         'Volume danau menurut data [1] dan [2].',
         <String>['https://a.com/x', 'https://b.test/y'],
       );
-      expect(out, contains('[1](https://a.com/x)'));
-      expect(out, contains('[2](https://b.test/y)'));
+      expect(out, contains('[a.com](https://a.com/x)'));
+      expect(out, contains('[b.test](https://b.test/y)'));
+      expect(out, isNot(contains('[1](https')));
     });
 
     test('kutipan yang sudah jadi tautan tidak diubah ulang', () {

@@ -208,16 +208,20 @@ class WebSearchService extends GetxService {
       }
       sb.writeln();
     }
-    sb.writeln('TUGAS: Bandingkan informasi dari berbagai sumber di atas. '
-        'Pilih fakta yang PALING AKURAT dan saling konsisten — utamakan '
-        'sumber berkredibilitas tinggi dan informasi terbaru. Beri jawaban '
-        'yang JELAS dan LANGSUNG seperti Gemini: nyatakan faktanya dulu '
-        '(2-4 paragraf atau poin-poin), lalu JELASKAN singkat mengapa '
-        'informasi itu kamu pilih dan sumber mana yang mendukungnya. '
-        'Sisipkan kutipan [1], [2], dst. di akhir kalimat yang bersangkutan.');
-    sb.writeln('DILARANG: hanya menuliskan daftar link/judul, hanya angka '
-        '[1]/[2], atau mengulang sumber tanpa menjawab. Kalau fakta tidak '
-        'ada di sumber, katakan terus terang — jangan mengarang.');
+    sb.writeln('TUGAS: Gunakan SEMUA sumber yang relevan (jangan hanya 2-3) '
+        'dan sajikan jawaban yang LENGKAP, Terstruktur, dan mudah dipahami:');
+    sb.writeln('1) Ringkasan / jawaban langsung di awal.');
+    sb.writeln('2) Detail penting dalam poin-poin: fakta, angka, tanggal, '
+        'versi, status, dan hal yang benar-benar dijelaskan tiap sumber.');
+    sb.writeln('3) Analisis: bandingkan sumber, sebutkan informasi yang '
+        'paling akurat & konsisten (utamakan kredibilitas tinggi dan '
+        'terbaru) serta alasan singkat kenapa kamu memilihnya.');
+    sb.writeln('4) Langkah/rekomendasi bila relevan, dan batasan informasi '
+        'bila ada yang belum dipastikan.');
+    sb.writeln('Sertakan kutipan [1], [2], dst. di akhir kalimat yang '
+        'didukung sumber. DILARANG hanya memberi daftar link/angka atau '
+        'jawaban super singkat. Kalau fakta tidak ada di sumber, katakan '
+        'terus terang — jangan mengarang.');
     return sb.toString();
   }
 }

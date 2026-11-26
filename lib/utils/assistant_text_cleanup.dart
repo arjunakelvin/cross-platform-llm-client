@@ -175,7 +175,9 @@ String attachCitationLinks(String text, List<String> urls) {
     if (end < text.length && text[end] == '(') return match.group(0) ?? '';
     final url = urls[index - 1].trim();
     if (url.isEmpty) return match.group(0) ?? '';
-    return '[$index]($url)';
+    // Tampilkan nama domain + tautan, bukan angka [1] yang membingungkan.
+    final domain = sourceDomain(url);
+    return '[${domain.isEmpty ? url : domain}]($url)';
   });
 }
 

@@ -1196,7 +1196,7 @@ class ChatController extends GetxController {
               final found = web == null
                   ? const UniversalWebSearchResult(
                       results: [], executedQuery: '', empty: true)
-                  : await web.searchUniversal(q, maxResults: 4);
+                  : await web.searchUniversal(q, maxResults: 10);
               if (i == 0) executedQuery = found.executedQuery;
               for (final r in found.results) {
                 if (seenUrls.add(r.url)) results.add(r);
@@ -2064,11 +2064,12 @@ class ChatController extends GetxController {
       '2. Jika perlu mencari, balas HANYA satu baris:\n'
       '[[websearch: <kata kunci natural, maksimal 5-6 kata>]]\n'
       'DILARANG memakai tanda kutip, kurung, atau operator OR/AND/NOT.\n'
-      '3. Saat aplikasi memberikan hasil pencarian, BANDINGKAN berbagai '
-      'sumber, pilih informasi yang paling akurat & konsisten (utamakan '
-      'kredibilitas tinggi dan yang terbaru), lalu jawab langsung dan '
-      'objektif. Jelaskan singkat mengapa informasi itu dipilih, lalu '
-      'sertakan sitasi inline [1], [2]. Jangan hanya memberi daftar link.\n'
+      '3. Saat aplikasi memberikan hasil pencarian, gunakan SEMUA sumber '
+      'yang relevan dan beri jawaban LENGKAP TERSTRUKTUR: ringkasan di '
+      'awal, poin-poin detail (fakta/angka/tanggal/status), analisis '
+      'mana yang paling akurat & alasannya, lalu langkah/rekomendasi '
+      'bila perlu. Sertakan sitasi [1], [2] per kalimat. Jangan hanya '
+      'memberi daftar link atau jawaban sangat singkat.\n'
       '4. Jika hasil kosong, jawab dengan pengetahuanmu dan sebutkan '
       'singkat bahwa data real-time belum ditemukan.\n'
       '5. Jangan pernah menulis directive [[websearch: ...]] atau tag XML '

@@ -5977,12 +5977,36 @@ async function fetchPageText(url) {
   }
 }
 
+/// StackExchange (Stack Overflow dll) — sumber teknis dengan jawaban detail,
+/// gratis tanpa API key.
+async function stackExchangeSearch(query) {
+  try {
+    const url = 'https://api.stackexchange.com/2.3/search/advanced?order=desc' +
+      '&sort=relevance&q=' + encodeURIComponent(query) +
+      '&site=stackoverflow&pagesize=6&filter=withbody';
+    const res = await fetch(url, {
+      headers: { 'User-Agent': 'PiercingBlowBot/1.0', 'Accept': 'application/json' },
+      signal: AbortSignal.timeout(8000),
+    });
+    if (!res.ok) return [];
+    const data = await res.json();
+    return (data && data.items || []).map((item) => ({
+      title: compressSearchText(stripHtml(String(item.title || '')), 200),
+      url: String(item.link || ''),
+      content: compressSearchText(stripHtml(String(item.body || ''))),
+    })).filter((item) => item.title && /^https?:\/\//.test(item.url));
+  } catch (_) {
+    return [];
+  }
+}
+
 async function autoSearch(query, maxResults) {
-  const [ddg, wiki, news, instant] = await Promise.all([
+  const [ddg, wiki, news, instant, stack] = await Promise.all([
     ddgSearch(query),
     wikiSearch(query),
     googleNewsSearch(query),
     ddgInstantAnswer(query),
+    stackExchangeSearch(query),
   ]);
   const seen = new Set();
   const out = [];
@@ -5991,6 +6015,7 @@ async function autoSearch(query, maxResults) {
     ...((ddg && ddg.results) || []),
     ...(Array.isArray(wiki) ? wiki : []),
     ...(news || []),
+    ...(stack || []),
   ]) {
     if (!item || !item.title || !item.url) continue;
     const key = String(item.url).toLowerCase();
@@ -6003,10 +6028,10 @@ async function autoSearch(query, maxResults) {
     });
     if (out.length >= maxResults) break;
   }
-  // Lengkapi sumber yang cuma punya judul/URL (maks. 2 halaman).
+  // Lengkapi sumber yang cuma punya judul/URL (maks. 4 halaman).
   let filled = 0;
   for (const item of out) {
-    if (item.content || filled >= 2) continue;
+    if (item.content || filled >= 4) continue;
     const text = await fetchPageText(item.url);
     if (text) {
       item.content = text;
@@ -6088,8 +6113,8 @@ async function handleUniversalSearch(request, env) {
     return jsonResponse(request, 400, { error: 'Query wajib diisi.' });
   }
   const depth = String((body && body.search_depth) || 'basic').toLowerCase();
-  const maxResults = Math.min(8, Math.max(1,
-    Math.floor(Number((body && body.max_results) || 4)) || 4));
+  const maxResults = Math.min(12, Math.max(1,
+    Math.floor(Number((body && body.max_results) || 10)) || 10));
   const query = sanitizeSearchQuery(rawQuery);
   if (!query) {
     return jsonResponse(request, 400, { error: 'Query tidak valid.' });
