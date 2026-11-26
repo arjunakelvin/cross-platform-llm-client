@@ -1056,43 +1056,6 @@ class ChatView extends GetView<ChatController> {
                   child: Row(
                       crossAxisAlignment: CrossAxisAlignment.end,
                       children: [
-                        // Web Search toggle — bisa dimatikan untuk hemat kuota.
-                        Obx(() => Tooltip(
-                          message: controller.isWebSearchEnabled.value
-                              ? 'Web Search aktif'
-                              : 'Web Search nonaktif',
-                          child: InkWell(
-                            onTap: controller.toggleWebSearch,
-                            borderRadius: BorderRadius.circular(18),
-                            child: Container(
-                              margin: const EdgeInsets.only(right: 4),
-                              padding: const EdgeInsets.symmetric(
-                                  horizontal: 8, vertical: 7),
-                              decoration: BoxDecoration(
-                                color: controller.isWebSearchEnabled.value
-                                    ? const Color(0x3300E5FF)
-                                    : Colors.transparent,
-                                borderRadius: BorderRadius.circular(18),
-                                border: Border.all(
-                                  color: controller.isWebSearchEnabled.value
-                                      ? const Color(0xFF00E5FF)
-                                      : (isDark
-                                          ? Colors.white24
-                                          : Colors.black26),
-                                ),
-                              ),
-                              child: Icon(
-                                Icons.language_rounded,
-                                size: 18,
-                                color: controller.isWebSearchEnabled.value
-                                    ? const Color(0xFF00E5FF)
-                                    : (isDark
-                                        ? Colors.white54
-                                        : Colors.black45),
-                              ),
-                            ),
-                          ),
-                        )),
                         // Attach button (image + file) — shown for cloud & local vision
                         Obx(() {
                           final s = Get.find<SettingsController>();

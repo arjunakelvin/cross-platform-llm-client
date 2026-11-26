@@ -105,15 +105,8 @@ class ChatController extends GetxController {
   /// indikator "Searching the web" di chat.
   final isSearching = false.obs;
 
-  /// User bisa mematikan web search (hemat kuota & token).
-  final isWebSearchEnabled = true.obs;
-
   /// Progres pencarian: "Mencari…", "Membaca N sumber…", "Menyusun…".
   final searchStatus = ''.obs;
-
-  void toggleWebSearch() {
-    isWebSearchEnabled.value = !isWebSearchEnabled.value;
-  }
 
   /// Buffer pre-directive — menahan token sampai bisa dipastikan apakah
   /// model akan menjawab biasa atau memilih [[websearch: ...]].
@@ -897,10 +890,9 @@ class ChatController extends GetxController {
     final basePrompt = pdfRequested
         ? '${_effectiveSystemPrompt}\n\n${PdfIntent.systemInstruction}'
         : _effectiveSystemPrompt;
-    final searchInstruction = isWebSearchEnabled.value
-        ? '\n\n$_webSearchInstruction'
-        : '';
-    final systemPromptForSend = '$basePrompt$searchInstruction'
+    // Web search otomatis: model yang memutuskan lewat directive — tidak
+    // perlu tombol on/off dari user.
+    final systemPromptForSend = '$basePrompt\n\n$_webSearchInstruction'
         '\n\nBefore answering, put your private reasoning inside a think block '
         '(the think tags the app shows as the live reasoning panel). Write '
         'that reasoning in English, even when the final answer is in '
@@ -1183,20 +1175,33 @@ class ChatController extends GetxController {
         // Directive bisa disisipkan model di mana saja (sering diawali sisa
         // tag `</parameter></think>`). Selalu buang dari jawaban akhir,
         // termasuk saat pencarian gagal / hasil kosong.
-        final query = extractWebSearchQuery(rawResponse);
+        final queries = extractWebSearchQueries(rawResponse);
         rawResponse = stripWebSearchDirectives(rawResponse);
-        if (query != null && query.isNotEmpty && isWebSearchEnabled.value) {
+        if (queries.isNotEmpty) {
           isSearching.value = true;
           try {
             final web = Get.isRegistered<WebSearchService>()
                 ? Get.find<WebSearchService>()
                 : null;
-            searchStatus.value = 'Mencari di web: "$query"...';
-            final found = web == null
-                ? const UniversalWebSearchResult(
-                    results: [], executedQuery: '', empty: true)
-                : await web.searchUniversal(query, maxResults: 4);
-            final results = found.results;
+            final results = <WebSearchResult>[];
+            final seenUrls = <String>{};
+            var executedQuery = queries.first;
+            // Beberapa directive bisa muncul di jawaban yang sama atau di
+            // permintaan lanjutan — semua dicari, hasilnya digabungkan.
+            for (var i = 0; i < queries.length && i < 3; i++) {
+              final q = queries[i];
+              searchStatus.value = i == 0
+                  ? 'Mencari di web: "$q"...'
+                  : 'Mencari lanjutan: "$q"...';
+              final found = web == null
+                  ? const UniversalWebSearchResult(
+                      results: [], executedQuery: '', empty: true)
+                  : await web.searchUniversal(q, maxResults: 4);
+              if (i == 0) executedQuery = found.executedQuery;
+              for (final r in found.results) {
+                if (seenUrls.add(r.url)) results.add(r);
+              }
+            }
             searchStatus.value = results.isEmpty
                 ? 'Tidak ada sumber — menyusun jawaban...'
                 : 'Membaca ${results.length} sumber...';
@@ -1209,11 +1214,12 @@ class ChatController extends GetxController {
                       ))
                   .toList(growable: false);
               final context = results.isEmpty
-                  ? 'Data web real-time tidak ditemukan untuk "$query". '
+                  ? 'Data web real-time tidak ditemukan untuk '
+                      '"${queries.join(', ')}". '
                       'Jawab memakai pengetahuanmu dan sebutkan singkat bahwa '
                       'data real-time belum tersedia. Berikan jawaban '
                       'substansial, bukan daftar tautan.'
-                  : web.formatContext(found.executedQuery, results);
+                  : web.formatContext(executedQuery, results);
               streamingResponse.value = '';
               isStreaming.value = true;
               try {
@@ -1254,7 +1260,7 @@ class ChatController extends GetxController {
                   return '• ${c.title}: $body';
                 }).join('\n');
                 rawResponse = 'Berikut ringkasan dari sumber web untuk '
-                    '"$query":\n\n$summary';
+                    '"${queries.join(', ')}":\n\n$summary';
               }
               searchStatus.value = 'Menyusun jawaban dengan sitasi...';
             }
@@ -1262,10 +1268,9 @@ class ChatController extends GetxController {
             isSearching.value = false;
             searchStatus.value = '';
           }
-        } else if (query != null && rawResponse.trim().isEmpty) {
+        } else if (rawResponse.trim().isEmpty) {
           rawResponse = 'Saya tidak menemukan sumber web yang bisa diandalkan '
-              'untuk "$query". Coba kata kunci lain atau pertanyaan yang lebih '
-              'spesifik.';
+              'untuk pertanyaan ini. Coba kata kunci lain.';
         }
       }
 

@@ -38,6 +38,14 @@ void main() {
       expect(cleanAssistantText('Jawaban. [[websearch'), 'Jawaban.');
     });
 
+    test('mengambil semua directive (permintaan pertama & lanjutan)', () {
+      final text = '[[websearch: "CVE-2026-119618"]] '
+          '[[websearch: patch github]]';
+      expect(extractWebSearchQueries(text),
+        ['CVE-2026-119618', 'patch github']);
+      expect(extractWebSearchQueries('jawaban biasa'), isEmpty);
+    });
+
     test('kueri directive terpotong tetap diambil', () {
       expect(extractWebSearchQuery('[[websearch: "volume air danau'),
         'volume air danau');

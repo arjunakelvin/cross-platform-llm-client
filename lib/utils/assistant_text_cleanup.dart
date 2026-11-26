@@ -39,6 +39,45 @@ bool isLinkOnlyAnswer(String text) {
   return stripped.replaceAll(RegExp(r'[\s.,;:•\-–—()]+'), '').length < 24;
 }
 
+/// Ambil SEMUA query web search dari teks (bisa beberapa directive dalam
+/// satu jawaban / permintaan lanjutan). Urutan tetap dipertahankan.
+List<String> extractWebSearchQueries(String text) {
+  final found = <String>[];
+  final full = RegExp(
+    r'\[\[\s*websearch\s*:\s*(.*?)\s*\]\]',
+    caseSensitive: false,
+    dotAll: true,
+  ).allMatches(text);
+  for (final match in full) {
+    final query = _cleanQuery(match.group(1) ?? '');
+    if (query.isNotEmpty && !found.contains(query)) found.add(query);
+  }
+  // Directive terakhir bisa terpotong (stream habis) — tetap diproses.
+  if (full.isEmpty || text.trim().endsWith(']]') == false) {
+    final tail = RegExp(
+      r'\[\[\s*websearch\s*:\s*(.+?)\s*$',
+      caseSensitive: false,
+      dotAll: true,
+    ).firstMatch(text);
+    if (tail != null) {
+      final query = _cleanQuery(tail.group(1) ?? '');
+      if (query.isNotEmpty && !found.contains(query)) found.add(query);
+    }
+  }
+  return found;
+}
+
+String _cleanQuery(String raw) {
+  var query = raw.trim();
+  if (query.startsWith('"') || query.startsWith("'")) {
+    query = query.substring(1).trimLeft();
+  }
+  if (query.endsWith('"') || query.endsWith("'")) {
+    query = query.substring(0, query.length - 1).trimRight();
+  }
+  return query;
+}
+
 /// Ambil query web search pertama dari teks. Mengembalikan `null` bila tidak
 /// ada directive. Tanda kutip di sekitar query dibuang.
 String? extractWebSearchQuery(String text) {
