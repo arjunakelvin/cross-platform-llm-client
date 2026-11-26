@@ -20,6 +20,7 @@ import '../core/ui.dart';
 import '../core/routes.dart';
 import '../models/ai_model.dart';
 import '../models/chat_message.dart';
+import '../models/unified_ai_message.dart';
 import '../models/chat_session.dart';
 import '../services/discord_service.dart';
 import '../services/web_search_service.dart';
@@ -1168,6 +1169,11 @@ class ChatController extends GetxController {
             _handleCloudToken(token, generationId, trackThoughtTiming);
           },
         );
+        // Gemini native grounding mengirim sumber lewat SSE — simpan supaya
+        // citation chips tetap tampil walau model tidak pakai directive.
+        if (cloud.lastCitations.isNotEmpty) {
+          _pendingWebSources = List<WebCitation>.from(cloud.lastCitations);
+        }
         //
         // Web search: kalau model menjawab dengan baris khusus
         // `[[websearch: kueri]]`, aplikasi mencari sumber di web lalu
@@ -1252,6 +1258,9 @@ class ChatController extends GetxController {
               } catch (_) {
                 // Request kedua bisa gagal (rate limit / stream putus) —
                 // jawaban pertama yang sudah bersih tetap dipakai.
+              }
+              if (cloud.lastCitations.isNotEmpty) {
+                _pendingWebSources = List<WebCitation>.from(cloud.lastCitations);
               }
               if (isLinkOnlyAnswer(rawResponse) && results.isNotEmpty) {
                 final summary = _pendingWebSources.take(5).map((c) {
@@ -1477,13 +1486,20 @@ class ChatController extends GetxController {
 
       // Pastikan tidak ada tag internal yang ikut tersimpan / tampil.
       finalResponse = cleanAssistantText(finalResponse);
+      final unified = UnifiedAiMessage(
+        textContent: finalResponse,
+        citations: _pendingWebSources,
+        activeEngine: Get.isRegistered<CloudService>()
+            ? Get.find<CloudService>().lastEngine
+            : '',
+      );
       final aiMsg = ChatMessage(
         id: _uuid.v4(),
         chatId: currentSessionId.value,
         role: 'assistant',
-        content: finalResponse,
+        content: unified.textContent,
         webSources:
-            _pendingWebSources.isEmpty ? null : _pendingWebSources,
+            unified.hasCitations ? unified.citations : null,
         fileName: pdfFileName,
         fileType: pdfFileName == null ? null : 'pdf',
         imageBase64: outImageBase64,

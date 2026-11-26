@@ -13,6 +13,7 @@ import 'hive_service.dart';
 import 'app_log_service.dart';
 import 'secure_key_store.dart';
 import 'media_intent.dart' as media_intent;
+import '../models/chat_message.dart';
 
 /// Data URL gambar untuk payload multimodal.
 ///
@@ -273,6 +274,11 @@ class CloudService extends GetxService {
   int? lastGatewayTokens;
   double? lastGatewayCredits;
 
+  /// Sumber dari grounding native Gemini (`groundingMetadata`) yang dikirim
+  /// worker sebagai event SSE terpisah. Dipakai UI untuk citation chips.
+  final List<WebCitation> lastCitations = <WebCitation>[];
+  String lastEngine = '';
+
   /// Kecepatan token terakhir yang dilaporkan gateway (tok/s) dari event
   /// Mode pemakaian gateway terakhir ('token' | 'credit' | 'rpm').
   String? lastGatewayMode;
@@ -390,6 +396,8 @@ class CloudService extends GetxService {
     lastGatewayCredits = null;
     lastGatewayTokensPerSec = null;
     lastGatewayMode = null;
+    lastCitations.clear();
+    lastEngine = '';
     if (!isConfigured) {
       return _provider == 'custom'
           ? 'ERROR: Custom API is not configured. Set the Base URL and pick '
@@ -1835,6 +1843,27 @@ class CloudService extends GetxService {
           continue; // Malformed keep-alive chunk.
         }
         if (data == null) continue;
+
+        // Sumber grounding native Gemini — worker mengirim event terpisah,
+        // formatnya disamakan dengan sumber pipeline lokal.
+        if (data['piercingblow_citations'] == true) {
+          final sources = data['sources'];
+          if (sources is List) {
+            for (final item in sources) {
+              if (item is! Map) continue;
+              final url = (item['url'] ?? '').toString().trim();
+              final title = (item['title'] ?? url).toString().trim();
+              if (url.isEmpty) continue;
+              lastCitations.add(WebCitation(
+                title: title,
+                url: url,
+                snippet: (item['snippet'] ?? '').toString(),
+              ));
+            }
+            lastEngine = (data['engine'] ?? '').toString();
+          }
+          continue;
+        }
 
         // Event usage dari gateway (dikirim di akhir stream) supaya saldo
         // token/kredit bisa langsung turun di UI.

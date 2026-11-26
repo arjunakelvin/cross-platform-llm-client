@@ -2427,6 +2427,12 @@ function openAiToGemini(body, maxTokens, modelId = '') {
       : [String(body.stop)];
   }
   const result = { contents, generationConfig };
+  // Jalur A — native Google Search grounding milik Gemini API. Dinonaktifkan
+  // untuk niat curhat/empatik agar balasan tetap natural & cepat.
+  if (/gemini/i.test(String(modelId)) &&
+      detectOutputBlueprint(body.messages) !== 'EMPATHETIC_PROSE') {
+    result.tools = [{ google_search: {} }];
+  }
   if (systemTexts.length) {
     // Google/Gemini punya kecenderungan menjawab hanya dengan link saat
     // ada konteks pencarian — tegaskan supaya tetap menulis penjelasan.
@@ -5773,6 +5779,64 @@ async function handleSearch(request, env, url) {
 // ── Universal web search & grounding (POST /api/v1/search) ────────────
 // Query dibersihkan, CVE diarahkan ke NVD, penyedia opsional (Tavily/Brave/
 // Serper), fallback pelan-pelan bila kosong, tiap sumber dipotong 600 char.
+// ── Adaptive output blueprint (berdasarkan NIAT, bukan topik) ─────────
+// Dipakai kedua engine: Gemini native grounding maupun pipeline lokal.
+const EMPATHETIC_WORDS =
+  /\b(sedih|galau|stres|stress|capek|lelah|tired|putus|breakup|rindu|miss|malu|takut|anxiety|depresi|curhat|overthinking|lonely|sad|feeling|perasaan|hati)\b/i;
+
+function detectOutputBlueprint(messages) {
+  const last = (Array.isArray(messages) ? messages : [])
+    .slice().reverse().find((m) => m && String(m.role) === 'user');
+  const text = String((last && last.content) || '').trim();
+  // Sapaan singkat tidak perlu format khusus.
+  if (text.length < 8 || /^(halo|hai|hi|hello|hey|test|coba)[\s!?.]*$/i.test(text)) {
+    return '';
+  }
+  if (EMPATHETIC_WORDS.test(text)) return 'EMPATHETIC_PROSE';
+  if (/\b(resep|bahan|takaran|langkah|cara|tutorial|recipe|steps|how\s+to)\b/i.test(text)) {
+    return 'PROCEDURAL_LIST';
+  }
+  if (/\b(vs|versus|bedanya|perbedaan|banding|compare|comparison|harga|spek|spec)\b/i.test(text)) {
+    return 'COMPARISON_TABLE';
+  }
+  return 'DIRECT_STRUCTURED';
+}
+
+function blueprintInstruction(blueprint) {
+  switch (blueprint) {
+    case 'PROCEDURAL_LIST':
+      return '[FORMAT JAWABAN] Ringkasan 1 kalimat → daftar bahan/alat lengkap ' +
+        'dengan takaran → langkah bernomor urut dengan kata kerja bold → ' +
+        'blockquote "> **Tips:** ...".';
+    case 'COMPARISON_TABLE':
+      return '[FORMAT JAWABAN] Kesimpulan 1-2 kalimat di awal → tabel Markdown ' +
+        'perbandingan multi-aspek → poin rekomendasi di bawah tabel.';
+    case 'EMPATHETIC_PROSE':
+      return '[FORMAT JAWABAN] Gunakan paragraf mengalir, hangat, dan empatik. ' +
+        'JANGAN pakai tabel, heading ##, atau bullet kaku. Bold insight penting.';
+    default:
+      return '[FORMAT JAWABAN] Jawab inti pertanyaan di kalimat pertama tanpa ' +
+        'basa-basi → gunakan ### heading dan bullet "(Bold: penjelasan)" ' +
+        'agar mudah dipindai.';
+  }
+}
+
+function appendSystemInstruction(body, text) {
+  if (!text || !Array.isArray(body.messages)) return;
+  const index = body.messages.findIndex(
+    (m) => m && String(m.role) === 'system');
+  if (index >= 0) {
+    const prev = typeof body.messages[index].content === 'string'
+      ? body.messages[index].content : '';
+    body.messages[index] = {
+      ...body.messages[index],
+      content: `${prev}${prev ? '\n\n' : ''}${text}`,
+    };
+  } else {
+    body.messages.unshift({ role: 'system', content: text });
+  }
+}
+
 function sanitizeSearchQuery(raw) {
   return String(raw || '')
     .replace(/["'()\[\]]/g, ' ')
@@ -6157,6 +6221,175 @@ async function handleUniversalSearch(request, env) {
     });
   } catch (_) {}
   return jsonResponse(request, 200, payload);
+}
+
+// ── Jalur B — Dynamic grounding pipeline (Serper + Jina + reranker) ────
+const GROUNDING_BLOCKED_DOMAINS = [
+  'pinterest.com', 'tiktok.com', 'instagram.com', 'facebook.com', 'x.com',
+  'twitter.com', 'linkedin.com',
+];
+
+function decomposeQueries(prompt) {
+  const cleaned = sanitizeSearchQuery(prompt)
+    .replace(/\b(yang|di|ke|dari|untuk|dengan|apa|bagaimana|kenapa|mengapa|coba|tolong|please|the|is|are|how|what|why|of|in|on|for)\b/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const parts = cleaned
+    .split(/\s+(?:dan|serta|atau|vs|versus)\s+|,/i)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const list = parts.length > 1 ? parts : [cleaned];
+  return list.slice(0, 3).filter((q) => q.length > 1);
+}
+
+function groundingDomain(url) {
+  try {
+    return new URL(String(url)).hostname.toLowerCase().replace(/^www\./, '');
+  } catch (_) {
+    return '';
+  }
+}
+
+function groundingAllowed(url) {
+  const host = groundingDomain(url);
+  if (!host) return false;
+  return !GROUNDING_BLOCKED_DOMAINS.some(
+    (d) => host === d || host.endsWith('.' + d));
+}
+
+async function serperSearch(query, key, num = 5) {
+  try {
+    const res = await fetch('https://google.serper.dev/search', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-API-KEY': key },
+      body: JSON.stringify({ q: query, num }),
+      signal: AbortSignal.timeout(8000),
+    });
+    if (!res.ok) return [];
+    const data = await res.json();
+    return (Array.isArray(data.organic) ? data.organic : []).map((item) => ({
+      title: compressSearchText(item.title || '', 200),
+      url: String(item.link || ''),
+      content: compressSearchText(item.snippet || ''),
+    })).filter((item) => item.title && groundingAllowed(item.url));
+  } catch (_) {
+    return [];
+  }
+}
+
+async function jinaRead(url) {
+  try {
+    const res = await fetch('https://r.jina.ai/' + url, {
+      headers: { 'User-Agent': 'PiercingBlowBot/1.0', 'Accept': 'text/plain' },
+      signal: AbortSignal.timeout(4500),
+    });
+    if (!res.ok) return '';
+    const text = await res.text();
+    return String(text || '').slice(0, 8000);
+  } catch (_) {
+    return '';
+  }
+}
+
+function rerankPassages(text, keywords, maxChars = 1200) {
+  const words = keywords.split(/\s+/).filter((w) => w.length > 2).slice(0, 12);
+  const passages = String(text || '').split(/\n\s*\n/).map((p) => p.trim())
+    .filter(Boolean);
+  const scored = passages.map((p) => {
+    const lower = p.toLowerCase();
+    const score = words.reduce((n, w) => n + (lower.includes(w) ? 1 : 0), 0);
+    return { p, score };
+  }).sort((a, b) => b.score - a.score);
+  let out = '';
+  for (const item of scored) {
+    if (out.length >= maxChars) break;
+    out += (out ? '\n\n' : '') + item.p;
+  }
+  return compressSearchText(out, maxChars);
+}
+
+async function handleGrounding(request, env) {
+  const auth = await accountFromBearer(env, request);
+  if (!auth.account) {
+    return jsonResponse(request, 401, {
+      error: auth.error || 'Login/API key diperlukan untuk grounding.',
+    });
+  }
+  const config = await getConfig(env);
+  let body;
+  try {
+    body = await request.json();
+  } catch (_) {
+    return jsonResponse(request, 400, { error: 'Invalid JSON body.' });
+  }
+  const rawQuery = String((body && body.query) || '').trim();
+  if (!rawQuery) {
+    return jsonResponse(request, 400, { error: 'Query wajib diisi.' });
+  }
+  const maxResults = Math.min(12, Math.max(1,
+    Math.floor(Number((body && body.max_results) || 10)) || 10));
+  const key = String(config.searchApiKey || '').trim();
+  // Tanpa kunci Serper tetap pakai pipeline multi-sumber generik yang ada.
+  if (!key || String(config.searchProvider || 'auto') !== 'serper') {
+    const query = sanitizeSearchQuery(rawQuery);
+    let sources = await gatherSearchSources(query, config, maxResults);
+    let executedQuery = query;
+    if (!sources.length) {
+      const broad = broadenSearchQuery(query);
+      if (broad && broad !== query) {
+        sources = await gatherSearchSources(broad, config, maxResults);
+        executedQuery = broad;
+      }
+    }
+    return jsonResponse(request, 200, {
+      status: sources.length ? 'success' : 'empty',
+      executed_query: executedQuery,
+      is_fallback: executedQuery !== query,
+      engine: 'local',
+      sources: sources.map((s, i) => ({
+        index: i + 1,
+        title: s.title,
+        url: s.url,
+        content: compressSearchText(s.content || s.snippet || s.title),
+        credibility: s.credibility || 'menengah',
+      })),
+    });
+  }
+
+  const queries = decomposeQueries(rawQuery);
+  const lists = await Promise.all(
+    queries.map((q) => serperSearch(q, key, 5)));
+  const seenDomains = new Set();
+  const candidates = [];
+  for (const list of lists) {
+    for (const item of list) {
+      const domain = groundingDomain(item.url);
+      if (!domain || seenDomains.has(domain)) continue;
+      seenDomains.add(domain);
+      candidates.push({ ...item, domain });
+      if (candidates.length >= maxResults) break;
+    }
+  }
+  const picked = candidates.slice(0, maxResults);
+  const pages = await Promise.all(picked.map((item) => jinaRead(item.url)));
+  const keywords = queries.join(' ');
+  const sources = picked.map((item, i) => ({
+    index: i + 1,
+    title: item.title,
+    url: item.url,
+    domain: item.domain,
+    content: pages[i]
+      ? rerankPassages(pages[i], keywords)
+      : compressSearchText(item.content || item.title),
+    credibility: searchCredibility(item.url),
+  }));
+  return jsonResponse(request, 200, {
+    status: sources.length ? 'success' : 'empty',
+    executed_query: queries.join(' · '),
+    is_fallback: false,
+    engine: 'local',
+    sources,
+  });
 }
 
 async function handleCorsProxy(request) {
@@ -7259,6 +7492,12 @@ async function handleGateway(request, env, pathname) {
         names: activeSkills.map((s) => String(s.name || '').slice(0, 40)),
       }));
     }
+    // Format adaptif generik (niat user, bukan topik tertentu) untuk semua
+    // engine — hasil Gemini & Local LLM jadi konsisten di UI.
+    const blueprint = detectOutputBlueprint(body.messages);
+    if (blueprint) {
+      appendSystemInstruction(body, blueprintInstruction(blueprint));
+    }
 
     // Admin bisa menyembunyikan model: user tidak boleh memakainya sama sekali,
     // walaupun id-nya masih dipegang client (mis. dari cache lama).
@@ -7718,6 +7957,35 @@ async function handleGateway(request, env, pathname) {
             }
             if (parsed && parsed.timings) timings = parsed.timings;
             usage = providerSseUsage(parsed, usage);
+            // Jalur A — ekstrak sumber grounding asli Gemini ke event SSE
+            // terpisah supaya Flutter merender citation chips yang sama.
+            const grounding = parsed && parsed.candidates &&
+              parsed.candidates[0] && parsed.candidates[0].groundingMetadata;
+            if (grounding) {
+              const chunks = Array.isArray(grounding.groundingChunks)
+                ? grounding.groundingChunks : [];
+              const sources = [];
+              for (const chunk of chunks) {
+                const web = chunk && (chunk.web || chunk.retrievedContext);
+                const url = web && (web.uri || web.url);
+                if (!url) continue;
+                let domain = '';
+                try { domain = new URL(String(url)).hostname.replace(/^www\./, ''); }
+                catch (_) { domain = ''; }
+                sources.push({
+                  title: compressSearchText(web.title || domain || url, 200),
+                  url: String(url),
+                  domain,
+                });
+              }
+              if (sources.length) {
+                controller.enqueue(encoder.encode('data: ' + JSON.stringify({
+                  piercingblow_citations: true,
+                  engine: 'gemini',
+                  sources,
+                }) + '\n\n'));
+              }
+            }
             // Normalisasi event provider (OpenAI / Anthropic / Workers AI /
             // REST universal) menjadi delta OpenAI. Chunk OpenAI diteruskan
             // apa adanya supaya metadata (finish_reason) tetap utuh.
@@ -8273,6 +8541,10 @@ export default {
           androidUrl: String(releaseCfg.releaseAndroidUrl || ''),
           iosUrl: String(releaseCfg.releaseIosUrl || ''),
         });
+      }
+      // POST /api/grounding — pipeline grounding dinamis (Jalur B). 
+      if (pathname === '/api/grounding' && request.method === 'POST') {
+        return await handleGrounding(request, env);
       }
       // POST /api/v1/search — web search universal + grounding (Gemini spec).
       if (pathname === '/api/v1/search' && request.method === 'POST') {

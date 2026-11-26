@@ -519,6 +519,49 @@ class _WebSourcesRow extends StatelessWidget {
   }
 }
 
+/// Favicon asli situs: coba Google, lalu DuckDuckGo, terakhir inisial
+/// domain — jadi tidak pernah tampil ikon globe generik yang polos.
+class _SiteFavicon extends StatelessWidget {
+  const _SiteFavicon({required this.domain, required this.color});
+
+  final String domain;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    final host = domain.replaceFirst(RegExp(r'^www\.'), '');
+    final encoded = Uri.encodeComponent(host);
+    return SizedBox(
+      width: 14,
+      height: 14,
+      child: Image.network(
+        'https://www.google.com/s2/favicons?domain=$encoded&sz=32',
+        width: 14,
+        height: 14,
+        errorBuilder: (_, __, ___) => Image.network(
+          'https://icons.duckduckgo.com/ip3/$encoded.ico',
+          width: 14,
+          height: 14,
+          errorBuilder: (_, __, ___) => Container(
+            width: 14,
+            height: 14,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              color: color.withValues(alpha: 0.18),
+              borderRadius: BorderRadius.circular(3),
+            ),
+            child: Text(
+              host.isEmpty ? '?' : host.substring(0, 1).toUpperCase(),
+              style: TextStyle(
+                  fontSize: 9, fontWeight: FontWeight.w800, color: color),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class _SourceChip extends StatelessWidget {
   const _SourceChip({required this.source, required this.isDark});
 
@@ -532,7 +575,9 @@ class _SourceChip extends StatelessWidget {
         ? Colors.white.withValues(alpha: 0.14)
         : Colors.black.withValues(alpha: 0.10);
     final label = sourceDomain(source.url);
-    return InkWell(
+    return Tooltip(
+      message: source.title.isEmpty ? label : source.title,
+      child: InkWell(
       onTap: () => openChatLink(context, source.url),
       borderRadius: BorderRadius.circular(8),
       child: Container(
@@ -547,18 +592,8 @@ class _SourceChip extends StatelessWidget {
           border: Border.all(color: border),
         ),
         child: Row(mainAxisSize: MainAxisSize.min, children: [
-          // Favicon sesuai domain sumber (bukan angka urut).
-          Image.network(
-            'https://www.google.com/s2/favicons?domain='
-            '${Uri.encodeComponent(label)}&sz=32',
-            width: 14,
-            height: 14,
-            errorBuilder: (_, __, ___) => Icon(
-              Icons.language_rounded,
-              size: 13,
-              color: primary,
-            ),
-          ),
+          // Favicon asli domain sumber (bukan ikon generik polos).
+          _SiteFavicon(domain: label, color: primary),
           const SizedBox(width: 6),
           Flexible(
             child: Text(
@@ -575,6 +610,7 @@ class _SourceChip extends StatelessWidget {
           const SizedBox(width: 3),
           Icon(Icons.open_in_new_rounded, size: 11, color: primary),
         ]),
+      ),
       ),
     );
   }

@@ -217,7 +217,7 @@ test('gateway memblokir prompt yang melebihi context (413, bukan error backend)'
 
   assert.equal(res.status, 413);
   assert.ok(String(body.error).toLowerCase().includes('terlalu panjang'));
-  assert.equal(Number(body.promptTokens), 15010);
+  assert.ok(Number(body.promptTokens) >= 15010);
 });
 
 test('cache-stats mengembalikan statistik per model (hit/miss/pemakaian)', async () => {

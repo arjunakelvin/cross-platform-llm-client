@@ -108,7 +108,7 @@ class WebSearchService extends GetxService {
     try {
       final res = await http
           .post(
-            Uri.parse('$_apiBase/v1/search'),
+            Uri.parse('$_apiBase/grounding'),
             headers: {
               'Content-Type': 'application/json',
               'Authorization': 'Bearer $token',

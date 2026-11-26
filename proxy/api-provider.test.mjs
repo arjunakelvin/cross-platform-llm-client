@@ -468,7 +468,8 @@ test('gambar multimodal (image_url) diteruskan ke provider OpenAI-compatible',
         }],
       });
       assert.equal(res.status, 200);
-      const content = captured.messages[0].content;
+      const userMessage = captured.messages.find((m) => m.role === 'user');
+      const content = userMessage.content;
       assert.equal(content[1].type, 'image_url');
       assert.match(content[1].image_url.url, /^data:image\/png;base64,/);
     } finally {
@@ -1013,7 +1014,7 @@ test('Anthropic native: body, header, dan respons dikonversi ke OpenAI', async (
     assert.equal(captured.init.headers.get('Authorization'), null);
     const sent = JSON.parse(captured.init.body);
     assert.equal(sent.model, 'claude-sonnet-4-20250514');
-    assert.equal(sent.system, 'Kamu asisten ringkas.');
+    assert.match(sent.system, /Kamu asisten ringkas/);
     assert.equal(sent.messages.length, 1);
     assert.ok(sent.max_tokens > 0);
     assert.equal(body.choices[0].message.content, 'Halo Claude');
@@ -1081,6 +1082,8 @@ test('Google Gemini (v1beta): body, header & respons dikonversi ke OpenAI', asyn
     assert.equal(sent.contents[0].role, 'user');
     assert.equal(sent.contents[0].parts[0].text, 'halo');
     assert.ok(sent.generationConfig.maxOutputTokens > 0);
+    assert.ok(sent.tools && sent.tools[0].google_search,
+      'Gemini memakai native Google Search grounding');
     assert.equal(body.choices[0].message.content, 'Halo dari Gemini 4 Hydrogen');
     assert.equal(body.usage.prompt_tokens, 13);
     assert.equal(body.usage.completion_tokens, 7);
@@ -1174,6 +1177,48 @@ test('Google Gemini (v1beta) stream: SSE dinormalisasi ke delta OpenAI', async (
     restore();
   }
 });
+
+test('Gemini groundingChunk diteruskan sebagai event sitasi ke Flutter',
+  async () => {
+    const { store, env } = makeEnv();
+    seedAccount(store);
+    seedCloudProvider(store, {
+      id: 'gemini',
+      name: 'Google Gemini',
+      baseUrl: 'https://generativelanguage.googleapis.com/v1beta',
+      apiKey: 'AIza-test',
+      models: [{
+        key: 'flash', modelId: 'gemini-2.5-flash', name: 'Gemini 2.5 Flash',
+        contextSize: 1048576, maxOutput: 65536, pricing: {}, enabled: true,
+      }],
+    });
+    const encoder = new TextEncoder();
+    const chunk = {
+      candidates: [{
+        content: { parts: [{ text: 'Jawaban' }] },
+        groundingMetadata: {
+          groundingChunks: [{
+            web: { title: 'Sumber A', uri: 'https://a.example.com/x' },
+          }],
+        },
+      }],
+    };
+    const sse = 'data: ' + JSON.stringify(chunk) + '\n\ndata: [DONE]\n\n';
+    const restore = mockFetch(async () => new Response(encoder.encode(sse), {
+      status: 200,
+      headers: { 'Content-Type': 'text/event-stream' },
+    }));
+    try {
+      const res = await chat(env, { model: 'api:gemini:flash', stream: true });
+      const text = await res.text();
+      assert.equal(res.status, 200);
+      assert.match(text, /piercingblow_citations/);
+      assert.match(text, /a\.example\.com/);
+      assert.match(text, /"engine":"gemini"/);
+    } finally {
+      restore();
+    }
+  });
 
 test('Cloudflare /ai/v1 + model anthropic memakai Bearer dan /ai/v1/messages', async () => {
   const { store, env } = makeEnv();
