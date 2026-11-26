@@ -1,6 +1,10 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:get/get.dart';
+
+import '../services/web_tab_route_service.dart';
 
 class HomeController extends GetxController {
   final currentTab = 0.obs;
@@ -17,9 +21,33 @@ class HomeController extends GetxController {
   /// Root scaffold key — the chat sidebar hangs off the root so it slides
   /// over the bottom navigation bar instead of under it.
   final scaffoldKey = GlobalKey<ScaffoldState>();
+  StreamSubscription<int>? _tabHashSubscription;
 
-  void changeTab(int index) {
+  @override
+  void onInit() {
+    super.onInit();
+    final fromUrl = WebTabRouteService.instance.tabFromHash();
+    if (fromUrl != null) currentTab.value = fromUrl;
+    // URL selalu mencerminkan tab aktif, jadi refresh/back tidak kembali ke
+    // halaman awal secara membabi buta.
+    WebTabRouteService.instance
+        .setTabHash(currentTab.value, replace: true);
+    _tabHashSubscription =
+        WebTabRouteService.instance.onTabHashChanged.listen((tab) {
+      if (tab != currentTab.value) changeTab(tab, syncHash: false);
+    });
+  }
+
+  @override
+  void onClose() {
+    _tabHashSubscription?.cancel();
+    super.onClose();
+  }
+
+  void changeTab(int index, {bool syncHash = true}) {
+    if (index < 0 || index > (kIsWeb ? 3 : 4)) return;
     currentTab.value = index;
+    if (syncHash) WebTabRouteService.instance.setTabHash(index);
   }
 
   /// Buka tab Model List (dipakai tautan `pb://models` di jawaban AI).
