@@ -87,6 +87,84 @@ test('perintah /pbai tanpa prompt dibalas instruksi', async () => {
   assert.match(body.data.content, /\/pbai/);
 });
 
+test('admin bisa ban & hapus user/channel bot', async () => {
+  const { store, env } = makeEnv();
+  store.set('bot_access', JSON.stringify({
+    users: { '123': { count: 2, lastSeen: Date.now(), banned: false } },
+    channels: { '456': { count: 1, lastSeen: Date.now(), banned: false } },
+  }));
+  const patch = await worker.fetch(new Request(
+    `${ORIGIN}/api/admin/bot-access`, {
+      method: 'POST',
+      headers: {
+        'X-Admin-Key': ADMIN_KEY, 'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ type: 'user', id: '123', banned: true }),
+    }), env);
+  assert.equal(patch.status, 200);
+  const body = await patch.json();
+  assert.equal(body.users['123'].banned, true);
+
+  const removed = await worker.fetch(new Request(
+    `${ORIGIN}/api/admin/bot-access`, {
+      method: 'POST',
+      headers: {
+        'X-Admin-Key': ADMIN_KEY, 'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ type: 'channel', id: '456', remove: true }),
+    }), env);
+  assert.equal((await removed.json()).channels['456'], undefined);
+});
+
+test('bot memakai aturan identitas & persona saat menjawab', async () => {
+  const { store, env } = makeEnv();
+  store.set('account:u1', JSON.stringify({
+    id: 'u1', discordId: '123', name: 'User', tier: 'free', status: 'active',
+    tokenBalance: 1000, tokenUsed: 0, creditBalance: 1, creditUsed: 0,
+  }));
+  store.set('link:123', 'u1');
+  store.set('config', JSON.stringify({
+    discordBot: {
+      enabled: true, chat: true, verificationRequired: true,
+      botToken: 'bot-secret', defaultModel: 'pbai/model',
+      creatorName: 'Arjuna Kelvin Pratama',
+      identityAnswer: 'Saya dibuat oleh Arjuna.',
+      persona: 'Ramah dan santai',
+    },
+  }));
+  let sent = null;
+  const original = globalThis.fetch;
+  globalThis.fetch = async (_url, init) => {
+    sent = JSON.parse(init.body);
+    return new Response(JSON.stringify({
+      choices: [{ message: { role: 'assistant', content: 'Halo!' },
+        finish_reason: 'stop' }],
+    }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+  };
+  try {
+    const res = await worker.fetch(new Request(
+      `${ORIGIN}/api/bot/message`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-PB-Bot-Token': 'bot-secret',
+        },
+        body: JSON.stringify({
+          discordId: '123', guildId: 'g', channelId: 'c',
+          content: 'siapa yang membuatmu?',
+        }),
+      }), env, { waitUntil() {} });
+    const text = await res.text();
+    assert.equal(res.status, 200, text.slice(0, 500));
+    assert.equal(JSON.parse(text).reply, 'Halo!', text.slice(0, 500));
+    assert.match(sent.messages[0].content, /Arjuna Kelvin Pratama/);
+    assert.match(sent.messages[0].content, /Ramah dan santai/);
+    assert.match(sent.messages[0].content, /dibuat oleh Arjuna/);
+  } finally {
+    globalThis.fetch = original;
+  }
+});
+
 test('admin menyimpan konfigurasi bot; token tidak bocor', async () => {
   const { store, env } = makeEnv();
   const patch = await worker.fetch(new Request(

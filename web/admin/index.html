@@ -956,6 +956,37 @@ async with aiohttp.ClientSession() as session:<br>
         <button id="registerDiscordCommands">Daftarkan slash command</button>
       </div>
       <div class="status" id="dbStatus"></div>
+      <div class="row" style="margin-top:14px">
+        <div>
+          <label for="dbCreator">Nama pembuat bot</label>
+          <input type="text" id="dbCreator" placeholder="Arjuna Kelvin Pratama">
+        </div>
+        <div>
+          <label for="dbCreatorUrl">Link pembuat / portofolio</label>
+          <input type="text" id="dbCreatorUrl" placeholder="https://…/#portfolio">
+        </div>
+      </div>
+      <label for="dbIdentity">Jawaban tetap untuk "siapa yang membuatmu?"</label>
+      <textarea id="dbIdentity" rows="2"
+        placeholder="Saya dibuat oleh …"></textarea>
+      <label for="dbPersona">Perasaan / kepribadian bot</label>
+      <textarea id="dbPersona" rows="3"
+        placeholder="Hangat, santai, empatik, tidak kaku…"></textarea>
+      <label class="switch"><input type="checkbox" id="dbEmpathy">
+        <span>Balas dengan empati sesuai perasaan user</span></label>
+
+      <h3 style="margin-top:18px">User &amp; channel yang memakai bot</h3>
+      <p class="hint">Bisa di-ban atau dihapus dari daftar. Kosong = belum ada
+        pemakaian.</p>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px">
+        <button id="refreshDbAccess">Refresh daftar</button>
+      </div>
+      <div class="table-scroll"><table>
+        <thead><tr><th>Jenis</th><th>ID</th><th>Pemakaian</th>
+          <th>Terakhir</th><th>Aksi</th></tr></thead>
+        <tbody id="dbAccessRows"></tbody>
+      </table></div>
+
       <label style="margin-top:12px">Interactions Endpoint URL (daftarkan di Discord):</label>
       <div class="mono" style="background:#0d1117;padding:9px;border-radius:8px;
         border:1px solid var(--line);word-break:break-all;font-size:12px">
@@ -2105,6 +2136,59 @@ function dbModelOptions() {
   return out;
 }
 
+async function loadDbAccess() {
+  const box = $('dbAccessRows');
+  if (!box) return;
+  try {
+    const data = await api('GET', '/api/admin/bot-access');
+    const rows = [];
+    for (const [id, v] of Object.entries(data.users || {})) {
+      rows.push({ type: 'user', id, ...v });
+    }
+    for (const [id, v] of Object.entries(data.channels || {})) {
+      rows.push({ type: 'channel', id, ...v });
+    }
+    rows.sort((a, b) => (b.lastSeen || 0) - (a.lastSeen || 0));
+    box.innerHTML = rows.map((r) => {
+      const t = r.type === 'channel' ? 'channel' : 'user';
+      return '<tr>' +
+        '<td><span class="cyber-badge">' + t + '</span></td>' +
+        '<td class="mono">' + escapeHtml(r.id) + '</td>' +
+        '<td>' + Number(r.count || 0) + (r.banned ? ' · <b style="color:var(--red)">BANNED</b>' : '') + '</td>' +
+        '<td>' + escapeHtml(r.lastSeen
+          ? new Date(r.lastSeen).toLocaleString('id-ID') : '—') + '</td>' +
+        '<td><button data-db-ban="' + t + '|' + escapeAttr(r.id) + '">' +
+        (r.banned ? 'Unban' : 'Ban') + '</button> ' +
+        '<button class="danger" data-db-remove="' + t + '|' +
+        escapeAttr(r.id) + '">Hapus</button></td></tr>';
+    }).join('') || '<tr><td colspan="5">Belum ada pemakaian bot.</td></tr>';
+  } catch (e) {
+    box.innerHTML = '<tr><td colspan="5">' +
+      escapeHtml(String((e && e.message) || e)) + '</td></tr>';
+  }
+}
+
+$('refreshDbAccess').addEventListener('click', loadDbAccess);
+$('dbAccessRows').addEventListener('click', async (ev) => {
+  const btn = ev.target.closest('[data-db-ban],[data-db-remove]');
+  if (!btn) return;
+  const raw = btn.dataset.dbBan || btn.dataset.dbRemove;
+  const [type, id] = raw.split('|');
+  const removing = !!btn.dataset.dbRemove;
+  const banned = !!(btn.dataset.dbBan && !btn.textContent.includes('Unban'));
+  try {
+    await api('POST', '/api/admin/bot-access', {
+      type, id, remove: removing, banned,
+    });
+    await loadDbAccess();
+    setStatus($('dbStatus'), removing
+      ? 'Entri dihapus.' : (banned ? 'User/channel di-ban.' : 'Ban dicabut.'),
+      true);
+  } catch (e) {
+    setStatus($('dbStatus'), String((e && e.message) || e), false);
+  }
+});
+
 function loadDiscordBotConfig() {
   const bot = (config && config.discordBot) || {};
   const set = (id, v) => { const el = $(id); if (el) el.value = v || ''; };
@@ -2122,6 +2206,12 @@ function loadDiscordBotConfig() {
   set('dbUsers', (bot.allowedUserIds || []).join('\n'));
   set('dbGuilds', (bot.allowedGuildIds || []).join('\n'));
   set('dbChannels', (bot.allowedChannelIds || []).join('\n'));
+  set('dbCreator', bot.creatorName);
+  set('dbCreatorUrl', bot.creatorUrl);
+  set('dbIdentity', bot.identityAnswer);
+  set('dbPersona', bot.persona);
+  $('dbEmpathy').checked = bot.empathy !== false;
+  loadDbAccess();
 
   const options = dbModelOptions();
   const allowed = Array.isArray(bot.allowedModels) ? bot.allowedModels : [];
@@ -2165,6 +2255,11 @@ $('saveDiscordBot').addEventListener('click', async () => {
     applicationId: $('dbAppId').value.trim(),
     publicKey: $('dbPublicKey').value.trim(),
     botToken: $('dbBotToken').value.trim(),
+    creatorName: $('dbCreator').value.trim(),
+    creatorUrl: $('dbCreatorUrl').value.trim(),
+    identityAnswer: $('dbIdentity').value.trim(),
+    persona: $('dbPersona').value.trim(),
+    empathy: $('dbEmpathy').checked,
   };
   try {
     await api('PATCH', '/api/admin/config', { discordBot: payload });
