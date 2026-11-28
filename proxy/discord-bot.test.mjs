@@ -305,8 +305,9 @@ test('limit per user menggantikan global tanpa memanggil model', async () => {
       botToken: 'bot-secret', defaultModel: 'pbai/model', rpmPerUser: 10,
     },
   }));
-  const minute = Math.floor(Date.now() / 60000);
-  store.set('bot_rpm:u1:' + minute, '1'); // sudah pakai 1 dari limit 1
+  // Default reset harian: bucket = floor(now / 86400s).
+  const bucket = Math.floor(Date.now() / 86400000);
+  store.set('bot_rpm:u1:' + bucket, '1'); // sudah pakai 1 dari limit 1
   store.set('bot_access', JSON.stringify({
     users: { u1: { count: 1, lastSeen: Date.now(), rpm: 1 } },
     channels: {},

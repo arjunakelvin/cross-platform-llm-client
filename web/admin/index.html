@@ -344,8 +344,17 @@ async with aiohttp.ClientSession() as session:<br>
             placeholder="Kosongkan = pakai token tersimpan">
         </div>
         <div>
-          <label for="dbRpm">Request per user per menit</label>
+          <label for="dbRpm">Request per user</label>
           <input type="number" id="dbRpm" min="1" max="600" value="10">
+        </div>
+        <div>
+          <label for="dbRpmPeriod">Reset kuota</label>
+          <select id="dbRpmPeriod">
+            <option value="60">Tiap 1 menit</option>
+            <option value="3600">Tiap 1 jam</option>
+            <option value="86400" selected>Tiap 1 hari</option>
+            <option value="604800">Tiap 7 hari</option>
+          </select>
         </div>
       </div>
       <div class="row">

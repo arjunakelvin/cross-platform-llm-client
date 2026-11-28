@@ -347,6 +347,7 @@ async function loadDiscordBotConfig() {
   if (tokenField) tokenField.placeholder = bot.hasBotToken
     ? 'Tersimpan — kosongkan = tidak diubah' : 'Masukkan bot token';
   set('dbRpm', bot.rpmPerUser || 10);
+  $('dbRpmPeriod').value = String(bot.rpmPeriodSeconds || 86400);
   $('dbEnabled').checked = !!bot.enabled;
   $('dbVerify').checked = bot.verificationRequired !== false;
   $('dbChat').checked = bot.chat !== false;
@@ -383,6 +384,7 @@ $('saveDiscordBot').addEventListener('click', async () => {
     enabled: $('dbEnabled').checked,
     verificationRequired: $('dbVerify').checked,
     rpmPerUser: Number($('dbRpm').value) || 10,
+    rpmPeriodSeconds: Number($('dbRpmPeriod').value) || 86400,
     chat: $('dbChat').checked,
     image: $('dbImage').checked,
     defaultModel: $('dbDefaultModel').value,

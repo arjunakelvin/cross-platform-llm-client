@@ -599,6 +599,7 @@ const DEFAULT_CONFIG = {
     enabled: false,
     verificationRequired: true,
     rpmPerUser: 10,
+    rpmPeriodSeconds: 86400, // default reset tiap 1 hari
     chat: true,
     image: true,
     defaultModel: '',
@@ -4359,6 +4360,10 @@ async function handleAdmin(request, env, pathname) {
           rpmPerUser: src.rpmPerUser !== undefined
             ? Math.min(600, Math.max(1,
                 Math.floor(Number(src.rpmPerUser) || 10))) : (prev.rpmPerUser || 10),
+          rpmPeriodSeconds: src.rpmPeriodSeconds !== undefined
+            ? Math.min(604800, Math.max(60,
+                Math.floor(Number(src.rpmPeriodSeconds) || 86400)))
+            : (prev.rpmPeriodSeconds || 86400),
           chat: typeof src.chat === 'boolean' ? src.chat : prev.chat !== false,
           image: typeof src.image === 'boolean' ? src.image : prev.image !== false,
           defaultModel: String(src.defaultModel ?? prev.defaultModel ?? '')
@@ -5678,8 +5683,10 @@ async function botGuard(env, bot, ids) {
       !bot.allowedChannelIds.includes(channel)) return '';
   if ((bot.allowedUserIds || []).length &&
       !bot.allowedUserIds.includes(discordId)) return '';
-  const minute = Math.floor(Date.now() / 60000);
-  const key = `bot_rpm:${discordId}:${minute}`;
+  // Periode reset bisa diatur admin (default 1 hari).
+  const period = Math.max(60, Math.floor(Number(bot.rpmPeriodSeconds) || 86400));
+  const bucket = Math.floor(Date.now() / (period * 1000));
+  const key = `bot_rpm:${discordId}:${bucket}`;
   const used = Number(await env.PB_KV.get(key)) || 0;
   // Limit per user mengesampingkan global — diatur admin di User Manager.
   const userOverride = access.users[discordId] &&
@@ -5689,10 +5696,15 @@ async function botGuard(env, bot, ids) {
       ? userOverride : (Number(bot.rpmPerUser) || 10));
   if (used >= limit) {
     // Request ditolak SEBELUM model dipanggil — token tidak berkurang.
-    return `Kuota ${limit} request/menit untuk akun ini sudah habis. ` +
-      'Coba lagi setelah menit berikutnya.';
+    const label = period >= 86400
+      ? 'hari ini'
+      : (period >= 3600 ? 'periode ini' : 'menit ini');
+    return `Kuota ${limit} request untuk akun ini sudah habis ${label}. ` +
+      'Coba lagi setelah kuota di-reset.';
   }
-  await env.PB_KV.put(key, String(used + 1), { expirationTtl: 120 });
+  await env.PB_KV.put(key, String(used + 1), {
+    expirationTtl: Math.max(120, period + 120),
+  });
   await botAccessTouch(env, discordId, guild, channel);
   return '';
 }
