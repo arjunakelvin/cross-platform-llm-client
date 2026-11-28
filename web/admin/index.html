@@ -505,6 +505,81 @@
     text-transform: uppercase; letter-spacing: .06em;
     box-shadow: inset 0 0 8px rgba(0,229,255,.08);
   }
+
+  /* ── Telemetry bento dashboard ─────────────────────────────────── */
+  .tel-root { --tel-bg:#06070A; --tel-card:rgba(15,18,25,.75);
+    --tel-line:rgba(255,255,255,.08); --tel-ok:#10B981;
+    --tel-warn:#F59E0B; --tel-bad:#EF4444; --tel-idle:#64748B;
+    --tel-blue:#38BDF8; --tel-text:#F1F5F9; --tel-muted:#94A3B8; }
+  .tel-status { display:flex; flex-wrap:wrap; gap:10px; align-items:center;
+    padding:10px 14px; margin-bottom:14px; border-radius:12px;
+    background:var(--tel-card); border:1px solid var(--tel-line);
+    backdrop-filter:blur(12px); }
+  .tel-pill { display:inline-flex; align-items:center; gap:7px;
+    padding:4px 10px; border-radius:99px; font:600 10.5px/1.4
+    ui-monospace,SFMono-Regular,Menlo,monospace; letter-spacing:.06em;
+    background:rgba(16,185,129,.12); color:var(--tel-ok); }
+  .tel-pill.warn { background:rgba(245,158,11,.13); color:var(--tel-warn); }
+  .tel-pill.soft { background:rgba(148,163,184,.12); color:var(--tel-muted); }
+  .tel-dot { width:7px; height:7px; border-radius:50%; background:currentColor;
+    box-shadow:0 0 10px currentColor; animation:telPulse 1.5s infinite; }
+  @keyframes telPulse { 0%,100%{opacity:1;transform:scale(1)}
+    50%{opacity:.45;transform:scale(1.45)} }
+  .tel-time { margin-left:auto; color:var(--tel-muted);
+    font:500 11.5px ui-monospace,SFMono-Regular,Menlo,monospace; }
+  .tel-grid { display:grid; gap:16px; grid-template-columns:repeat(4,minmax(0,1fr)); }
+  @media (max-width:1023px){ .tel-grid{grid-template-columns:repeat(2,minmax(0,1fr))} }
+  @media (max-width:599px){ .tel-grid{grid-template-columns:1fr} }
+  .tel-card { position:relative; overflow:hidden; padding:16px;
+    border-radius:14px; border:1px solid var(--tel-line);
+    background:var(--tel-card); backdrop-filter:blur(12px);
+    transition:border-color .25s, transform .25s; animation:telIn .35s ease-out both; }
+  .tel-card:hover { border-color:rgba(255,255,255,.18); transform:translateY(-2px); }
+  .tel-card::before { content:''; position:absolute; inset:0; pointer-events:none;
+    background:radial-gradient(circle at 100% 0%, rgba(56,189,248,.12), transparent 60%); }
+  .tel-card .tel-label { position:relative; font:600 11px Inter,system-ui,sans-serif;
+    letter-spacing:1.2px; text-transform:uppercase; color:var(--tel-muted); }
+  .tel-card .tel-value { position:relative; margin-top:8px;
+    font:800 28px Inter,system-ui,sans-serif; color:var(--tel-text);
+    font-variant-numeric:tabular-nums; }
+  .tel-card .tel-sub { position:relative; margin-top:5px; color:var(--tel-muted);
+    font:500 11.5px ui-monospace,SFMono-Regular,Menlo,monospace; }
+  .tel-split { display:flex; gap:16px; margin-top:16px; }
+  @media (max-width:1023px){ .tel-split{flex-direction:column} }
+  .tel-chart { flex:7; min-width:0; }
+  .tel-feed { flex:5; min-width:0; }
+  .tel-head { display:flex; flex-wrap:wrap; align-items:center; gap:8px;
+    margin-bottom:12px; }
+  .tel-head b { font-size:13.5px; color:var(--tel-text); }
+  .tel-legend { display:flex; flex-wrap:wrap; gap:10px; margin-left:auto;
+    color:var(--tel-muted); font-size:10.5px; }
+  .tel-legend i { display:inline-block; width:8px; height:8px; border-radius:2px;
+    margin-right:4px; }
+  .tel-bars { display:flex; align-items:flex-end; gap:2px; height:148px;
+    border-bottom:1px solid var(--tel-line); padding-bottom:4px; }
+  .tel-bar { flex:1; min-width:2px; display:flex; flex-direction:column;
+    justify-content:flex-end; height:100%; border-radius:3px 3px 0 0;
+    overflow:hidden; transition:height .3s ease-out; }
+  .tel-bar span { display:block; width:100%; }
+  .tel-foot { margin-top:10px; display:flex; flex-wrap:wrap; gap:8px 14px;
+    color:var(--tel-muted); font-size:11px; }
+  .tel-feed-list { max-height:290px; overflow:auto; }
+  .tel-row { display:flex; align-items:center; gap:8px; min-height:38px;
+    padding:5px 0; border-bottom:1px solid rgba(255,255,255,.05);
+    font-size:11.5px; animation:telSlide .25s ease-out both; }
+  .tel-row time { color:var(--tel-muted);
+    font:500 11px ui-monospace,SFMono-Regular,Menlo,monospace; }
+  .tel-src { padding:1px 6px; border-radius:4px; font:700 9.5px ui-monospace,monospace; }
+  .tel-src.bot { background:#0284C7; color:#38BDF8; }
+  .tel-src.web { background:#059669; color:#34D399; }
+  .tel-model { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis;
+    white-space:nowrap; color:var(--tel-text); }
+  .tel-status-code { font:600 11px ui-monospace,monospace; }
+  @keyframes telIn { from{opacity:0;transform:translateY(8px)} to{opacity:1;transform:none} }
+  @keyframes telSlide { from{opacity:0;transform:translateY(-9px)} to{opacity:1;transform:none} }
+  .tel-skeleton { background:linear-gradient(90deg,#0F1219,#1E2433,#0F1219);
+    background-size:200% 100%; animation:telShimmer 1.4s linear infinite; }
+  @keyframes telShimmer { to{background-position:-200% 0} }
 </style>
 </head>
 <body>
@@ -1275,45 +1350,64 @@ async with aiohttp.ClientSession() as session:<br>
     </dialog>
 
     <section class="view" id="view-health">
-      <h2>Health &amp; usage</h2>
-      <p class="hint">Statistik pemakaian &amp; pendapatan — data 7 hari terakhir dari gateway.</p>
+      <div class="tel-root">
+        <div class="tel-status">
+          <span class="tel-pill"><i class="tel-dot"></i><span id="telConnection">LIVE</span></span>
+          <span class="tel-pill soft" id="telViewers">● 0 sedang menonton</span>
+          <span class="tel-time" id="telUpdated">Diperbarui --:--:-- WIB</span>
+        </div>
 
-      <div class="revenue-hero">
-        <div>
-          <div class="label">Pendapatan terkumpul</div>
-          <div class="amount" id="healthIncome">Rp 0</div>
-          <div class="sub" id="healthIncomeSub">0 order disetujui · 0 menunggu</div>
+        <div class="revenue-hero">
+          <div>
+            <div class="label">Pendapatan terkumpul</div>
+            <div class="amount" id="healthIncome">Rp 0</div>
+            <div class="sub" id="healthIncomeSub">0 order disetujui · 0 menunggu</div>
+          </div>
+          <div>
+            <div class="label">Estimasi biaya upstream</div>
+            <div class="amount" id="healthCost" style="font-size:22px">—</div>
+            <div class="sub">Kredit yang dipotong dari user hari ini</div>
+          </div>
         </div>
-        <div>
-          <div class="label">Estimasi biaya upstream</div>
-          <div class="amount" id="healthCost" style="font-size:22px">—</div>
-          <div class="sub">Kredit yang dipotong dari user hari ini</div>
+
+        <div class="tel-grid" id="telKpis"></div>
+
+        <div class="tel-split">
+          <div class="tel-card tel-chart">
+            <div class="tel-head">
+              <b>Grafik aktivitas - 5 menit terakhir</b>
+              <span class="tel-legend">
+                <span><i style="background:#10B981"></i>Berhasil</span>
+                <span><i style="background:#EF4444"></i>Gagal</span>
+                <span><i style="background:#F59E0B"></i>Ditolak</span>
+                <span><i style="background:#64748B"></i>Dibatalkan</span>
+              </span>
+            </div>
+            <div class="tel-bars" id="telBars"></div>
+            <div class="tel-foot" id="telBuckets"></div>
+          </div>
+          <div class="tel-card tel-feed">
+            <div class="tel-head">
+              <b>Request terbaru</b>
+              <span class="cyber-badge">LIVE FEED</span>
+            </div>
+            <div class="tel-feed-list" id="telFeed"></div>
+          </div>
         </div>
+
+        <h3 style="margin-top:16px">Model terpakai</h3>
+        <div class="table-scroll"><table id="healthModels">
+          <thead><tr><th>Model</th><th>Request</th><th>Token in</th><th>Token out</th></tr></thead>
+          <tbody></tbody>
+        </table></div>
+
+        <h3 style="margin-top:16px">Provider &amp; key pool</h3>
+        <div class="table-scroll"><table id="healthProviders">
+          <thead><tr><th>Provider</th><th>Pool</th><th>Status</th><th>Jumlah key</th></tr></thead>
+          <tbody></tbody>
+        </table></div>
+        <p class="hint" id="healthStatus"></p>
       </div>
-
-      <div class="kpi-grid" id="healthStats"></div>
-
-      <div class="chart-card">
-        <div class="legend">
-          <span><i style="background:#4f8cff"></i>Request</span>
-          <span><i style="background:#30c46b"></i>Token</span>
-          <span style="margin-left:auto">7 hari terakhir</span>
-        </div>
-        <div id="healthChart"></div>
-      </div>
-
-      <h3 style="margin-top:16px">Model terpakai</h3>
-      <div class="table-scroll"><table id="healthModels">
-        <thead><tr><th>Model</th><th>Request</th><th>Token in</th><th>Token out</th></tr></thead>
-        <tbody></tbody>
-      </table></div>
-
-      <h3 style="margin-top:16px">Provider &amp; key pool</h3>
-      <div class="table-scroll"><table id="healthProviders">
-        <thead><tr><th>Provider</th><th>Pool</th><th>Status</th><th>Jumlah key</th></tr></thead>
-        <tbody></tbody>
-      </table></div>
-      <p class="hint" id="healthStatus"></p>
     </section>
 
     <section class="view" id="view-logs">
@@ -4404,125 +4498,181 @@ async function saveProvider(payload) {
   await loadGatewayData(true).catch(() => {});
 }
 
+const TEL_METRICS = {};
+
+function telAnimate(el, key, to, fmt) {
+  if (!el) return;
+  const from = Number(TEL_METRICS[key] || 0);
+  TEL_METRICS[key] = to;
+  const start = performance.now();
+  const step = (t) => {
+    const p = Math.min(1, (t - start) / 400);
+    const eased = 1 - Math.pow(1 - p, 3);
+    el.textContent = fmt(from + (to - from) * eased);
+    if (p < 1) requestAnimationFrame(step);
+  };
+  requestAnimationFrame(step);
+}
+
+function telCompact(n) {
+  n = Number(n) || 0;
+  if (n >= 1000000) return (n / 1000000).toFixed(1) + 'jt';
+  if (n >= 1000) return (n / 1000).toFixed(1) + 'rb';
+  return String(Math.round(n));
+}
+
+function telKpiHtml(items) {
+  return items.map(([label, value, sub, key, fmt]) =>
+    '<div class="tel-card"><div class="tel-label">' + escapeHtml(label) + '</div>' +
+    '<div class="tel-value" data-kpi="' + key + '">' + escapeHtml(value) + '</div>' +
+    '<div class="tel-sub">' + escapeHtml(sub) + '</div></div>').join('');
+}
+
+function telRenderBars(buckets) {
+  const rows = Array.isArray(buckets) ? buckets : [];
+  const total = rows.map((b) => Number(b.success || 0) + Number(b.failed || 0) +
+    Number(b.rejected || 0) + Number(b.cancelled || 0));
+  const max = Math.max(1, ...total);
+  $('telBars').innerHTML = rows.map((b, i) => {
+    const seg = [
+      ['success', '#10B981'], ['failed', '#EF4444'],
+      ['rejected', '#F59E0B'], ['cancelled', '#64748B'],
+    ].map(([k, c]) => {
+      const v = Number(b[k] || 0);
+      return v ? '<span style="height:' + (v / max * 100).toFixed(2) +
+        '%;background:' + c + '"></span>' : '';
+    }).join('');
+    return '<div class="tel-bar" title="' + escapeHtml(String(b.at || '')) +
+      ' · ' + total[i] + ' request">' + seg + '</div>';
+  }).join('');
+  const sum = (k) => rows.reduce((n, b) => n + Number(b[k] || 0), 0);
+  $('telBuckets').innerHTML = [
+    ['Ditolak autentikasi', sum('rejected'), '#F59E0B'],
+    ['4xx lain / 429 dibatasi', sum('cancelled'), '#64748B'],
+    ['5xx server / gagal', sum('failed'), '#EF4444'],
+    ['Berhasil', sum('success'), '#10B981'],
+  ].map(([label, v, c]) => '<span><i style="display:inline-block;width:8px;' +
+    'height:8px;border-radius:2px;background:' + c + ';margin-right:5px"></i>' +
+    escapeHtml(label) + ': <b>' + v + '</b></span>').join('');
+}
+
+function telRenderFeed(feed) {
+  $('telFeed').innerHTML = (Array.isArray(feed) ? feed : []).slice(0, 20).map((e) => {
+    const d = new Date(e.at);
+    const time = d.toLocaleTimeString('id-ID', { hour12: false });
+    const status = Number(e.status) || 0;
+    const color = status >= 500 ? '#EF4444' : status === 429 || status === 499
+      ? '#F59E0B' : status >= 400 ? '#F59E0B' : '#10B981';
+    const src = e.source === 'BOT' ? 'bot' : 'web';
+    return '<div class="tel-row"><time>' + escapeHtml(time) + '</time>' +
+      '<span class="tel-src ' + src + '">' + src.toUpperCase() + '</span>' +
+      '<span class="tel-model" title="' + escapeHtml(e.model || '') + '">' +
+      escapeHtml(e.model || '—') + '</span>' +
+      '<span class="tel-status-code" style="color:' + color + '">' +
+      status + '</span></div>';
+  }).join('') || '<div class="hint">Belum ada request.</div>';
+}
+
+function startTelemetryPolling() {
+  if (window.__telTimer) return;
+  window.__telTimer = setInterval(() => {
+    if (typeof currentView !== 'undefined' && currentView === 'health') {
+      loadHealthMetrics();
+    }
+  }, 5000);
+}
+
 async function loadHealthMetrics() {
+  startTelemetryPolling();
+  const fmt = (n) => Number(n || 0).toLocaleString('id-ID');
+  const rupiah = (n) => new Intl.NumberFormat('id-ID', {
+    style: 'currency', currency: 'IDR', maximumFractionDigits: 0,
+  }).format(Number(n) || 0);
+  let data = null;
+  let tel = null;
   try {
-    const data = await api('GET', '/api/admin/metrics');
-    const fmt = (n) => Number(n || 0).toLocaleString('id-ID');
-    const rupiah = (n) => new Intl.NumberFormat('id-ID', {
-      style: 'currency', currency: 'IDR', maximumFractionDigits: 0,
-    }).format(Number(n) || 0);
-    const compact = (n) => {
-      n = Number(n) || 0;
-      if (n >= 1000000) return (n / 1000000).toFixed(1) + 'jt';
-      if (n >= 1000) return (n / 1000).toFixed(1) + 'rb';
-      return String(n);
-    };
-    const errorRate = data.requests
-      ? (Number(data.errors || 0) / Number(data.requests) * 100)
-      : 0;
-
-    // Hero pendapatan
-    $('healthIncome').textContent = rupiah(data.income);
-    $('healthIncomeSub').textContent =
-      fmt(data.approvedOrders) + ' order disetujui · ' +
-      fmt(data.pendingOrders) + ' menunggu verifikasi';
-    $('healthCost').textContent = fmt(data.credits) + ' kredit';
-
-    // Kartu statistik
-    $('healthStats').innerHTML = [
-      ['blue', '↗', fmt(data.requests), 'Request hari ini'],
-      ['green', '↓', compact(data.promptTokens), 'Token input'],
-      ['green', '↑', compact(data.completionTokens), 'Token output'],
-      ['red', '⚠', errorRate.toFixed(1) + '%', 'Tingkat error'],
-      ['amber', '♙', fmt(data.accountCount), 'Akun aktif'],
-      ['amber', '◇', fmt(data.credits), 'Kredit terpakai'],
-    ].map(([tone, icon, value, label]) =>
-      '<div class="kpi ' + tone + '">' +
-      '<div class="kpi-icon">' + icon + '</div>' +
-      '<div><b>' + escapeHtml(value) + '</b><span>' +
-      escapeHtml(label) + '</span></div></div>'
-    ).join('');
-
-    // Grafik batang 7 hari (request & token)
-    const series = data.series || [];
-    const maxReq = Math.max(1, ...series.map((s) => Number(s.requests) || 0));
-    const maxTok = Math.max(1, ...series.map(
-      (s) => (Number(s.promptTokens) || 0) + (Number(s.completionTokens) || 0)));
-    $('healthChart').innerHTML = series.length ? series.map((s) => {
-      const reqPct = Math.max(2, (Number(s.requests) || 0) / maxReq * 100);
-      const tok = (Number(s.promptTokens) || 0) + (Number(s.completionTokens) || 0);
-      const tokPct = Math.max(2, tok / maxTok * 100);
-      const day = String(s.day || '').slice(5);
-      return '<div class="chart-row">' +
-        '<span class="mono">' + escapeHtml(day) + '</span>' +
-        '<div class="chart-track" style="display:flex;gap:2px">' +
-        '<div class="chart-bar" style="width:' + reqPct + '%"></div>' +
-        '<div class="chart-bar tokens" style="width:' + tokPct + '%"></div>' +
-        '</div>' +
-        '<span class="chart-value">' + fmt(s.requests) + '</span></div>';
-    }).join('') : '<div class="hint">Belum ada data pemakaian.</div>';
-
-    // Model terpakai
-    $('healthModels').querySelector('tbody').innerHTML =
-      (data.topModels || []).map((m) =>
-        '<tr><td>' + escapeHtml(m.name || m.modelId) + '</td>' +
-        '<td>' + fmt(m.requests) + '</td>' +
-        '<td>' + fmt(m.promptTokens) + '</td>' +
-        '<td>' + fmt(m.completionTokens) + '</td></tr>'
-      ).join('') || '<tr><td colspan="4">Belum ada pemakaian model.</td></tr>';
-
-    $('healthProviders').querySelector('tbody').innerHTML =
-      (data.providers || []).map((p) =>
-        '<tr><td>' + escapeHtml(p.name || p.id) + '</td>' +
-        '<td>' + escapeHtml(p.pool || 'free') + '</td>' +
-        '<td>' + (p.enabled ? 'Aktif' : 'Nonaktif') + '</td>' +
-        '<td>' + Number(p.keyPoolSize || 0) + '</td></tr>'
-      ).join('') || '<tr><td colspan="4">Belum ada provider.</td></tr>';
-    setStatus($('healthStatus'),
-      'Diperbarui ' + data.today + ' · ' + fmt(data.requests) +
-      ' request hari ini · ' + errorRate.toFixed(1) + '% error', true);
+    [tel, data] = await Promise.all([
+      api('GET', '/api/admin/telemetry').catch(() => null),
+      api('GET', '/api/admin/metrics'),
+    ]);
   } catch (error) {
-    if (isMissingEndpoint(error)) {
-      // Worker lama: pakai endpoint health yang sudah ada + daftar provider
-      // dari halaman Provider API, tanpa error "Unknown admin endpoint".
-      let health = null;
-      try {
-        health = await api('GET', '/api/admin/health');
-      } catch (_) {}
-      $('healthIncome').textContent = 'Rp 0';
-      $('healthIncomeSub').textContent = 'Menunggu worker versi terbaru';
-      $('healthCost').textContent = '— kredit';
-      $('healthChart').innerHTML =
-        '<div class="hint">Statistik tersedia setelah worker diperbarui.</div>';
-      $('healthModels').querySelector('tbody').innerHTML =
-        '<tr><td colspan="4">Belum ada data.</td></tr>';
-      $('healthStats').innerHTML = [
-        ['blue', '↗', '—', 'Request hari ini'],
-        ['green', '↓', '—', 'Token input'],
-        ['green', '↑', '—', 'Token output'],
-        ['red', '⚠', '—', 'Tingkat error'],
-        ['amber', '♙', health && health.ok ? 'OK' : '—', 'Status worker'],
-        ['amber', '◇', '—', 'Kredit terpakai'],
-      ].map(([tone, icon, value, label]) =>
-        '<div class="kpi ' + tone + '"><div class="kpi-icon">' + icon +
-        '</div><div><b>' + escapeHtml(String(value)) + '</b><span>' +
-        escapeHtml(label) + '</span></div></div>'
-      ).join('');
-      $('healthProviders').querySelector('tbody').innerHTML =
-        (apiProviders || []).map((p) =>
-          '<tr><td>' + escapeHtml(p.name || p.id) + '</td>' +
-          '<td>' + escapeHtml(p.pool || 'free') + '</td>' +
-          '<td>' + (p.enabled === false ? 'Nonaktif' : 'Aktif') + '</td>' +
-          '<td>' + Number(p.keyPoolSize || 0) + '</td></tr>'
-        ).join('') || '<tr><td colspan="4">Buka menu Provider API untuk memuat daftar.</td></tr>';
-      setStatus($('healthStatus'),
-        'Monitor lengkap butuh worker versi terbaru. Deploy worker untuk '
-        + 'melihat request/token/profit. Status dasar: '
-        + (health && health.ok ? 'OK' : 'tidak tersedia'), false);
+    if (isMissingEndpoint(error)) tel = null;
+    else {
+      setStatus($('healthStatus'), String((error && error.message) || error), false);
       return;
     }
-    setStatus($('healthStatus'), String(error.message || error), false);
   }
+  data = data || {};
+
+  $('healthIncome').textContent = rupiah(data.income);
+  $('healthIncomeSub').textContent = fmt(data.approvedOrders) +
+    ' order disetujui · ' + fmt(data.pendingOrders) + ' menunggu verifikasi';
+  $('healthCost').textContent = fmt(data.credits) + ' kredit';
+
+  if (!tel) {
+    $('telConnection').textContent = 'MENYAMBUNG ULANG...';
+    $('telConnection').parentElement.classList.add('warn');
+    $('telViewers').textContent = '● 0 sedang menonton';
+    $('telKpis').innerHTML = Array(8).fill(0).map(() =>
+      '<div class="tel-card tel-skeleton"><div class="tel-label">&nbsp;</div>' +
+      '<div class="tel-value">&nbsp;</div><div class="tel-sub">&nbsp;</div></div>').join('');
+    $('telBars').innerHTML = '<div class="hint">Menunggu worker versi terbaru.</div>';
+    $('telFeed').innerHTML = '<div class="hint">Belum ada data.</div>';
+  } else {
+    $('telConnection').textContent = tel.status === 'live' ? 'LIVE' : 'MENYAMBUNG ULANG...';
+    $('telConnection').parentElement.classList.toggle('warn', tel.status !== 'live');
+    $('telViewers').textContent = '● ' + fmt(tel.viewers) + ' sedang menonton';
+    $('telUpdated').textContent = 'Diperbarui ' +
+      new Date(tel.updatedAt).toLocaleTimeString('id-ID', { hour12: false }) + ' WIB';
+
+    const items = [
+      ['Total requests', fmt(tel.total), 'BOT ' + fmt(tel.botRequests) +
+        ' · WEB ' + fmt(tel.webRequests), 'total', Number(tel.total) || 0, fmt],
+      ['Total tokens', telCompact(tel.totalTokens), 'semua waktu',
+        'tokens', Number(tel.totalTokens) || 0, telCompact],
+      ['Active users / bots', fmt(tel.accounts), fmt(tel.uniqueVisitors) + ' unik',
+        'accounts', Number(tel.accounts) || 0, fmt],
+      ['Auth success rate', (Number(tel.authSuccessRate) || 0).toFixed(1) + '%',
+        fmt(tel.total) + ' request', 'auth', Number(tel.authSuccessRate) || 0,
+        (v) => v.toFixed(1) + '%'],
+      ['Traffic / 60s', fmt(tel.traffic60), 'trafik saat ini', 'traffic',
+        Number(tel.traffic60) || 0, fmt],
+      ['System latency 5m', ((Number(tel.latencyAvgMs) || 0) / 1000).toFixed(2) + 's',
+        'p95 ' + ((Number(tel.latencyP95Ms) || 0) / 1000).toFixed(2) + 's',
+        'latency', Number(tel.latencyAvgMs) || 0,
+        (v) => (v / 1000).toFixed(2) + 's'],
+      ['Unique visitors', fmt(tel.uniqueVisitors),
+        fmt(tel.viewers) + ' sedang menonton', 'visitors',
+        Number(tel.uniqueVisitors) || 0, fmt],
+      ['Active AI models 5m', fmt(tel.modelsActive), 'model melayani request',
+        'models', Number(tel.modelsActive) || 0, fmt],
+    ];
+    $('telKpis').innerHTML = telKpiHtml(items);
+    items.forEach(([label, value, sub, key, numeric, formatter]) => {
+      telAnimate($('telKpis').querySelector('[data-kpi="' + key + '"]'),
+        key, numeric, (v) => formatter(v));
+    });
+    telRenderBars(tel.buckets);
+    telRenderFeed(tel.feed);
+  }
+
+  $('healthModels').querySelector('tbody').innerHTML =
+    (data.topModels || []).map((m) =>
+      '<tr><td>' + escapeHtml(m.name || m.modelId) + '</td>' +
+      '<td>' + fmt(m.requests) + '</td>' +
+      '<td>' + fmt(m.promptTokens) + '</td>' +
+      '<td>' + fmt(m.completionTokens) + '</td></tr>').join('') ||
+    '<tr><td colspan="4">Belum ada pemakaian model.</td></tr>';
+  $('healthProviders').querySelector('tbody').innerHTML =
+    (data.providers || []).map((p) =>
+      '<tr><td>' + escapeHtml(p.name || p.id) + '</td>' +
+      '<td>' + escapeHtml(p.pool || 'free') + '</td>' +
+      '<td>' + (p.enabled ? 'Aktif' : 'Nonaktif') + '</td>' +
+      '<td>' + Number(p.keyPoolSize || 0) + '</td></tr>').join('') ||
+    '<tr><td colspan="4">Belum ada provider.</td></tr>';
+  setStatus($('healthStatus'),
+    'Diperbarui ' + (data.today || new Date().toISOString().slice(0, 10)) +
+    ' · ' + fmt(data.requests) + ' request hari ini', true);
 }
 
 async function loadApiProviders() {

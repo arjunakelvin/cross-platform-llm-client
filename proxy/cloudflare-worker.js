@@ -6430,6 +6430,110 @@ async function handleFavicon(request, url) {
   return new Response('not found', { status: 404 });
 }
 
+// ── Telemetry admin (live request feed + 5m buckets) ───────────────────
+const TELEMETRY_KEY = 'telemetry_events';
+const TELEMETRY_MAX = 300;
+
+async function recordTelemetry(env, request, sample = {}) {
+  try {
+    const events = await getJson(env.PB_KV, TELEMETRY_KEY, []);
+    const bearer = String(request.headers.get('authorization') || '');
+    events.push({
+      at: Number(sample.at) || Date.now(),
+      accountId: String(sample.accountId || ''),
+      accountName: String(sample.accountName || ''),
+      model: String(sample.model || ''),
+      status: Number(sample.status) || 200,
+      durationMs: Math.max(0, Math.floor(Number(sample.durationMs) || 0)),
+      source: /^Bearer\s+pb_/i.test(bearer) ? 'BOT' : 'WEB',
+      mode: String(sample.mode || ''),
+      ok: sample.ok !== false,
+      promptTokens: Math.max(0, Number(sample.promptTokens) || 0),
+      completionTokens: Math.max(0, Number(sample.completionTokens) || 0),
+    });
+    await env.PB_KV.put(TELEMETRY_KEY,
+      JSON.stringify(events.slice(-TELEMETRY_MAX)));
+  } catch (_) {
+    // Telemetry tidak boleh menggagalkan request chat.
+  }
+}
+
+async function telemetrySnapshot(env) {
+  const [events, metrics, devices] = await Promise.all([
+    getJson(env.PB_KV, TELEMETRY_KEY, []),
+    getJson(env.PB_KV, 'metrics', null),
+    getJson(env.PB_KV, 'device_logs', []),
+  ]);
+  const list = Array.isArray(events) ? events : [];
+  const now = Date.now();
+  const fiveMin = 5 * 60 * 1000;
+  const recent = list.filter((e) => now - Number(e.at || 0) <= fiveMin);
+
+  // 60 bucket x 5 detik untuk grafik 5 menit terakhir.
+  const buckets = [];
+  for (let i = 59; i >= 0; i--) {
+    const end = now - i * 5000;
+    const start = end - 5000;
+    const rows = recent.filter((e) => Number(e.at || 0) > start &&
+      Number(e.at || 0) <= end);
+    buckets.push({
+      at: start,
+      success: rows.filter((r) => r.ok && Number(r.status) < 400).length,
+      failed: rows.filter((r) => !r.ok && Number(r.status) >= 500).length,
+      rejected: rows.filter((r) => Number(r.status) === 401 ||
+        Number(r.status) === 403).length,
+      cancelled: rows.filter((r) => Number(r.status) === 429 ||
+        Number(r.status) === 499).length,
+    });
+  }
+
+  const statuses = recent.map((e) => Number(e.status) || 0);
+  const okCount = statuses.filter((s) => s >= 200 && s < 400).length;
+  const latencies = recent.map((e) => Number(e.durationMs) || 0)
+    .sort((a, b) => a - b);
+  const p95 = latencies.length
+    ? latencies[Math.min(latencies.length - 1,
+        Math.floor(latencies.length * 0.95))] : 0;
+  const avg = latencies.length
+    ? latencies.reduce((a, b) => a + b, 0) / latencies.length : 0;
+  const traffic60 = list.filter((e) => now - Number(e.at || 0) <= 60000).length;
+  const models5m = [...new Set(recent.map((e) => String(e.model || ''))
+    .filter(Boolean))];
+  const visitors5m = new Set(recent.map((e) => String(e.accountId || ''))
+    .filter(Boolean)).size;
+  const viewers = (Array.isArray(devices) ? devices : []).filter((d) =>
+    now - Number(d.lastSeen || d.updatedAt || 0) <= 60000).length;
+
+  return {
+    status: 'live',
+    updatedAt: now,
+    viewers,
+    traffic60,
+    total: list.length,
+    totalTokens: list.reduce((n, e) => n +
+      Number(e.promptTokens || 0) + Number(e.completionTokens || 0), 0),
+    successRate: statuses.length ? (okCount / statuses.length) * 100 : 0,
+    authSuccessRate: statuses.length
+      ? (statuses.filter((s) => s !== 401 && s !== 403).length /
+          statuses.length) * 100 : 0,
+    latencyAvgMs: Math.round(avg),
+    latencyP95Ms: Math.round(p95),
+    modelsActive: models5m.length,
+    uniqueVisitors: visitors5m,
+    botRequests: list.filter((e) => e.source === 'BOT').length,
+    webRequests: list.filter((e) => e.source === 'WEB').length,
+    accounts: metrics ? Number(metrics.accountCount || 0) : 0,
+    buckets,
+    feed: list.slice(-20).reverse().map((e) => ({
+      at: Number(e.at) || 0,
+      source: e.source || 'WEB',
+      model: String(e.model || '—'),
+      status: Number(e.status) || 200,
+      durationMs: Number(e.durationMs) || 0,
+    })),
+  };
+}
+
 async function handleCorsProxy(request) {
   const url = new URL(request.url);
   const target = url.searchParams.get('url');
@@ -8147,6 +8251,17 @@ async function handleGateway(request, env, pathname) {
             stream: true,
             durationMs: Date.now() - startedAt,
           });
+          await recordTelemetry(env, request, {
+            accountId: account.id,
+            accountName: account.name || '',
+            model: modelConfig.name || modelId,
+            status: upstream.status || 200,
+            ok: !partial || contentChars > 0,
+            mode: requestMode,
+            promptTokens,
+            completionTokens,
+            durationMs: Date.now() - startedAt,
+          });
           // Header tidak bisa dikirim setelah stream mulai, jadi usage
           // dikirim sebagai satu event SSE terakhir supaya aplikasi bisa
           // langsung menurunkan saldo token/kredit di UI.
@@ -8298,6 +8413,17 @@ async function handleGateway(request, env, pathname) {
       rpmUsed: rpmInfo ? rpmInfo.used : undefined,
       rpmLimit: rpmInfo ? rpmInfo.limit : undefined,
       stream: false,
+      durationMs: Date.now() - startedAt,
+    });
+    await recordTelemetry(env, request, {
+      accountId: account.id,
+      accountName: account.name || '',
+      model: modelConfig.name || modelId,
+      status: upstream.status || 200,
+      ok: true,
+      mode: requestMode,
+      promptTokens,
+      completionTokens,
       durationMs: Date.now() - startedAt,
     });
 
@@ -8467,6 +8593,11 @@ async function handleServerModels(request, env, pathname) {
     return jsonResponse(request, 200, { ok: true, deleted: modelId });
   }
 
+  // GET /api/admin/telemetry — live KPI, 5m buckets, request feed.
+  if (pathname === '/api/admin/telemetry' && request.method === 'GET') {
+    return jsonResponse(request, 200, await telemetrySnapshot(env));
+  }
+
   // GET /api/admin/api-key-logs
   if (pathname === '/api/admin/api-key-logs' && request.method === 'GET') {
     const logs = await getJson(env.PB_KV, 'apikey_logs', []);
@@ -8542,7 +8673,8 @@ export default {
       if (pathname === '/api/admin/server-models' ||
           pathname.startsWith('/api/admin/server-models/') ||
           pathname === '/api/admin/api-key-logs' ||
-          pathname === '/api/admin/usage-logs') {
+          pathname === '/api/admin/usage-logs' ||
+          pathname === '/api/admin/telemetry') {
         return await handleServerModels(request, env, pathname);
       }
       // Provider API eksternal (base URL + API key), CRUD admin.
