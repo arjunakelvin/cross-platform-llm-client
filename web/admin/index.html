@@ -412,14 +412,14 @@ async with aiohttp.ClientSession() as session:<br>
       <label class="switch"><input type="checkbox" id="dbEmpathy">
         <span>Balas dengan empati sesuai perasaan user</span></label>
 
-      <h3 style="margin-top:18px">Channel yang memakai bot</h3>
-      <p class="hint">Req dimiliki per channel (dibeli di halaman Subscribe),
-        bukan per user. Channel bisa di-ban atau dihapus dari daftar.</p>
+      <h3 style="margin-top:18px">Server yang memakai bot</h3>
+      <p class="hint">Req dimiliki per server (dibeli di halaman Subscribe),
+        bukan per user/channel. Server bisa di-ban atau dihapus dari daftar.</p>
       <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px">
         <button id="refreshDbAccess">Refresh daftar</button>
       </div>
       <div class="table-scroll db-user-list"><table>
-        <thead><tr><th>Channel</th><th>ID</th><th>Server</th>
+        <thead><tr><th>Server</th><th>ID</th>
           <th>Sisa req</th><th>Pemakaian</th><th>Terakhir</th><th>Aksi</th></tr></thead>
         <tbody id="dbAccessRows"></tbody>
       </table></div>
@@ -1149,11 +1149,11 @@ async with aiohttp.ClientSession() as session:<br>
           <thead><tr>
             <th>#</th><th>Nama</th><th>Jenis</th>
             <th>Harga (Rp)</th><th>Tipe sale</th><th>Diskon %</th><th>Event sale</th><th>Sale sampai</th><th>Stok</th>
-            <th>Kredit ($)</th><th>Token bonus</th>
+            <th>Kredit ($)</th><th>Token bonus</th><th>Req Discord</th>
             <th>Tier</th><th>RPM</th><th>Durasi (hari)</th><th>Deskripsi</th><th>Aktif</th><th></th>
           </tr></thead>
           <tbody id="planRows">
-            <tr><td colspan="17" style="color:var(--muted)">Memuat paket…</td></tr>
+            <tr><td colspan="18" style="color:var(--muted)">Memuat paket…</td></tr>
           </tbody>
         </table>
       </div>

@@ -133,6 +133,46 @@ test('admin bisa ban & hapus user/channel bot', async () => {
   assert.equal((await removed.json()).channels['456'], undefined);
 });
 
+test('admin ban server & GET menampilkan sisa req per server', async () => {
+  const { store, env } = makeEnv();
+  store.set('bot_access', JSON.stringify({
+    users: {}, channels: {},
+    guilds: { g7: { count: 3, lastSeen: Date.now(), banned: false } },
+  }));
+  store.set('discord_reqs:g7', '12');
+  const original = globalThis.fetch;
+  globalThis.fetch = async (url) => {
+    if (String(url).includes('/guilds/g7')) {
+      return new Response(JSON.stringify({ id: 'g7', name: 'Server Uji' }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } });
+    }
+    return new Response('{}', { status: 200 });
+  };
+  try {
+    const ban = await worker.fetch(new Request(
+      `${ORIGIN}/api/admin/bot-access`, {
+        method: 'POST',
+        headers: {
+          'X-Admin-Key': ADMIN_KEY, 'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ type: 'guild', id: 'g7', banned: true }),
+      }), env);
+    assert.equal(ban.status, 200);
+    assert.equal((await ban.json()).guilds.g7.banned, true);
+
+    const got = await worker.fetch(new Request(
+      `${ORIGIN}/api/admin/bot-access`,
+      { headers: { 'X-Admin-Key': ADMIN_KEY } }), env);
+    assert.equal(got.status, 200);
+    const body = await got.json();
+    assert.equal(body.guilds[0].name, 'Server Uji');
+    assert.equal(body.guilds[0].remaining, 12);
+    assert.equal(body.guilds[0].banned, true);
+  } finally {
+    globalThis.fetch = original;
+  }
+});
+
 test('bot memakai aturan identitas & persona saat menjawab', async () => {
   const { store, env } = makeEnv();
   store.set('account:u1', JSON.stringify({
@@ -189,7 +229,7 @@ test('cron membalas mention tanpa VPS & payload tidak kosong', async () => {
     tokenBalance: 1000, tokenUsed: 0, creditBalance: 1, creditUsed: 0,
   }));
   store.set('link:u1', 'u1');
-  store.set('discord_reqs:c1', '10');
+  store.set('discord_reqs:g1', '10');
   store.set('config', JSON.stringify({
     discordBot: {
       enabled: true, chat: true, verificationRequired: false,
@@ -321,6 +361,24 @@ test('cron mengirim attachment gambar ke model', async () => {
   }
 });
 
+test('admin bisa menambah req server secara manual', async () => {
+  const { store, env } = makeEnv();
+  store.set('discord_reqs:guild-7', '5');
+  const res = await worker.fetch(new Request(
+    `${ORIGIN}/api/admin/bot-access`, {
+      method: 'POST',
+      headers: {
+        'X-Admin-Key': ADMIN_KEY, 'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ type: 'guild', id: 'guild-7', addReq: 25 }),
+    }), env);
+  assert.equal(res.status, 200);
+  const body = await res.json();
+  assert.equal(body.added, 25);
+  assert.equal(body.balance, 30);
+  assert.equal(Number(store.get('discord_reqs:guild-7')), 30);
+});
+
 test('ban user mengirim pesan ke Discord', async () => {
   const { store, env } = makeEnv();
   store.set('bot_access', JSON.stringify({
@@ -384,7 +442,7 @@ test('kuota channel habis ditolak tanpa memanggil model', async () => {
     },
   }));
   // Channel sudah habis kuota — req bukan milik user.
-  store.set('discord_reqs:c', '0');
+  store.set('discord_reqs:g', '0');
   let modelCalled = false;
   const original = globalThis.fetch;
   globalThis.fetch = async (url) => {
@@ -407,7 +465,7 @@ test('kuota channel habis ditolak tanpa memanggil model', async () => {
       }), env, { waitUntil() {} });
     assert.equal(res.status, 200);
     const body = await res.json();
-    assert.match(body.reply, /channel ini sudah habis/);
+    assert.match(body.reply, /server ini sudah habis/);
     assert.equal(modelCalled, false, 'model tidak dipanggil saat kuota habis');
   } finally {
     globalThis.fetch = original;

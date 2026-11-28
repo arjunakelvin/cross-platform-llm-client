@@ -236,7 +236,7 @@ class _PlansViewState extends State<PlansView> {
         'Berlaku ${plan.durationDays > 0 ? plan.durationDays : 30} hari',
       if (plan.rpm > 0) '${plan.rpm} RPM per model',
       if (plan.reqQuota > 0)
-        '${plan.reqQuota} request Discord per channel',
+        '${plan.reqQuota} request Discord per server',
       if (plan.isLimitedSale) 'Maks 2x per user',
       if (plan.isSpecialItem) 'Harga spesial',
       if (stockLeft != null) 'Stok terbatas $stockLeft',
@@ -271,32 +271,6 @@ class _PlansViewState extends State<PlansView> {
                   : null,
             ),
           ),
-          // Pita miring di pojok kanan atas untuk VIP / PRO.
-          if (plan.tier == 'vip' || plan.tier == 'pro')
-            Positioned(
-              top: 16,
-              right: -34,
-              child: Transform.rotate(
-                angle: 0.78,
-                child: Container(
-                  width: 130,
-                  padding: const EdgeInsets.symmetric(vertical: 5),
-                  color: plan.tier == 'pro'
-                      ? const Color(0xFFB388FF)
-                      : const Color(0xFF38BDF8),
-                  child: Text(
-                    plan.tier.toUpperCase(),
-                    textAlign: TextAlign.center,
-                    style: GoogleFonts.inter(
-                      fontSize: 10,
-                      fontWeight: FontWeight.w900,
-                      letterSpacing: 1.4,
-                      color: const Color(0xFF0B0E14),
-                    ),
-                  ),
-                ),
-              ),
-            ),
           if (special)
             Positioned.fill(
               child: ClipRRect(
@@ -326,6 +300,9 @@ class _PlansViewState extends State<PlansView> {
                 child: Text(plan.name,
                     style: t.body.copyWith(fontWeight: FontWeight.w600)),
               ),
+              // Badge Discord tidak boleh tertimpa badge Limited/Sale.
+              if (plan.isDiscord)
+                AppTag('DISCORD', color: t.accent, icon: Icons.groups_rounded),
               _priceBlock(plan, t),
             ]),
             if (plan.description.isNotEmpty) ...[
@@ -415,6 +392,33 @@ class _PlansViewState extends State<PlansView> {
         ),
         );
         }),
+        // Pita miring VIP / PRO — digambar PALING ATAS supaya tidak tertimpa
+        // header Limited Sale / Spesial Item.
+        if (plan.tier == 'vip' || plan.tier == 'pro')
+          Positioned(
+            top: 6,
+            right: -38,
+            child: Transform.rotate(
+              angle: 0.78,
+              child: Container(
+                width: 130,
+                padding: const EdgeInsets.symmetric(vertical: 5),
+                color: plan.tier == 'pro'
+                    ? const Color(0xFFB388FF)
+                    : const Color(0xFF38BDF8),
+                child: Text(
+                  plan.tier.toUpperCase(),
+                  textAlign: TextAlign.center,
+                  style: GoogleFonts.inter(
+                    fontSize: 10,
+                    fontWeight: FontWeight.w900,
+                    letterSpacing: 1.4,
+                    color: const Color(0xFF0B0E14),
+                  ),
+                ),
+              ),
+            ),
+          ),
       if (soldOut)
             Positioned.fill(
               child: AbsorbPointer(
@@ -540,7 +544,13 @@ class _PlansViewState extends State<PlansView> {
               ]
             : null,
       ),
-      padding: const EdgeInsets.fromLTRB(10, 6, 10, 6),
+      // Beri ruang di kanan untuk pita VIP/PRO agar tidak menutup teks.
+      padding: EdgeInsets.fromLTRB(
+        10,
+        6,
+        (plan.tier == 'vip' || plan.tier == 'pro') ? 60 : 10,
+        6,
+      ),
       child: Row(children: [
         Icon(special ? Icons.auto_awesome_rounded : Icons.local_offer_rounded,
             size: 15, color: foreground),
@@ -768,7 +778,7 @@ class _PlansViewState extends State<PlansView> {
     final result = await showAppSheet<Map<String, String>>(
       context,
       title: 'Target bot Discord',
-      subtitle: 'Request masuk ke channel ini, bukan ke akun user.',
+      subtitle: 'Request masuk ke server ini, bukan ke user/channel.',
       builder: (ctx) => Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -829,7 +839,7 @@ class _PlansViewState extends State<PlansView> {
     );
     if (method == null || !mounted) return;
 
-    // Paket Discord: target channel diisi otomatis dari ACC, user bisa ubah.
+    // Paket Discord: target server diisi otomatis dari ACC, user bisa ubah.
     String? channelId;
     String? guildId;
     String? discordId;
@@ -839,6 +849,11 @@ class _PlansViewState extends State<PlansView> {
       channelId = target['channel'];
       guildId = target['guild'];
       discordId = target['discord'];
+      if (guildId == null || guildId.trim().isEmpty) {
+        showToast('ID server wajib',
+            'Isi ID server Discord tujuan request.', tone: ToastTone.warning);
+        return;
+      }
       if (channelId == null || channelId.trim().isEmpty) {
         showToast('ID channel wajib',
             'Isi ID channel Discord tujuan request.', tone: ToastTone.warning);

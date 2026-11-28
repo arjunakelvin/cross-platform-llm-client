@@ -155,7 +155,7 @@ const DEFAULT_PLANS = [
     active: true, sort: 5 },
   { id: 'discord-req', kind: 'discord', name: 'Discord Requests', priceIdr: 25000,
     reqQuota: 200, credits: 0, tokenBonus: 0, tier: 'none', dailyReqLimit: 0,
-    description: '200 request bot Discord untuk 1 channel (bukan user)',
+    description: '200 request bot Discord untuk 1 server (bukan user/channel)',
     active: true, sort: 6 },
 ];
 
@@ -4681,19 +4681,19 @@ async function handleAdmin(request, env, pathname) {
       if (!existing) {
         return jsonResponse(request, 404, { error: 'Akun tidak ditemukan.' });
       }
-      // Paket Discord: request masuk ke saldo CHANNEL, bukan akun user.
+      // Paket Discord: request masuk ke saldo SERVER (guild), bukan user/channel.
       if (String(grants.kind || '') === 'discord') {
-        const channelId = String(grants.discordChannelId || '').trim();
-        if (!channelId) {
+        const guildId = String(grants.discordGuildId || '').trim();
+        if (!guildId) {
           return jsonResponse(request, 400, {
-            error: 'Pesanan Discord tidak punya ID channel.',
+            error: 'Pesanan Discord tidak punya ID server.',
           });
         }
-        const keyChannel = `discord_reqs:${channelId}`;
+        const keyGuild = `discord_reqs:${guildId}`;
         const balance = Math.max(0,
-          Math.floor(Number(await env.PB_KV.get(keyChannel)) || 0));
+          Math.floor(Number(await env.PB_KV.get(keyGuild)) || 0));
         const quota = Math.max(0, Math.floor(Number(grants.reqQuota) || 0));
-        await env.PB_KV.put(keyChannel, String(balance + quota));
+        await env.PB_KV.put(keyGuild, String(balance + quota));
         orders[idx].status = 'paid';
         orders[idx].approvedAt = Date.now();
         orders[idx].updatedAt = Date.now();
@@ -4701,7 +4701,7 @@ async function handleAdmin(request, env, pathname) {
         return jsonResponse(request, 200, {
           ok: true,
           order: { id: orders[idx].id, status: orders[idx].status },
-          discord: { channelId, granted: quota, balance: balance + quota },
+          discord: { guildId, granted: quota, balance: balance + quota },
         });
       }
       const credits = Math.max(0, Number(grants.credits) || 0);
@@ -5668,6 +5668,8 @@ async function botAccessRead(env) {
     users: (data && data.users && typeof data.users === 'object') ? data.users : {},
     channels: (data && data.channels && typeof data.channels === 'object')
       ? data.channels : {},
+    guilds: (data && data.guilds && typeof data.guilds === 'object')
+      ? data.guilds : {},
   };
 }
 
@@ -5690,11 +5692,19 @@ async function botAccessTouch(env, discordId, guildId, channelId) {
     c.guildId = String(guildId || c.guildId || '');
     data.channels[channelId] = c;
   }
+  if (guildId) {
+    const g = data.guilds[guildId] ||
+      { count: 0, lastSeen: 0, banned: false };
+    g.count = (Number(g.count) || 0) + 1;
+    g.lastSeen = now;
+    data.guilds[guildId] = g;
+  }
   // Batasi supaya KV tidak membengkak.
   const trim = (obj) => Object.fromEntries(Object.entries(obj)
     .sort((a, b) => (b[1].lastSeen || 0) - (a[1].lastSeen || 0)).slice(0, 300));
   data.users = trim(data.users);
   data.channels = trim(data.channels);
+  data.guilds = trim(data.guilds);
   await env.PB_KV.put(BOT_ACCESS_KEY, JSON.stringify(data));
 }
 
@@ -5711,6 +5721,9 @@ async function botGuard(env, bot, ids) {
   if (access.users[discordId] && access.users[discordId].banned) {
     return 'Akses bot untuk akun ini diblokir admin.';
   }
+  if (guild && access.guilds[guild] && access.guilds[guild].banned) {
+    return 'Bot tidak diizinkan di server ini.';
+  }
   if (access.channels[channel] && access.channels[channel].banned) {
     return 'Bot tidak diizinkan di channel ini.';
   }
@@ -5720,15 +5733,15 @@ async function botGuard(env, bot, ids) {
       !bot.allowedChannelIds.includes(channel)) return '';
   if ((bot.allowedUserIds || []).length &&
       !bot.allowedUserIds.includes(discordId)) return '';
-  // Req dimiliki CHANNEL (hasil pembelian di web), bukan user.
-  const reqKey = `discord_reqs:${channel}`;
+  // Req dimiliki SERVER (guild, hasil pembelian di web), bukan user/channel.
+  const reqKey = `discord_reqs:${guild || channel}`;
   const rawBalance = await env.PB_KV.get(reqKey);
-  // Channel baru mendapat jatah awal 20 request sebelum membeli paket.
+  // Server baru mendapat jatah awal 20 request sebelum membeli paket.
   const balance = rawBalance === null ? 20
     : Math.max(0, Math.floor(Number(rawBalance) || 0));
   if (balance <= 0) {
     // Ditolak SEBELUM model dipanggil — token tidak berkurang.
-    return 'Request untuk channel ini sudah habis. Beli paket Discord ' +
+    return 'Request untuk server ini sudah habis. Beli paket Discord ' +
       'di halaman Subscribe web, lalu tag bot lagi.';
   }
   await env.PB_KV.put(reqKey, String(balance - 1));
@@ -5885,50 +5898,46 @@ async function handleBotAccessAdmin(request, env) {
   if (request.method === 'GET') {
     const config = await getConfig(env);
     const bot = effectiveDiscordBot(config, env);
-    const period = Math.max(60,
-      Math.floor(Number(bot.rpmPeriodSeconds) || 86400));
-    const bucket = Math.floor(Date.now() / (period * 1000));
-    // Info channel Discord di-cache 1 jam.
-    const channelInfo = async (channelId) => {
-      const cacheKey = `bot_channel_info:${channelId}`;
+    // Info server Discord di-cache 1 jam.
+    const guildInfo = async (guildId) => {
+      const cacheKey = `bot_guild_info:${guildId}`;
       const cached = await getJson(env.PB_KV, cacheKey, null);
       if (cached && Number(cached.cachedAt || 0) > Date.now() - 3600000) {
         return cached;
       }
-      const info = await discordRest('/channels/' + encodeURIComponent(channelId),
+      const info = await discordRest('/guilds/' + encodeURIComponent(guildId),
         String(bot.botToken || ''));
       if (!info || !info.id) return cached || null;
-      const result = {
-        name: String(info.name || channelId),
-        guildId: String(info.guild_id || ''),
-        cachedAt: Date.now(),
-      };
+      const icon = info.icon
+        ? `https://cdn.discordapp.com/icons/${info.id}/${info.icon}.png?size=64`
+        : '';
+      const result = { name: String(info.name || guildId), icon, cachedAt: Date.now() };
       await env.PB_KV.put(cacheKey, JSON.stringify(result),
         { expirationTtl: 3600 });
       return result;
     };
-    const channels = [];
-    const entries = Object.entries(data.channels).slice(0, 100);
+    const guilds = [];
+    const entries = Object.entries(data.guilds).slice(0, 100);
     const infos = await Promise.all(entries.map(async ([id]) =>
-      ({ id, info: await channelInfo(id) })));
+      ({ id, info: await guildInfo(id) })));
     const infoById = Object.fromEntries(infos.map((x) => [x.id, x.info]));
     for (const [id, value] of entries) {
       const info = infoById[id] || {};
       const rawBalance = await env.PB_KV.get(`discord_reqs:${id}`);
       const balance = rawBalance === null ? 20
         : Math.max(0, Math.floor(Number(rawBalance) || 0));
-      channels.push({
+      guilds.push({
         id,
         name: info.name || String((value && value.name) || id),
-        guildId: info.guildId || String((value && value.guildId) || ''),
+        icon: info.icon || '',
         count: Number(value && value.count) || 0,
         lastSeen: Number(value && value.lastSeen) || 0,
         banned: !!(value && value.banned),
         remaining: balance,
       });
     }
-    channels.sort((a, b) => b.lastSeen - a.lastSeen);
-    return jsonResponse(request, 200, { channels, users: data.users });
+    guilds.sort((a, b) => b.lastSeen - a.lastSeen);
+    return jsonResponse(request, 200, { guilds, channels: data.channels, users: data.users });
   }
   let body;
   try {
@@ -5936,9 +5945,22 @@ async function handleBotAccessAdmin(request, env) {
   } catch (_) {
     return jsonResponse(request, 400, { error: 'Invalid JSON body.' });
   }
-  const type = String((body && body.type) || '') === 'channel' ? 'channels' : 'users';
+  const rawType = String((body && body.type) || '');
+  const type = rawType === 'channel' ? 'channels'
+    : (rawType === 'guild' ? 'guilds' : 'users');
   const id = String((body && body.id) || '').trim();
   if (!id) return jsonResponse(request, 400, { error: 'id wajib.' });
+  if (body.addReq !== undefined && type === 'guilds') {
+    // Admin bisa menambah req server secara manual (tanpa pembayaran).
+    const extra = Math.max(1, Math.min(1000000,
+      Math.floor(Number(body.addReq) || 0)));
+    const key = `discord_reqs:${id}`;
+    const current = Math.max(0, Math.floor(Number(await env.PB_KV.get(key)) || 0));
+    await env.PB_KV.put(key, String(current + extra));
+    return jsonResponse(request, 200, {
+      ok: true, id, added: extra, balance: current + extra,
+    });
+  }
   if (body.remove === true) {
     delete data[type][id];
   } else if (data[type][id]) {
@@ -7923,10 +7945,10 @@ async function handleGateway(request, env, pathname) {
       account.discordGuildId || '').trim().slice(0, 120);
     const discordUserId = String((body && body.discordId) ||
       account.discordId || '').trim().slice(0, 120);
-    if (plan.kind === 'discord' && !discordChannelId) {
+    if (plan.kind === 'discord' && !discordGuildId) {
       return jsonResponse(request, 400, {
-        error: 'ID channel Discord belum terisi. Buka Discord, tag bot di ' +
-          'channel tujuan, lalu buka halaman Subscribe lagi.',
+        error: 'ID server Discord belum terisi. Buka Discord, tag bot di ' +
+          'server tujuan, lalu buka halaman Subscribe lagi.',
       });
     }
     // Membership: user tidak bisa membeli plan yang sudah dimiliki sampai
