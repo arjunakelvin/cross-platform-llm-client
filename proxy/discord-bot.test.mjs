@@ -361,6 +361,66 @@ test('cron mengirim attachment gambar ke model', async () => {
   }
 });
 
+test('cron mendaftarkan server tempat bot dipasang walau belum ditag', async () => {
+  const { store, env } = makeEnv();
+  store.set('config', JSON.stringify({
+    discordBot: { enabled: true, chat: true, botToken: 'bot-secret' },
+  }));
+  const original = globalThis.fetch;
+  globalThis.fetch = async (url) => {
+    const u = String(url);
+    if (u.endsWith('/users/@me')) return jsonResponseLike({ id: 'bot1' });
+    if (u.includes('/users/@me/guilds')) {
+      return jsonResponseLike([{ id: 'g9', name: 'Server Baru' }]);
+    }
+    if (u.includes('/guilds/g9/channels')) return jsonResponseLike([]);
+    if (u.includes('/channels/')) return jsonResponseLike([]);
+    return new Response('{}', { status: 200 });
+  };
+  try {
+    const pending = [];
+    await worker.scheduled({}, env, { waitUntil(p) { pending.push(p); } });
+    await Promise.all(pending);
+    const got = await worker.fetch(new Request(
+      `${ORIGIN}/api/admin/discord-servers`,
+      { headers: { 'X-Admin-Key': ADMIN_KEY } }), env);
+    const body = await got.json();
+    assert.ok(body.servers.some((s) =>
+      s.id === 'g9' && s.name === 'Server Baru'),
+      'server muncul walau belum ada mention');
+  } finally {
+    globalThis.fetch = original;
+  }
+});
+
+test('admin sync daftar server dari Discord', async () => {
+  const { store, env } = makeEnv();
+  store.set('config', JSON.stringify({
+    discordBot: { enabled: true, botToken: 'bot-secret' },
+  }));
+  const original = globalThis.fetch;
+  globalThis.fetch = async (url) => {
+    if (String(url).includes('/users/@me/guilds')) {
+      return jsonResponseLike([{ id: 'g10', name: 'Server Sync' }]);
+    }
+    return new Response('{}', { status: 200 });
+  };
+  try {
+    const res = await worker.fetch(new Request(
+      `${ORIGIN}/api/admin/discord-servers/sync`, {
+        method: 'POST', headers: { 'X-Admin-Key': ADMIN_KEY },
+      }), env);
+    assert.equal(res.status, 200);
+    assert.equal((await res.json()).synced, 1);
+    const got = await worker.fetch(new Request(
+      `${ORIGIN}/api/admin/discord-servers`,
+      { headers: { 'X-Admin-Key': ADMIN_KEY } }), env);
+    assert.ok((await got.json()).servers.some((s) => s.id === 'g10'));
+  } finally {
+    globalThis.fetch = original;
+  }
+});
+
 test('admin mendaftarkan server Discord + nominal req manual', async () => {
   const { store, env } = makeEnv();
   const add = await worker.fetch(new Request(

@@ -281,7 +281,25 @@ async function loadDbAccess() {
   }
 }
 
-$('refreshDbAccess').addEventListener('click', loadDbAccess);
+/// Tarik daftar server dari Discord (tempat bot dipasang) ke dashboard.
+async function syncBotServers() {
+  try {
+    const r = await api('POST', '/api/admin/discord-servers/sync', {});
+    return Number(r.synced || 0);
+  } catch (e) {
+    setStatus($('dbStatus'),
+      'Sync server gagal: ' + String((e && e.message) || e), false);
+    return 0;
+  }
+}
+
+$('refreshDbAccess').addEventListener('click', async () => {
+  const n = await syncBotServers();
+  await loadDbAccess();
+  setStatus($('dbStatus'),
+    n ? n + ' server tersinkron dari Discord.' : 'Daftar server diperbarui.',
+    true);
+});
 $('dbAccessRows').addEventListener('click', async (ev) => {
   const addBtn = ev.target.closest('[data-db-add-req-btn]');
   if (addBtn) {
@@ -400,7 +418,8 @@ async function loadDiscordBotConfig() {
   set('dbPersona', bot.persona);
   $('dbEmpathy').checked = bot.empathy !== false;
   startBotUserPolling();
-  loadDbAccess();
+  await syncBotServers();
+  await loadDbAccess();
 
   const options = await dbModelOptions();
   const allowed = Array.isArray(bot.allowedModels) ? bot.allowedModels : [];

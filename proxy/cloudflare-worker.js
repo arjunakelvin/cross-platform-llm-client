@@ -5793,6 +5793,23 @@ async function registerDiscordServer(env, guildId, patch) {
   return registry[id];
 }
 
+/// Daftarkan semua server tempat bot berada ke registry admin. Dipanggil cron
+/// tiap menit supaya server muncul walau belum ada yang menag bot-nya.
+async function registerBotGuilds(env, bot, guilds) {
+  let count = 0;
+  for (const guild of guilds || []) {
+    const id = String((guild && guild.id) || '');
+    if (!id) continue;
+    if ((bot.allowedGuildIds || []).length &&
+        !bot.allowedGuildIds.includes(id)) continue;
+    await registerDiscordServer(env, id, {
+      name: String((guild && guild.name) || id),
+    });
+    count++;
+  }
+  return count;
+}
+
 async function botAccessRead(env) {
   const data = await getJson(pbStore(env), BOT_ACCESS_KEY, null);
   const guilds = (data && data.guilds && typeof data.guilds === 'object')
@@ -6035,6 +6052,25 @@ async function discordUserInfo(env, bot, discordId) {
 /// Server Discord yang terdaftar di dashboard admin. Dipakai pengguna saat
 /// membeli paket Discord (dibaca dari sini, bukan dari ID mentahan).
 async function handleDiscordServersAdmin(request, env) {
+  // Sync manual: ambil semua server tempat bot berada langsung dari Discord.
+  const path = new URL(request.url).pathname;
+  if (path === '/api/admin/discord-servers/sync' && request.method === 'POST') {
+    const bot = effectiveDiscordBot(await getConfig(env), env);
+    const token = String(bot.botToken || '').trim();
+    if (!bot.enabled || !token) {
+      return jsonResponse(request, 400, {
+        error: 'Bot belum aktif / Bot Token belum diisi.',
+      });
+    }
+    const guilds = await discordRest('/users/@me/guilds', token);
+    if (!Array.isArray(guilds)) {
+      return jsonResponse(request, 502, {
+        error: 'Gagal mengambil server dari Discord. Cek Bot Token.',
+      });
+    }
+    const synced = await registerBotGuilds(env, bot, guilds);
+    return jsonResponse(request, 200, { ok: true, synced });
+  }
   const registry = await getDiscordServerRegistry(env);
   if (request.method === 'GET') {
     const access = await botAccessRead(env);
@@ -9548,7 +9584,8 @@ async function handleServerModels(request, env, pathname) {
   }
 
   // GET/POST /api/admin/discord-servers — server terdaftar + nominal req.
-  if (pathname === '/api/admin/discord-servers') {
+  if (pathname === '/api/admin/discord-servers' ||
+      pathname === '/api/admin/discord-servers/sync') {
     return await handleDiscordServersAdmin(request, env);
   }
 
@@ -9844,6 +9881,9 @@ async function pollDiscordMentions(env) {
   let channels = (bot.allowedChannelIds || []).slice(0, 50);
   if (!channels.length) {
     const guilds = await discordRest('/users/@me/guilds', token) || [];
+    // Server tempat bot dipasang langsung terdaftar di dashboard admin,
+    // walaupun belum ada yang menag/balas bot.
+    await registerBotGuilds(env, bot, guilds);
     for (const guild of guilds) {
       if ((bot.allowedGuildIds || []).length &&
           !bot.allowedGuildIds.includes(String(guild.id))) continue;
@@ -9978,6 +10018,7 @@ export default {
           pathname === '/api/admin/telemetry' ||
           pathname === '/api/admin/bot-access' ||
           pathname === '/api/admin/discord-servers' ||
+          pathname.startsWith('/api/admin/discord-servers/') ||
           pathname === '/api/admin/migrate-store') {
         return await handleServerModels(request, env, pathname);
       }
