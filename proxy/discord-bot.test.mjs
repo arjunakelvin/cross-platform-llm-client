@@ -50,16 +50,21 @@ async function interaction(env, body, keys, sign = true) {
   }), env, { waitUntil() {} });
 }
 
-test('GET endpoint interaksi menampilkan panduan (bukan error API key)', async () => {
+test('callback ACC Discord langsung redirect ke home', async () => {
   const { env } = makeEnv();
   const res = await worker.fetch(new Request(
     `${ORIGIN}/api/bot/interactions?code=abc&iss=https%3A%2F%2Fdiscord.com`,
   ), env);
-  assert.equal(res.status, 200);
-  const body = await res.json();
+  assert.equal(res.status, 302);
+  assert.equal(res.headers.get('location'), '/');
+
+  const plain = await worker.fetch(new Request(
+    `${ORIGIN}/api/bot/interactions`,
+  ), env);
+  assert.equal(plain.status, 200);
+  const body = await plain.json();
   assert.equal(body.ok, true);
   assert.match(body.note, /tanda tangan/);
-  assert.match(body.setup, /callback OAuth/);
 });
 
 test('PING diterima hanya dengan tanda tangan valid', async () => {
@@ -192,6 +197,7 @@ test('cron membalas mention tanpa VPS & payload tidak kosong', async () => {
     },
   }));
   const posts = [];
+  const edits = [];
   const calls = [];
   const original = globalThis.fetch;
   globalThis.fetch = async (url, init = {}) => {
@@ -204,7 +210,12 @@ test('cron membalas mention tanpa VPS & payload tidak kosong', async () => {
     if (u.includes('/guilds/g1/channels')) {
       return jsonResponseLike([{ id: 'c1', type: 0 }]);
     }
-    if (u.includes('/channels/c1/messages') && init.method !== 'POST') {
+    if (u.includes('/channels/c1/messages/') && init.method === 'PATCH') {
+      edits.push(JSON.parse(init.body));
+      return new Response('{}', { status: 200 });
+    }
+    if (u.includes('/channels/c1/messages') &&
+        (!init.method || init.method === 'GET')) {
       return jsonResponseLike([{
         id: 'm1', author: { id: 'u1', bot: false },
         mentions: [{ id: 'bot1' }], content: '<@bot1> halo bot',
@@ -219,7 +230,9 @@ test('cron membalas mention tanpa VPS & payload tidak kosong', async () => {
     }
     if (u.includes('/channels/c1/messages') && init.method === 'POST') {
       posts.push(JSON.parse(init.body));
-      return new Response('{}', { status: 200 });
+      return new Response(JSON.stringify({ id: 'pending1' }), {
+        status: 200, headers: { 'Content-Type': 'application/json' },
+      });
     }
     return new Response('{}', { status: 200 });
   };
@@ -229,9 +242,10 @@ test('cron membalas mention tanpa VPS & payload tidak kosong', async () => {
     await Promise.all(pending);
     assert.ok(calls.some((c) => c.includes('/channels/c1/typing')),
       'indikator mengetik dikirim sebelum jawaban');
-    assert.equal(posts.length, 1);
-    assert.equal(posts[0].content, 'Halo user!');
-    assert.ok(posts[0].content.length > 0);
+    assert.ok(posts.length >= 1);
+    assert.match(posts[0].content, /estimasi ~\d+ detik/);
+    assert.equal(edits.length, 1);
+    assert.equal(edits[0].content, 'Halo user!');
   } finally {
     globalThis.fetch = original;
   }

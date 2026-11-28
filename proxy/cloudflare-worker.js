@@ -5909,6 +5909,14 @@ async function handleBotAccessAdmin(request, env) {
 async function handleDiscordSetup(request, env) {
   const url = new URL(request.url);
   const isOAuthCallback = Boolean(url.searchParams.get('code'));
+  // Setelah bot di-ACC/ditambahkan Discord langsung kembali ke home —
+  // detail endpoint tidak perlu ditampilkan lagi.
+  if (isOAuthCallback) {
+    return new Response(null, {
+      status: 302,
+      headers: { Location: '/' },
+    });
+  }
   return jsonResponse(request, 200, {
     ok: true,
     endpoint: 'Discord Interactions Endpoint',
@@ -9347,10 +9355,17 @@ async function discordPostMessage(channelId, token, text, image) {
           signal: AbortSignal.timeout(15000),
         },
       );
-      if (res.ok) return;
+      if (res.ok) {
+        try {
+          return String((await res.json()).id || '');
+        } catch (_) {
+          return '';
+        }
+      }
     } catch (_) {}
   }
-  await fetch(`https://discord.com/api/v10/channels/${channelId}/messages`, {
+  const res = await fetch(
+    `https://discord.com/api/v10/channels/${channelId}/messages`, {
     method: 'POST',
     headers: {
       Authorization: `Bot ${token}`,
@@ -9359,6 +9374,35 @@ async function discordPostMessage(channelId, token, text, image) {
     body: JSON.stringify({ content }),
     signal: AbortSignal.timeout(10000),
   });
+  try {
+    return String((await res.json()).id || '');
+  } catch (_) {
+    return '';
+  }
+}
+
+/// Edit pesan estimasi menjadi jawaban akhir (same message, bukan spam).
+async function discordEditMessage(channelId, messageId, token, text) {
+  if (!messageId) {
+    await discordPostMessage(channelId, token, text, '');
+    return;
+  }
+  const content = (String(text || '').trim() ||
+    'Maaf, belum ada jawaban — coba ulangi.').slice(0, 1900);
+  try {
+    await fetch(
+      `https://discord.com/api/v10/channels/${channelId}/messages/${messageId}`,
+      {
+        method: 'PATCH',
+        headers: {
+          Authorization: `Bot ${token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ content }),
+        signal: AbortSignal.timeout(10000),
+      },
+    );
+  } catch (_) {}
 }
 
 async function pollDiscordMentions(env) {
@@ -9433,14 +9477,22 @@ async function pollDiscordMentions(env) {
           'Admin belum memilih model untuk bot.', '');
         continue;
       }
+      // Kirim estimasi dulu supaya user tahu permintaan sedang diproses.
+      const estimate = Math.max(3, Math.min(25,
+        Math.ceil(content.length / 50) + 4));
+      const pendingId = await discordPostMessage(channelId, token,
+        `⏳ Memproses… estimasi ~${estimate} detik.`, '');
       try {
         await discordTyping(channelId, token);
         const out = await botCallModel(
           fakeRequest, env, bot, String(msg.author.id || ''), content, model);
-        await discordPostMessage(channelId, token, out.text, out.image);
+        await discordEditMessage(channelId, pendingId, token, out.text);
+        if (out.image) {
+          await discordPostMessage(channelId, token, 'Berikut gambar:', out.image);
+        }
       } catch (error) {
-        await discordPostMessage(channelId, token,
-          'Gagal menjawab: ' + String(error && error.message || error), '');
+        await discordEditMessage(channelId, pendingId, token,
+          'Gagal menjawab: ' + String(error && error.message || error));
       }
     }
   }
