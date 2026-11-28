@@ -572,3 +572,5 @@
   .tel-skeleton { background:linear-gradient(90deg,#0F1219,#1E2433,#0F1219);
     background-size:200% 100%; animation:telShimmer 1.4s linear infinite; }
   @keyframes telShimmer { to{background-position:-200% 0} }
+  .db-user-list { max-height:260px; overflow-y:auto; }
+  .db-user-list img { background:#0d1117; }

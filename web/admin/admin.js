@@ -247,35 +247,33 @@ async function loadDbAccess() {
   if (!box) return;
   try {
     const data = await api('GET', '/api/admin/bot-access');
-    const rows = [];
-    for (const [id, v] of Object.entries(data.users || {})) {
-      rows.push({ type: 'user', id, ...v });
-    }
-    for (const [id, v] of Object.entries(data.channels || {})) {
-      rows.push({ type: 'channel', id, ...v });
-    }
-    rows.sort((a, b) => (b.lastSeen || 0) - (a.lastSeen || 0));
-    box.innerHTML = rows.map((r) => {
-      const t = r.type === 'channel' ? 'channel' : 'user';
+    const users = Array.isArray(data.users) ? data.users : [];
+    box.innerHTML = users.map((u) => {
+      const id = u.id;
+      const avatar = u.avatar
+        ? '<img src="' + escapeAttr(u.avatar) +
+          '" width="26" height="26" style="border-radius:50%;object-fit:cover">'
+        : '<span class="cyber-badge">?</span>';
+      const remaining = Number(u.remaining) || 0;
+      const limit = Number(u.limit) || 10;
       return '<tr>' +
-        '<td><span class="cyber-badge">' + t + '</span></td>' +
-        '<td class="mono">' + escapeHtml(r.id) + '</td>' +
-        '<td>' + Number(r.count || 0) + (r.banned ? ' · <b style="color:var(--red)">BANNED</b>' : '') + '</td>' +
-        '<td>' + (t === 'user'
-          ? '<input type="number" min="1" max="600" style="width:70px" ' +
-            'data-db-rpm="' + escapeAttr(r.id) + '" value="' +
-            Number(r.rpm || 0) + '" placeholder="global">'
-          : '—') + '</td>' +
-        '<td>' + escapeHtml(r.lastSeen
-          ? new Date(r.lastSeen).toLocaleString('id-ID') : '—') + '</td>' +
-        '<td>' + (t === 'user'
-          ? '<button data-db-save-rpm="' + escapeAttr(r.id) + '">Simpan</button> '
-          : '') +
-        '<button data-db-ban="' + t + '|' + escapeAttr(r.id) + '">' +
-        (r.banned ? 'Unban' : 'Ban') + '</button> ' +
-        '<button class="danger" data-db-remove="' + t + '|' +
-        escapeAttr(r.id) + '">Hapus</button></td></tr>';
-    }).join('') || '<tr><td colspan="6">Belum ada pemakaian bot.</td></tr>';
+        '<td><span style="display:flex;align-items:center;gap:8px">' +
+        avatar + '<span>' + escapeHtml(u.name || id) + '</span></span></td>' +
+        '<td class="mono">' + escapeHtml(id) + '</td>' +
+        '<td>' + Number(u.count || 0) +
+        (u.banned ? ' · <b style="color:var(--red)">BANNED</b>' : '') + '</td>' +
+        '<td><b style="color:var(--accent)">' + remaining + '</b> / ' + limit +
+        ' <input type="number" min="1" max="600" style="width:64px" ' +
+        'data-db-rpm="' + escapeAttr(id) + '" value="' + limit +
+        '" title="Ubah limit user ini"></td>' +
+        '<td>' + escapeHtml(u.lastSeen
+          ? new Date(u.lastSeen).toLocaleString('id-ID') : '—') + '</td>' +
+        '<td><button data-db-save-rpm="' + escapeAttr(id) +
+        '">Simpan</button> <button data-db-ban="user|' + escapeAttr(id) +
+        '">' + (u.banned ? 'Unban' : 'Ban') + '</button> ' +
+        '<button class="danger" data-db-remove="user|' + escapeAttr(id) +
+        '">Hapus</button></td></tr>';
+    }).join('') || '<tr><td colspan="6">Belum ada user yang memakai bot.</td></tr>';
   } catch (e) {
     box.innerHTML = '<tr><td colspan="6">' +
       escapeHtml(String((e && e.message) || e)) + '</td></tr>';
@@ -355,8 +353,9 @@ async function loadDiscordBotConfig() {
   set('dbUsers', (bot.allowedUserIds || []).join('\n'));
   set('dbGuilds', (bot.allowedGuildIds || []).join('\n'));
   set('dbChannels', (bot.allowedChannelIds || []).join('\n'));
-  set('dbCreator', bot.creatorName);
-  set('dbCreatorUrl', bot.creatorUrl);
+  set('dbCreator', bot.creatorName || 'Arjuna Kelvin Pratama');
+  set('dbCreatorUrl',
+    bot.creatorUrl || 'https://piercingblow.ai.id/#portfolio');
   set('dbIdentity', bot.identityAnswer);
   set('dbPersona', bot.persona);
   $('dbEmpathy').checked = bot.empathy !== false;

@@ -5812,9 +5812,70 @@ async function handleBotMessage(request, env) {
   }
 }
 
+/// Info user Discord (nama + avatar) di-cache 1 jam di KV.
+async function discordUserInfo(env, bot, discordId) {
+  const cacheKey = `bot_user_info:${discordId}`;
+  const cached = await getJson(env.PB_KV, cacheKey, null);
+  if (cached && Number(cached.cachedAt || 0) > Date.now() - 3600000) {
+    return cached;
+  }
+  const token = String((bot && bot.botToken) || '').trim();
+  if (!token) return null;
+  const info = await discordRest('/users/' + encodeURIComponent(discordId),
+    token);
+  if (!info || !info.id) return cached || null;
+  const avatar = info.avatar
+    ? `https://cdn.discordapp.com/avatars/${info.id}/${info.avatar}.png?size=64`
+    : `https://cdn.discordapp.com/embed/avatars/${
+        (Number(info.id) >> 22) % 6}.png`;
+  const result = {
+    name: String(info.global_name || info.username || info.id),
+    username: String(info.username || ''),
+    avatar,
+    cachedAt: Date.now(),
+  };
+  await env.PB_KV.put(cacheKey, JSON.stringify(result),
+    { expirationTtl: 3600 });
+  return result;
+}
+
 async function handleBotAccessAdmin(request, env) {
   const data = await botAccessRead(env);
-  if (request.method === 'GET') return jsonResponse(request, 200, data);
+  if (request.method === 'GET') {
+    const config = await getConfig(env);
+    const bot = effectiveDiscordBot(config, env);
+    const period = Math.max(60,
+      Math.floor(Number(bot.rpmPeriodSeconds) || 86400));
+    const bucket = Math.floor(Date.now() / (period * 1000));
+    const users = [];
+    const entries = Object.entries(data.users).slice(0, 100);
+    const infos = await Promise.all(entries.map(async ([id, value]) =>
+      ({ id, info: await discordUserInfo(env, bot, id) })));
+    const infoById = Object.fromEntries(infos.map((x) => [x.id, x.info]));
+    for (const [id, value] of entries) {
+      const override = Number(value && value.rpm);
+      const limit = Math.max(1,
+        Number.isFinite(override) && override > 0
+          ? override : (Number(bot.rpmPerUser) || 10));
+      const used = Number(await env.PB_KV.get(
+        `bot_rpm:${id}:${bucket}`)) || 0;
+      const info = infoById[id] || {};
+      users.push({
+        id,
+        name: info.name || String((value && value.name) || id),
+        username: info.username || '',
+        avatar: info.avatar || '',
+        count: Number(value && value.count) || 0,
+        lastSeen: Number(value && value.lastSeen) || 0,
+        banned: !!(value && value.banned),
+        limit,
+        used,
+        remaining: Math.max(0, limit - used),
+      });
+    }
+    users.sort((a, b) => b.lastSeen - a.lastSeen);
+    return jsonResponse(request, 200, { users, channels: data.channels });
+  }
   let body;
   try {
     body = await request.json();
@@ -5868,6 +5929,14 @@ async function handleDiscordSetup(request, env) {
 /// Secret bot bisa diisi lewat admin ATAU environment (lebih aman).
 function effectiveDiscordBot(config, env) {
   const bot = { ...((config && config.discordBot) || {}) };
+  // Config lama yang belum punya field ini tetap memakai nilai default.
+  if (!String(bot.creatorName || '').trim()) {
+    bot.creatorName = 'Arjuna Kelvin Pratama';
+  }
+  if (!String(bot.creatorUrl || '').trim()) {
+    bot.creatorUrl = 'https://piercingblow.ai.id/#portfolio';
+  }
+  if (!bot.rpmPeriodSeconds) bot.rpmPeriodSeconds = 86400;
   if (!String(bot.botToken || '').trim() && env.DISCORD_BOT_TOKEN) {
     bot.botToken = String(env.DISCORD_BOT_TOKEN);
   }
