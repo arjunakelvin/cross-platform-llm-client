@@ -257,6 +257,69 @@ function jsonResponseLike(data) {
   });
 }
 
+test('cron mengirim attachment gambar ke model', async () => {
+  const { store, env } = makeEnv();
+  store.set('account:u1', JSON.stringify({
+    id: 'u1', discordId: 'u1', name: 'U', tier: 'free', status: 'active',
+    tokenBalance: 1000, tokenUsed: 0, creditBalance: 1, creditUsed: 0,
+  }));
+  store.set('link:u1', 'u1');
+  store.set('config', JSON.stringify({
+    discordBot: {
+      enabled: true, chat: true, verificationRequired: false,
+      botToken: 'bot-secret', defaultModel: 'pbai/model',
+    },
+  }));
+  let sentModel = null;
+  const original = globalThis.fetch;
+  globalThis.fetch = async (url, init = {}) => {
+    const u = String(url);
+    if (u.endsWith('/users/@me')) return jsonResponseLike({ id: 'bot1' });
+    if (u.includes('/users/@me/guilds')) return jsonResponseLike([{ id: 'g1' }]);
+    if (u.includes('/guilds/g1/channels')) {
+      return jsonResponseLike([{ id: 'c1', type: 0 }]);
+    }
+    if (u.includes('/channels/c1/messages') && !init.method) {
+      return jsonResponseLike([{
+        id: 'm1', author: { id: 'u1', bot: false },
+        mentions: [{ id: 'bot1' }], content: '<@bot1> apa isi gambar ini',
+        guild_id: 'g1',
+        attachments: [{
+          url: 'https://cdn.discordapp.com/img.png',
+          content_type: 'image/png', size: 8,
+        }],
+      }]);
+    }
+    if (u.includes('cdn.discordapp.com')) {
+      return new Response(new Uint8Array([137, 80, 78, 71]), { status: 200 });
+    }
+    if (u.includes('/chat/completions')) {
+      sentModel = JSON.parse(init.body);
+      return jsonResponseLike({
+        choices: [{ message: { role: 'assistant', content: 'Ada kucing.' },
+          finish_reason: 'stop' }],
+      });
+    }
+    if (u.includes('/typing')) return new Response('', { status: 200 });
+    if (u.includes('/channels/c1/messages') && init.method === 'POST') {
+      return jsonResponseLike({ id: 'p1' });
+    }
+    return jsonResponseLike({});
+  };
+  try {
+    const pending = [];
+    await worker.scheduled({}, env, { waitUntil(p) { pending.push(p); } });
+    await Promise.all(pending);
+    assert.ok(sentModel, 'model dipanggil');
+    const user = sentModel.messages[1];
+    assert.ok(Array.isArray(user.content), 'content multimodal');
+    assert.ok(user.content.some((p) => p.type === 'image_url' &&
+      String(p.image_url.url).startsWith('data:image/png;base64,')));
+  } finally {
+    globalThis.fetch = original;
+  }
+});
+
 test('ban user mengirim pesan ke Discord', async () => {
   const { store, env } = makeEnv();
   store.set('bot_access', JSON.stringify({
@@ -350,6 +413,60 @@ test('limit per user menggantikan global tanpa memanggil model', async () => {
     const body = await res.json();
     assert.match(body.reply, /Kuota 1 request/);
     assert.equal(modelCalled, false, 'model tidak dipanggil saat kuota habis');
+  } finally {
+    globalThis.fetch = original;
+  }
+});
+
+test('telemetry mencatat request bot sebagai BOT bukan WEB', async () => {
+  const { store, env } = makeEnv();
+  store.set('account:u1', JSON.stringify({
+    id: 'u1', discordId: 'u1', name: 'U', tier: 'free', status: 'active',
+    tokenBalance: 1000000, tokenUsed: 0, creditBalance: 5, creditUsed: 0,
+  }));
+  store.set('link:u1', 'u1');
+  store.set('config', JSON.stringify({
+    discordBot: {
+      enabled: true, botToken: 'bot-secret', defaultModel: 'uji:m:free',
+    },
+  }));
+  store.set('mgr_servers', JSON.stringify([{
+    id: 'srv', baseUrl: 'https://upstream.example/v1', enabled: true,
+  }]));
+  store.set('server_models', JSON.stringify([{
+    modelId: 'uji:m:free', backendModelId: 'm', name: 'Model Uji',
+    serverId: 'srv', tierAccess: ['free', 'vip', 'pro'], pricing: {},
+    enabled: true, active: true, contextSize: 8192, maxOutput: 1024,
+  }]));
+  const original = globalThis.fetch;
+  globalThis.fetch = async () => new Response(JSON.stringify({
+    id: 'c1', object: 'chat.completion',
+    choices: [{ index: 0, message: { role: 'assistant', content: 'OK' },
+      finish_reason: 'stop' }],
+    usage: { prompt_tokens: 2, completion_tokens: 1, total_tokens: 3 },
+  }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+  try {
+    const res = await worker.fetch(new Request(
+      `${ORIGIN}/api/gateway/chat/completions`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: 'Bearer discord-bot',
+          'X-PB-Bot-Token': 'bot-secret',
+          'X-PB-Discord-Id': 'u1',
+        },
+        body: JSON.stringify({
+          model: 'uji:m:free',
+          messages: [{ role: 'user', content: 'halo' }],
+        }),
+      }), env);
+    assert.equal(res.status, 200);
+    const tel = await worker.fetch(new Request(
+      `${ORIGIN}/api/admin/telemetry`,
+      { headers: { 'X-Admin-Key': ADMIN_KEY } }), env);
+    const body = await tel.json();
+    assert.equal(body.feed[0].source, 'BOT');
+    assert.ok(body.botRequests >= 1);
   } finally {
     globalThis.fetch = original;
   }

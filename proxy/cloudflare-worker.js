@@ -5732,7 +5732,8 @@ function botPersonaInstruction(bot) {
   return parts.join('\n');
 }
 
-async function botCallModel(request, env, bot, discordId, prompt, model) {
+async function botCallModel(request, env, bot, discordId, prompt, model,
+  images = []) {
   const res = await fetch(new URL('/api/gateway/chat/completions', request.url), {
     method: 'POST',
     headers: {
@@ -5746,7 +5747,17 @@ async function botCallModel(request, env, bot, discordId, prompt, model) {
       stream: false,
       messages: [
         { role: 'system', content: botPersonaInstruction(bot) },
-        { role: 'user', content: String(prompt || '').slice(0, 8000) },
+        {
+          role: 'user',
+          content: images.length
+            ? [
+                { type: 'text', text: String(prompt || '').slice(0, 8000) },
+                ...images.map((url) => ({
+                  type: 'image_url', image_url: { url },
+                })),
+              ]
+            : String(prompt || '').slice(0, 8000),
+        },
       ],
     }),
     signal: AbortSignal.timeout(60000),
@@ -7030,6 +7041,11 @@ async function recordTelemetry(env, request, sample = {}) {
   try {
     const events = await getJson(env.PB_KV, TELEMETRY_KEY, []);
     const bearer = String(request.headers.get('authorization') || '');
+    // Bot Discord memanggil gateway dengan header bot / Bearer discord-bot,
+    // bukan prefix pb_ — jangan sampai tercatat sebagai WEB.
+    const isBot = !!String(request.headers.get('x-pb-bot-token') || '').trim() ||
+      !!String(request.headers.get('x-pb-discord-id') || '').trim() ||
+      bearer === 'discord-bot' || /^Bearer\s+pb_/i.test(bearer);
     events.push({
       at: Number(sample.at) || Date.now(),
       accountId: String(sample.accountId || ''),
@@ -7037,7 +7053,7 @@ async function recordTelemetry(env, request, sample = {}) {
       model: String(sample.model || ''),
       status: Number(sample.status) || 200,
       durationMs: Math.max(0, Math.floor(Number(sample.durationMs) || 0)),
-      source: /^Bearer\s+pb_/i.test(bearer) ? 'BOT' : 'WEB',
+      source: isBot ? 'BOT' : 'WEB',
       mode: String(sample.mode || ''),
       ok: sample.ok !== false,
       promptTokens: Math.max(0, Number(sample.promptTokens) || 0),
@@ -9304,6 +9320,30 @@ async function discordRest(path, token, init = {}) {
   }
 }
 
+/// Unduh attachment gambar Discord → data URL untuk dikirim ke model.
+async function discordImageDataUrl(attachment, token) {
+  try {
+    const type = String((attachment && attachment.content_type) || '');
+    if (!type.startsWith('image/')) return '';
+    const size = Number(attachment.size || 0);
+    if (size > 5 * 1024 * 1024) return '';
+    const res = await fetch(String(attachment.url || ''), {
+      headers: { Authorization: `Bot ${token}` },
+      signal: AbortSignal.timeout(10000),
+    });
+    if (!res.ok) return '';
+    const bytes = new Uint8Array(await res.arrayBuffer());
+    if (!bytes.length || bytes.length > 5 * 1024 * 1024) return '';
+    let binary = '';
+    for (let i = 0; i < bytes.length; i += 8192) {
+      binary += String.fromCharCode.apply(null, bytes.subarray(i, i + 8192));
+    }
+    return `data:${type.split(';')[0]};base64,${btoa(binary)}`;
+  } catch (_) {
+    return '';
+  }
+}
+
 /// Indikator "bot sedang mengetik…" di channel Discord.
 async function discordTyping(channelId, token) {
   try {
@@ -9436,20 +9476,24 @@ async function pollDiscordMentions(env) {
   const updated = { ...last };
   const fakeRequest = new Request('https://piercingblow.ai.id/');
 
-  for (const channelId of channels) {
-    const messages = await discordRest(
-      `/channels/${channelId}/messages?limit=20`, token) || [];
+  // Ambil pesan dari semua channel secara paralel (lebih cepat dari serial).
+  const lists = await Promise.all(channels.map(async (id) => ({
+    id,
+    messages: await discordRest(
+      `/channels/${id}/messages?limit=20`, token) || [],
+  })));
+  for (const { id: channelId, messages } of lists) {
     for (const msg of messages.slice().reverse()) {
       const id = String(msg.id || '');
       if (!id) continue;
-      const marker = `${channelId}:${id}`;
       if (last[channelId] && id <= last[channelId]) continue;
       if (String(msg.author?.id || '') === botId || msg.author?.bot) {
         updated[channelId] = id;
         continue;
       }
       const mentioned = (msg.mentions || []).some((m) => m.id === botId);
-      const replyToBot = String(msg.referenced_message?.author?.id || '') === botId;
+      const replyToBot =
+        String(msg.referenced_message?.author?.id || '') === botId;
       if (!mentioned && !replyToBot) {
         updated[channelId] = id;
         continue;
@@ -9462,8 +9506,17 @@ async function pollDiscordMentions(env) {
         content = String(msg.referenced_message?.content || '')
           .replace(new RegExp(`<@!?${botId}>`, 'g'), '').trim();
       }
+      // Gambar yang dilampirkan ikut dibaca model.
+      const attachments = [
+        ...(Array.isArray(msg.attachments) ? msg.attachments : []),
+        ...(replyToBot && Array.isArray(msg.referenced_message?.attachments)
+          ? msg.referenced_message.attachments : []),
+      ];
+      const images = (await Promise.all(attachments.slice(0, 2)
+        .map((a) => discordImageDataUrl(a, token)))).filter(Boolean);
+      if (!content && images.length) content = 'Jelaskan isi gambar ini.';
       updated[channelId] = id;
-      if (!content) continue;
+      if (!content && !images.length) continue;
       const blocked = await botGuard(env, bot, {
         discordId: String(msg.author.id || ''),
         guildId: String(msg.guild_id || ''),
@@ -9481,15 +9534,16 @@ async function pollDiscordMentions(env) {
           'Admin belum memilih model untuk bot.', '');
         continue;
       }
-      // Kirim estimasi dulu supaya user tahu permintaan sedang diproses.
+      // Estimasi dikirim lebih dulu agar user tahu request sedang diproses.
       const estimate = Math.max(3, Math.min(25,
-        Math.ceil(content.length / 50) + 4));
+        Math.ceil(content.length / 50) + 4 + (images.length ? 4 : 0)));
       const pendingId = await discordPostMessage(channelId, token,
         `⏳ Memproses… estimasi ~${estimate} detik.`, '');
       try {
         await discordTyping(channelId, token);
         const out = await botCallModel(
-          fakeRequest, env, bot, String(msg.author.id || ''), content, model);
+          fakeRequest, env, bot, String(msg.author.id || ''), content, model,
+          images);
         await discordEditMessage(channelId, pendingId, token, out.text);
         if (out.image) {
           await discordPostMessage(channelId, token, 'Berikut gambar:', out.image);
@@ -9500,6 +9554,7 @@ async function pollDiscordMentions(env) {
       }
     }
   }
+
   await env.PB_KV.put('bot_last_messages', JSON.stringify(updated));
 }
 

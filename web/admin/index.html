@@ -322,8 +322,10 @@ async with aiohttp.ClientSession() as session:<br>
         Daftarkan aplikasi di Discord Developer Portal, lalu isi Public Key,
         Application ID, dan Bot Token di bawah. Cukup <b>tag bot</b>
         (<span class="mono">@NamaBot pertanyaanmu</span>) atau <b>balas pesan bot</b>
-        — worker mengecek tiap menit, menampilkan indikator <i>mengetik…</i>,
-        lalu menjawab otomatis tanpa VPS. Kuota habis dibalas otomatis tanpa
+        — worker mengecek tiap menit (maks ≈1 menit setelah tag, batasan
+        Cloudflare Cron), menampilkan indikator <i>mengetik…</i> + estimasi,
+        lalu menjawab otomatis tanpa VPS. Gambar yang dilampirkan ikut dibaca.
+        Kuota habis dibalas otomatis tanpa
         memotong token model. Hanya chat &amp; kirim gambar. Token/key disimpan
         di worker, tidak pernah dikirim ke user.
       </p>
