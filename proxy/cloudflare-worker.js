@@ -594,6 +594,22 @@ const DEFAULT_CONFIG = {
   rpm: { ...DEFAULT_RPM_LIMITS },
   rpmResetDays: DEFAULT_RPM_RESET_DAYS,
   botSecretKey: '', // optional secret for Discord bot API verification
+  // Bot Discord (interactions webhook) — bisa diatur admin.
+  discordBot: {
+    enabled: false,
+    verificationRequired: true,
+    rpmPerUser: 10,
+    chat: true,
+    image: true,
+    defaultModel: '',
+    allowedModels: [],
+    allowedGuildIds: [],
+    allowedChannelIds: [],
+    allowedUserIds: [],
+    publicKey: '',
+    applicationId: '',
+    botToken: '',
+  },
   aiServerUrl: '',
   localCloudKey: '',
   // Server Manager (lihat server/README.md): alamat API manager + secret
@@ -3396,6 +3412,25 @@ async function handleDesktopAuth(request, env, pathname) {
 /// `{ status, error }` siap dikirim sebagai respons.
 async function accountFromBearer(env, request) {
   const bearer = bearerToken(request);
+  // Bot Discord: auth lewat token bot + discord id (bukan API key user).
+  const botTokenHeader = String(request.headers.get('x-pb-bot-token') || '').trim();
+  if (botTokenHeader) {
+    const botCfg = (await getConfig(env)).discordBot || {};
+    const discordId = String(request.headers.get('x-pb-discord-id') || '').trim();
+    if (botCfg.enabled && botTokenHeader === String(botCfg.botToken || '') &&
+        botTokenHeader.length > 0 && discordId) {
+      const linked = await env.PB_KV.get(`link:${discordId}`);
+      const account = linked
+        ? await getJson(env.PB_KV, `account:${linked}`, null) : null;
+      if (account) {
+        return {
+          account: await applyAccountLifecycle(env, account),
+          viaBot: true,
+        };
+      }
+    }
+    return { status: 403, error: 'Bot Discord tidak terhubung/terverifikasi.' };
+  }
   if (!bearer) {
     return {
       status: 401,
@@ -4180,6 +4215,12 @@ async function handleAdmin(request, env, pathname) {
         dailyRequestLimit: config.dailyRequestLimit ?? 0,
         botSecretKey: config.botSecretKey || '',
         hasBotSecret: !!config.botSecretKey,
+        discordBot: {
+          ...(config.discordBot || {}),
+          hasBotToken: !!String((config.discordBot || {}).botToken || '').trim(),
+          hasPublicKey: !!String((config.discordBot || {}).publicKey || '').trim(),
+          botToken: '',
+        },
         aiServerUrl: config.aiServerUrl || '',
         localCloudKey: config.localCloudKey || '',
         managerUrl: config.managerUrl || '',
@@ -4294,6 +4335,41 @@ async function handleAdmin(request, env, pathname) {
       }
       if (typeof body.botSecretKey === 'string') {
         next.botSecretKey = body.botSecretKey.trim();
+      }
+      if (body.discordBot && typeof body.discordBot === 'object') {
+        const src = body.discordBot;
+        const prev = next.discordBot || {};
+        const asList = (v) => Array.isArray(v)
+          ? v.map((s) => String(s || '').trim().slice(0, 120)).filter(Boolean)
+              .slice(0, 100)
+          : [];
+        next.discordBot = {
+          ...prev,
+          enabled: typeof src.enabled === 'boolean' ? src.enabled : !!prev.enabled,
+          verificationRequired: typeof src.verificationRequired === 'boolean'
+            ? src.verificationRequired : prev.verificationRequired !== false,
+          rpmPerUser: src.rpmPerUser !== undefined
+            ? Math.min(600, Math.max(1,
+                Math.floor(Number(src.rpmPerUser) || 10))) : (prev.rpmPerUser || 10),
+          chat: typeof src.chat === 'boolean' ? src.chat : prev.chat !== false,
+          image: typeof src.image === 'boolean' ? src.image : prev.image !== false,
+          defaultModel: String(src.defaultModel ?? prev.defaultModel ?? '')
+            .trim().slice(0, 160),
+          allowedModels: src.allowedModels !== undefined
+            ? asList(src.allowedModels) : (prev.allowedModels || []),
+          allowedGuildIds: src.allowedGuildIds !== undefined
+            ? asList(src.allowedGuildIds) : (prev.allowedGuildIds || []),
+          allowedChannelIds: src.allowedChannelIds !== undefined
+            ? asList(src.allowedChannelIds) : (prev.allowedChannelIds || []),
+          allowedUserIds: src.allowedUserIds !== undefined
+            ? asList(src.allowedUserIds) : (prev.allowedUserIds || []),
+          publicKey: String(src.publicKey || '').trim()
+            .slice(0, 200) || String(prev.publicKey || ''),
+          applicationId: String(src.applicationId || '').trim()
+            .slice(0, 80) || String(prev.applicationId || ''),
+          botToken: String(src.botToken || '').trim()
+            .slice(0, 500) || String(prev.botToken || ''),
+        };
       }
       if (typeof body.aiServerUrl === 'string') {
         next.aiServerUrl = body.aiServerUrl.trim();
@@ -5426,6 +5502,204 @@ async function handleAdminServers(request, env, pathname) {
   }
 
   return jsonResponse(request, 404, { error: 'Unknown server endpoint.' });
+}
+
+// ── Discord Interactions (slash command /pbai) ────────────────────────
+async function verifyDiscordSignature(publicKeyHex, signatureHex, timestamp, body) {
+  try {
+    if (!publicKeyHex || !signatureHex || !timestamp) return false;
+    const hex = (s) => new Uint8Array(
+      s.match(/[0-9a-f]{2}/gi).map((b) => parseInt(b, 16)));
+    const key = await crypto.subtle.importKey(
+      'raw', hex(publicKeyHex), { name: 'Ed25519' }, false, ['verify']);
+    const message = new TextEncoder().encode(timestamp + body);
+    return await crypto.subtle.verify(
+      'Ed25519', key, hex(signatureHex), message);
+  } catch (_) {
+    return false;
+  }
+}
+
+async function discordEdit(webhookUrl, payload) {
+  try {
+    await fetch(webhookUrl, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(10000),
+    });
+  } catch (_) {}
+}
+
+async function discordSendImage(webhookUrl, text, base64) {
+  try {
+    const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
+    const form = new FormData();
+    form.append('payload_json', JSON.stringify({
+      content: String(text || '').slice(0, 1800),
+    }));
+    form.append('files[0]', new Blob([bytes], { type: 'image/png' }),
+      'image.png');
+    await fetch(webhookUrl, {
+      method: 'POST',
+      body: form,
+      signal: AbortSignal.timeout(15000),
+    });
+  } catch (_) {}
+}
+
+async function runDiscordBotReply(request, env, bot, data, webhookUrl) {
+  const user = (data.member && data.member.user) || data.user || {};
+  const discordId = String(user.id || '');
+  const opts = (data.data && data.data.options) || [];
+  const option = (name) => {
+    const hit = opts.find((o) => o && o.name === name);
+    return hit ? String(hit.value || '').trim() : '';
+  };
+  const prompt = option('prompt');
+  if (!prompt) {
+    await discordEdit(webhookUrl, {
+      content: 'Ketik /pbai prompt:<pertanyaan> untuk bertanya.',
+    });
+    return;
+  }
+  // Verifikasi akun web.
+  const linked = await env.PB_KV.get(`link:${discordId}`);
+  if (bot.verificationRequired && !linked) {
+    await discordEdit(webhookUrl, {
+      content: 'Hubungkan akun Discord kamu dulu di web PiercingBlow, '
+        + 'lalu coba lagi.',
+    });
+    return;
+  }
+  // Filter guild/channel/user (bila diisi admin).
+  const guild = String(data.guild_id || '');
+  const channel = String(data.channel_id || '');
+  if ((bot.allowedGuildIds || []).length &&
+      !bot.allowedGuildIds.includes(guild)) return;
+  if ((bot.allowedChannelIds || []).length &&
+      !bot.allowedChannelIds.includes(channel)) return;
+  if ((bot.allowedUserIds || []).length &&
+      !bot.allowedUserIds.includes(discordId)) return;
+
+  // RPM per user Discord.
+  const minute = Math.floor(Date.now() / 60000);
+  const rpmKey = `bot_rpm:${discordId}:${minute}`;
+  const used = Number(await env.PB_KV.get(rpmKey)) || 0;
+  const limit = Math.max(1, Number(bot.rpmPerUser) || 10);
+  if (used >= limit) {
+    await discordEdit(webhookUrl, {
+      content: `Batas ${limit} request/menit tercapai. Coba lagi sebentar.`,
+    });
+    return;
+  }
+  await env.PB_KV.put(rpmKey, String(used + 1), { expirationTtl: 120 });
+
+  // Model: opsi -> default admin -> model pertama yang diizinkan.
+  const allowed = Array.isArray(bot.allowedModels) ? bot.allowedModels : [];
+  let model = option('model') || String(bot.defaultModel || '');
+  if (allowed.length && !allowed.includes(model)) model = allowed[0];
+  if (!model) {
+    await discordEdit(webhookUrl, {
+      content: 'Admin belum memilih model untuk bot. Buka dashboard → '
+        + 'API bot.',
+    });
+    return;
+  }
+  try {
+    const res = await fetch(new URL('/api/gateway/chat/completions', request.url), {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: 'Bearer discord-bot',
+        'X-PB-Bot-Token': String(bot.botToken || ''),
+        'X-PB-Discord-Id': discordId,
+      },
+      body: JSON.stringify({
+        model,
+        stream: false,
+        messages: [{ role: 'user', content: prompt }],
+      }),
+      signal: AbortSignal.timeout(60000),
+    });
+    const body = await res.json();
+    let text = String(
+      (body.choices && body.choices[0] && body.choices[0].message &&
+        body.choices[0].message.content) || body.error ||
+      'Model belum bisa menjawab.');
+    text = text.replace(/<think[\s\S]*?<\/think>/gi, '').trim();
+    const img = /\[IMAGE_BASE64\]([A-Za-z0-9+/=]+)/.exec(text);
+    if (img && bot.image !== false) {
+      await discordSendImage(webhookUrl, text.replace(img[0], '').trim(), img[1]);
+    } else {
+      await discordEdit(webhookUrl, {
+        content: text.slice(0, 1900) || 'Balasan kosong.',
+      });
+    }
+  } catch (error) {
+    await discordEdit(webhookUrl, {
+      content: 'Gagal memanggil model: ' + String(error && error.message || error),
+    });
+  }
+}
+
+async function handleDiscordInteractions(request, env, ctx) {
+  const config = await getConfig(env);
+  const bot = config.discordBot || {};
+  const raw = await request.text();
+  const signature = String(request.headers.get('x-signature-ed25519') || '');
+  const timestamp = String(request.headers.get('x-signature-timestamp') || '');
+  if (!await verifyDiscordSignature(
+    String(bot.publicKey || ''), signature, timestamp, raw)) {
+    return jsonResponse(request, 401, { error: 'Invalid Discord signature.' });
+  }
+  let data;
+  try {
+    data = JSON.parse(raw);
+  } catch (_) {
+    return jsonResponse(request, 400, { error: 'Invalid JSON.' });
+  }
+  if (data.type === 1) return jsonResponse(request, 200, { type: 1 });
+  if (!bot.enabled) {
+    return jsonResponse(request, 200, {
+      type: 4, data: { content: 'Bot sedang nonaktif (diatur admin).' },
+    });
+  }
+  const name = (data.data && data.data.name) || '';
+  if (name === 'pbping' || name === 'ping') {
+    return jsonResponse(request, 200,
+      { type: 4, data: { content: 'PONG — PiercingBlow bot online.' } });
+  }
+  if (name !== 'pbai') {
+    return jsonResponse(request, 200, {
+      type: 4, data: { content: 'Perintah tidak dikenal. Gunakan /pbai.' },
+    });
+  }
+  if (bot.chat === false) {
+    return jsonResponse(request, 200, {
+      type: 4, data: { content: 'Fitur chat bot dimatikan admin.' },
+    });
+  }
+  const opts = (data.data && data.data.options) || [];
+  const promptOpt = opts.find((o) => o && o.name === 'prompt');
+  if (!promptOpt || !String(promptOpt.value || '').trim()) {
+    return jsonResponse(request, 200, {
+      type: 4, data: { content: 'Ketik /pbai prompt:<pertanyaan> untuk bertanya.' },
+    });
+  }
+  const appId = String(bot.applicationId || '');
+  const token = String(data.token || '');
+  if (!appId || !token) {
+    return jsonResponse(request, 200, {
+      type: 4, data: { content: 'Konfigurasi bot belum lengkap.' },
+    });
+  }
+  const webhookUrl =
+    `https://discord.com/api/v10/webhooks/${appId}/${token}/messages/@original`;
+  if (ctx && ctx.waitUntil) {
+    ctx.waitUntil(runDiscordBotReply(request, env, bot, data, webhookUrl));
+  }
+  return jsonResponse(request, 200, { type: 5 });
 }
 
 async function handleBotApi(request, env, pathname) {
@@ -8642,7 +8916,7 @@ async function handleServerModels(request, env, pathname) {
 }
 
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     if (request.method === 'OPTIONS') {
       return new Response(null, { status: 204, headers: corsHeaders(request) });
     }
@@ -8687,6 +8961,10 @@ export default {
       }
       if (pathname.startsWith('/api/gateway/')) {
         return await handleGateway(request, env, pathname);
+      }
+      // Discord Interactions endpoint (slash command /pbai).
+      if (pathname === '/api/bot/interactions' && request.method === 'POST') {
+        return await handleDiscordInteractions(request, env, ctx);
       }
       if (
         pathname.startsWith('/api/bot/') ||

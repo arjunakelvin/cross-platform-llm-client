@@ -1,0 +1,121 @@
+// Discord bot: verifikasi tanda tangan interaksi + konfigurasi admin.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+
+const source = await readFile(
+  new URL('./cloudflare-worker.js', import.meta.url), 'utf8');
+const { default: worker } = await import(
+  'data:text/javascript;base64,' + Buffer.from(source).toString('base64'));
+
+const ORIGIN = 'http://localhost';
+const ADMIN_KEY = 'test-admin';
+
+function makeEnv() {
+  const store = new Map();
+  const kv = {
+    async get(k) { return store.has(k) ? store.get(k) : null; },
+    async put(k, v) { store.set(k, String(v)); },
+    async delete(k) { store.delete(k); },
+    async list({ prefix } = {}) {
+      return {
+        keys: [...store.keys()]
+          .filter((key) => !prefix || key.startsWith(prefix))
+          .map((name) => ({ name })),
+        list_complete: true,
+        cursor: '',
+      };
+    },
+  };
+  return { store, env: { PB_KV: kv, ADMIN_KEY } };
+}
+
+async function interaction(env, body, keys, sign = true) {
+  const raw = JSON.stringify(body);
+  const ts = '1700000000';
+  let sig = '00'.repeat(64);
+  if (keys && sign) {
+    const data = new TextEncoder().encode(ts + raw);
+    const bytes = await crypto.subtle.sign('Ed25519', keys.privateKey, data);
+    sig = Buffer.from(bytes).toString('hex');
+  }
+  return worker.fetch(new Request(`${ORIGIN}/api/bot/interactions`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'X-Signature-Ed25519': sig,
+      'X-Signature-Timestamp': ts,
+    },
+    body: raw,
+  }), env, { waitUntil() {} });
+}
+
+test('PING diterima hanya dengan tanda tangan valid', async () => {
+  const { store, env } = makeEnv();
+  const keys = await crypto.subtle.generateKey(
+    { name: 'Ed25519' }, true, ['sign', 'verify']);
+  const raw = await crypto.subtle.exportKey('raw', keys.publicKey);
+  store.set('config', JSON.stringify({
+    discordBot: {
+      enabled: true,
+      publicKey: Buffer.from(raw).toString('hex'),
+    },
+  }));
+  assert.equal((await interaction(env, { type: 1 }, keys)).status, 200);
+  assert.deepEqual(await (await interaction(env, { type: 1 }, keys)).json(),
+    { type: 1 });
+  assert.equal((await interaction(env, { type: 1 }, keys, false)).status, 401);
+});
+
+test('perintah /pbai tanpa prompt dibalas instruksi', async () => {
+  const { store, env } = makeEnv();
+  const keys = await crypto.subtle.generateKey(
+    { name: 'Ed25519' }, true, ['sign', 'verify']);
+  const raw = await crypto.subtle.exportKey('raw', keys.publicKey);
+  store.set('config', JSON.stringify({
+    discordBot: {
+      enabled: true, chat: true,
+      publicKey: Buffer.from(raw).toString('hex'),
+    },
+  }));
+  const res = await interaction(env, {
+    type: 2, token: 'tok', data: { name: 'pbai', options: [] },
+  }, keys);
+  assert.equal(res.status, 200);
+  const body = await res.json();
+  assert.equal(body.type, 4);
+  assert.match(body.data.content, /\/pbai/);
+});
+
+test('admin menyimpan konfigurasi bot; token tidak bocor', async () => {
+  const { store, env } = makeEnv();
+  const patch = await worker.fetch(new Request(
+    `${ORIGIN}/api/admin/config`, {
+      method: 'PATCH',
+      headers: {
+        'X-Admin-Key': ADMIN_KEY,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        discordBot: {
+          enabled: true,
+          rpmPerUser: 7,
+          defaultModel: 'pbai/model',
+          allowedModels: ['pbai/model'],
+          allowedUserIds: ['123'],
+          botToken: 'rahasia-bot',
+        },
+      }),
+    }), env);
+  assert.equal(patch.status, 200);
+  const get = await worker.fetch(new Request(`${ORIGIN}/api/admin/config`, {
+    headers: { 'X-Admin-Key': ADMIN_KEY },
+  }), env);
+  const cfg = await get.json();
+  assert.equal(cfg.discordBot.enabled, true);
+  assert.equal(cfg.discordBot.rpmPerUser, 7);
+  assert.deepEqual(cfg.discordBot.allowedModels, ['pbai/model']);
+  assert.equal(cfg.discordBot.hasBotToken, true);
+  assert.equal(cfg.discordBot.botToken, '');
+  assert.ok(!JSON.stringify(cfg).includes('rahasia-bot'));
+});

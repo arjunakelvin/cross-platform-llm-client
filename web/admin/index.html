@@ -892,6 +892,79 @@ async with aiohttp.ClientSession() as session:<br>
       </details>
     </div>
     <div class="card">
+      <h2>Bot Discord —.chat &amp; gambar</h2>
+      <p class="hint" style="margin:0 0 12px">
+        Daftarkan aplikasi di Discord Developer Portal, lalu isi Public Key,
+        Application ID, dan Bot Token di bawah. Slash command
+        <span class="mono">/pbai prompt:&lt;pertanyaan&gt;</span> otomatis memanggil
+        model yang kamu izinkan — hanya untuk chat &amp; kirim gambar.
+        Token/key disimpan di worker, tidak pernah dikirim ke user.
+      </p>
+      <div class="row">
+        <div>
+          <label for="dbAppId">Application ID</label>
+          <input type="text" id="dbAppId" placeholder="123456789012345678">
+        </div>
+        <div>
+          <label for="dbPublicKey">Public Key (Interactions)</label>
+          <input type="text" id="dbPublicKey" placeholder="hex 64 karakter">
+        </div>
+      </div>
+      <div class="row">
+        <div>
+          <label for="dbBotToken">Bot Token (secret)</label>
+          <input type="password" id="dbBotToken" autocomplete="new-password"
+            placeholder="Kosongkan = pakai token tersimpan">
+        </div>
+        <div>
+          <label for="dbRpm">Request per user per menit</label>
+          <input type="number" id="dbRpm" min="1" max="600" value="10">
+        </div>
+      </div>
+      <div class="row">
+        <div>
+          <label class="switch"><input type="checkbox" id="dbEnabled">
+            <span>Aktifkan bot</span></label>
+          <label class="switch"><input type="checkbox" id="dbVerify">
+            <span>Wajib verifikasi akun web dulu</span></label>
+        </div>
+        <div>
+          <label class="switch"><input type="checkbox" id="dbChat">
+            <span>Izinkan chat</span></label>
+          <label class="switch"><input type="checkbox" id="dbImage">
+            <span>Izinkan kirim gambar</span></label>
+        </div>
+      </div>
+      <label for="dbDefaultModel">Model default bot</label>
+      <select id="dbDefaultModel"><option value="">— pilih model —</option></select>
+      <label>Model yang diizinkan (kosong = semua)</label>
+      <div id="dbAllowedModels" style="max-height:150px;overflow:auto"></div>
+      <div class="row">
+        <div>
+          <label for="dbGuilds">ID Server yang diizinkan (baris per id)</label>
+          <textarea id="dbGuilds" rows="2" placeholder="Kosong = semua server"></textarea>
+        </div>
+        <div>
+          <label for="dbChannels">ID Channel yang diizinkan</label>
+          <textarea id="dbChannels" rows="2" placeholder="Kosong = semua channel"></textarea>
+        </div>
+      </div>
+      <label for="dbUsers">ID User yang diizinkan (baris per id)</label>
+      <textarea id="dbUsers" rows="2" placeholder="Kosong = semua user terverifikasi"></textarea>
+      <div style="margin-top:12px">
+        <button class="primary" id="saveDiscordBot">Simpan konfigurasi bot</button>
+      </div>
+      <div class="status" id="dbStatus"></div>
+      <label style="margin-top:12px">Interactions Endpoint URL (daftarkan di Discord):</label>
+      <div class="mono" style="background:#0d1117;padding:9px;border-radius:8px;
+        border:1px solid var(--line);word-break:break-all;font-size:12px">
+        https://piercingblow.ai.id/api/bot/interactions
+      </div>
+      <div class="hint">Command: <span class="mono">/pbai prompt:&lt;teks&gt;</span>
+        · <span class="mono">/pbping</span> · verifikasi:
+        <span class="mono">/api/bot/verify?discord_id=...</span></div>
+    </div>
+    <div class="card">
       <h2>Akses model untuk API key (global)</h2>
       <p class="hint" style="margin:0 0 12px">
         Satu pengaturan ini berlaku untuk <b>semua API key yang dibuat user</b> —
@@ -1871,6 +1944,7 @@ function showView(name) {
     loadPlanOrders(ordersFilter);
   } else if (name === 'bot') {
     loadKeyModelAccess();
+    loadDiscordBotConfig();
   } else if (name === 'update') {
     loadUpdateConfig();
   } else if (name === 'skills') {
@@ -2007,6 +2081,86 @@ $('saveKeyModelAccess').addEventListener('click', async () => {
       'Akses API key disimpan — berlaku untuk semua key.', true);
   } catch (e) {
     setStatus($('keyModelAccessStatus'), String((e && e.message) || e), false);
+  }
+});
+
+// Konfigurasi Bot Discord (admin only; token tetap di server).
+function dbModelOptions() {
+  const out = [];
+  for (const m of (serverModels || [])) {
+    if (m.modelId) out.push({ id: m.modelId, label: m.name || m.modelId });
+  }
+  for (const p of (apiProviders || [])) {
+    const list = Array.isArray(p.models) && p.models.length
+      ? p.models
+      : [{ key: 'default', modelId: p.model, name: p.name || p.model }];
+    for (const m of list) {
+      if (!m || !m.modelId) continue;
+      const id = (list.length === 1 && m.key === 'default')
+        ? 'api:' + p.id : 'api:' + p.id + ':' + m.key;
+      out.push({ id, label: m.name || m.modelId });
+    }
+  }
+  return out;
+}
+
+function loadDiscordBotConfig() {
+  const bot = (config && config.discordBot) || {};
+  const set = (id, v) => { const el = $(id); if (el) el.value = v || ''; };
+  set('dbAppId', bot.applicationId);
+  set('dbPublicKey', bot.hasPublicKey ? (bot.publicKey || '') : '');
+  set('dbBotToken', '');
+  const tokenField = $('dbBotToken');
+  if (tokenField) tokenField.placeholder = bot.hasBotToken
+    ? 'Tersimpan — kosongkan = tidak diubah' : 'Masukkan bot token';
+  set('dbRpm', bot.rpmPerUser || 10);
+  $('dbEnabled').checked = !!bot.enabled;
+  $('dbVerify').checked = bot.verificationRequired !== false;
+  $('dbChat').checked = bot.chat !== false;
+  $('dbImage').checked = bot.image !== false;
+  set('dbUsers', (bot.allowedUserIds || []).join('\n'));
+  set('dbGuilds', (bot.allowedGuildIds || []).join('\n'));
+  set('dbChannels', (bot.allowedChannelIds || []).join('\n'));
+
+  const options = dbModelOptions();
+  const allowed = Array.isArray(bot.allowedModels) ? bot.allowedModels : [];
+  $('dbDefaultModel').innerHTML = '<option value="">— pilih model —</option>' +
+    options.map((o) => '<option value="' + escapeAttr(o.id) + '">' +
+      escapeHtml(o.label) + '</option>').join('');
+  $('dbDefaultModel').value = bot.defaultModel || '';
+  $('dbAllowedModels').innerHTML = options.map((o) =>
+    '<label class="switch" style="margin:2px 0">' +
+    '<input type="checkbox" data-db-model value="' + escapeAttr(o.id) + '"' +
+    (allowed.includes(o.id) ? ' checked' : '') + '><span>' +
+    escapeHtml(o.label) + '</span></label>').join('') ||
+    '<span class="hint">Belum ada model di dashboard.</span>';
+}
+
+$('saveDiscordBot').addEventListener('click', async () => {
+  const lines = (id) => $(id).value.split(/[\n,]+/)
+    .map((s) => s.trim()).filter(Boolean);
+  const payload = {
+    enabled: $('dbEnabled').checked,
+    verificationRequired: $('dbVerify').checked,
+    rpmPerUser: Number($('dbRpm').value) || 10,
+    chat: $('dbChat').checked,
+    image: $('dbImage').checked,
+    defaultModel: $('dbDefaultModel').value,
+    allowedModels: Array.from($('dbAllowedModels')
+      .querySelectorAll('input[data-db-model]:checked')).map((el) => el.value),
+    allowedGuildIds: lines('dbGuilds'),
+    allowedChannelIds: lines('dbChannels'),
+    allowedUserIds: lines('dbUsers'),
+    applicationId: $('dbAppId').value.trim(),
+    publicKey: $('dbPublicKey').value.trim(),
+    botToken: $('dbBotToken').value.trim(),
+  };
+  try {
+    await api('PATCH', '/api/admin/config', { discordBot: payload });
+    await loadConfig();
+    setStatus($('dbStatus'), 'Konfigurasi bot Discord disimpan.', true);
+  } catch (e) {
+    setStatus($('dbStatus'), String((e && e.message) || e), false);
   }
 });
 
