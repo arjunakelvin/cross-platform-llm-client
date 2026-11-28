@@ -46,6 +46,14 @@ routes = [
   { pattern = "piercingblow.ai.id/api/", zone_name = "piercingblow.ai.id" }
 ]
 
+# State aplikasi (akun, sesi, telemetry, req server, dll) disimpan di D1.
+# D1 gratis: 100.000 row write/hari & 5 juta row read/hari — jauh lebih lega
+# daripada KV (1.000 write/hari). PB_KV tetap ada sebagai fallback & migrasi.
+[[d1_databases]]
+binding = "PB_D1"
+database_name = "pb-store"
+database_id = "da618831-6dd7-435a-990d-e0e323b3277e"
+
 # Bot Discord: cek mention/balas pesan tiap menit (tanpa VPS).
 # [triggers] harus di paling bawah supaya kv_namespaces/routes tidak ikut
 # terserap ke tabel ini.

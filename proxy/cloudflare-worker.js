@@ -102,11 +102,11 @@ async function ipRateLimitAllowed(env, request, account, config) {
   const limits = { free: 30, vip: 90, pro: 120, guest: 10 };
   const limit = Math.max(1, Number(config && config.ipRpm) || 0) ||
     (limits[tier] || limits.free);
-  const used = Number(await env.PB_KV.get(key)) || 0;
+  const used = Number(await pbStore(env).get(key)) || 0;
   if (used >= limit) return false;
   // Key sudah dipotong per menit → TTL 60 detik. TTL 2 menit membuat key
   // menit lama bertumpang tindih dengan bucket baru saat KV masih konsisten.
-  await env.PB_KV.put(key, String(used + 1), { expirationTtl: 60 });
+  await pbStore(env).put(key, String(used + 1), { expirationTtl: 60 });
   return true;
 }
 
@@ -279,10 +279,10 @@ function cleanWallet(input, fallbackId) {
 }
 
 async function getPlans(env) {
-  const stored = await getJson(env.PB_KV, 'plans', null);
+  const stored = await getJson(pbStore(env), 'plans', null);
   if (!Array.isArray(stored) || stored.length === 0) {
     // Seed default sekali supaya dashboard langsung menampilkan paket.
-    await env.PB_KV.put('plans', JSON.stringify(DEFAULT_PLANS));
+    await pbStore(env).put('plans', JSON.stringify(DEFAULT_PLANS));
     return DEFAULT_PLANS.map((p) => ({ ...p }));
   }
   const cleaned = [];
@@ -297,9 +297,9 @@ async function getPlans(env) {
 }
 
 async function getWallets(env) {
-  const stored = await getJson(env.PB_KV, 'payment_wallets', null);
+  const stored = await getJson(pbStore(env), 'payment_wallets', null);
   if (!Array.isArray(stored) || stored.length === 0) {
-    await env.PB_KV.put('payment_wallets', JSON.stringify(DEFAULT_WALLETS));
+    await pbStore(env).put('payment_wallets', JSON.stringify(DEFAULT_WALLETS));
     return DEFAULT_WALLETS.map((w) => ({ ...w }));
   }
   const cleaned = [];
@@ -329,13 +329,13 @@ function saleStockKeyOf(plan) {
 }
 
 async function getPlanUserLimitMap(env) {
-  const stored = await getJson(env.PB_KV, PLAN_USER_LIMIT_KEY, {});
+  const stored = await getJson(pbStore(env), PLAN_USER_LIMIT_KEY, {});
   return stored && typeof stored === 'object' && !Array.isArray(stored)
     ? stored : {};
 }
 
 async function savePlanUserLimitMap(env, map) {
-  await env.PB_KV.put(PLAN_USER_LIMIT_KEY, JSON.stringify(map || {}));
+  await pbStore(env).put(PLAN_USER_LIMIT_KEY, JSON.stringify(map || {}));
 }
 
 /// Cek & naikkan counter pembelian user (kalikan hanya saat sale aktif).
@@ -369,13 +369,13 @@ async function restorePlanUserLimit(env, stockKey, accountId) {
 }
 
 async function getPlanStockMap(env) {
-  const stored = await getJson(env.PB_KV, PLAN_STOCK_KEY, {});
+  const stored = await getJson(pbStore(env), PLAN_STOCK_KEY, {});
   return stored && typeof stored === 'object' && !Array.isArray(stored)
     ? stored : {};
 }
 
 async function savePlanStockMap(env, map) {
-  await env.PB_KV.put(PLAN_STOCK_KEY, JSON.stringify(map || {}));
+  await pbStore(env).put(PLAN_STOCK_KEY, JSON.stringify(map || {}));
 }
 
 /// Info stok plan: `{ total, sold, left }` atau null kalau tidak terbatas.
@@ -389,7 +389,7 @@ function saleStockInfo(plan, stockMap, saleActive) {
 }
 
 async function getPlanOrders(env) {
-  const stored = await getJson(env.PB_KV, 'plan_orders', []);
+  const stored = await getJson(pbStore(env), 'plan_orders', []);
   // Lazy purge setiap kali dibaca: bukti >3 hari dihapus otomatis walaupun
   // cron Cloudflare tidak tersedia di akun (butuh workers.dev subdomain).
   const cutoff = Date.now() - 3 * MS_PER_DAY;
@@ -403,7 +403,7 @@ async function getPlanOrders(env) {
   }
   if (changed) {
     try {
-      await env.PB_KV.put('plan_orders', JSON.stringify(stored));
+      await pbStore(env).put('plan_orders', JSON.stringify(stored));
     } catch (_) {
       // KV write gagal — jangan gagalkan read.
     }
@@ -413,7 +413,7 @@ async function getPlanOrders(env) {
 
 async function savePlanOrders(env, orders) {
   // Simpan paling banyak 200 pesanan terakhir.
-  await env.PB_KV.put('plan_orders', JSON.stringify(orders.slice(0, 200)));
+  await pbStore(env).put('plan_orders', JSON.stringify(orders.slice(0, 200)));
 }
 
 // ── Keamanan unggah media (bukti pembayaran, lampiran) ─────────────
@@ -683,6 +683,87 @@ function textResponse(request, status, message) {
   });
 }
 
+// ── Penyimpanan state: D1 (utama) dengan fallback KV ──────────────────
+// D1 gratis punya kuota ~100.000 row write/hari vs KV 1.000 write/hari, dan
+// konsisten (tidak eventual) — penting untuk saldo & req per server.
+// Semua pemanggil memakai `pbStore(env)` yang API-nya identik dengan KV.
+const storeCache = new WeakMap();
+function pbStore(env) {
+  if (storeCache.has(env)) return storeCache.get(env);
+  const db = env.PB_D1;
+  if (!db) {
+    // Belum ada binding D1 (test / deploy lama) → pakai KV seperti biasa.
+    storeCache.set(env, env.PB_KV);
+    return env.PB_KV;
+  }
+  const store = {
+    async get(key) {
+      const k = String(key);
+      const row = await db.prepare(
+        'SELECT value, expiresAt FROM kv_store WHERE key = ?')
+        .bind(k).first();
+      if (!row) {
+        // Auto-migrasi: key lama belum ada di D1 → ambil dari KV sekali,
+        // lalu tulis ke D1 supaya request berikutnya langsung dari sana.
+        const raw = await env.PB_KV.get(k);
+        if (raw != null) {
+          // KV tidak memberi tahu sisa TTL saat migrasi, pakai TTL default
+          // per pola key supaya sesi/cache lama tidak awet selamanya.
+          const ttl = /^session:/.test(k) ? 2592000
+            : /^desktop_login:/.test(k) ? 300
+            : /^rpm:/.test(k) ? 60
+            : /^bot_|^models_cache:|^config_models_cache/.test(k) ? 3600
+            : 0;
+          await store.put(k, raw, ttl ? { expirationTtl: ttl } : undefined)
+            .catch(() => {});
+        }
+        return raw == null ? null : String(raw);
+      }
+      if (row.expiresAt && Number(row.expiresAt) <= Date.now()) {
+        await db.prepare('DELETE FROM kv_store WHERE key = ?')
+          .bind(k).run().catch(() => {});
+        return null;
+      }
+      return row.value == null ? null : String(row.value);
+    },
+    async put(key, value, options) {
+      const ttl = Number(options && options.expirationTtl) || 0;
+      const expiresAt = ttl > 0 ? Date.now() + ttl * 1000 : null;
+      await db.prepare(
+        'INSERT INTO kv_store (key, value, expiresAt) VALUES (?, ?, ?) ' +
+        'ON CONFLICT(key) DO UPDATE SET value = excluded.value, ' +
+        'expiresAt = excluded.expiresAt')
+        .bind(String(key), String(value), expiresAt).run();
+    },
+    async delete(key) {
+      await db.prepare('DELETE FROM kv_store WHERE key = ?')
+        .bind(String(key)).run();
+      await env.PB_KV.delete(String(key)).catch(() => {});
+    },
+    async list(opts = {}) {
+      const prefix = String(opts.prefix || '');
+      const limit = Math.min(10000, Math.max(1, Number(opts.limit) || 10000));
+      const rows = await db.prepare(
+        'SELECT key FROM kv_store WHERE key LIKE ? ' +
+        'AND (expiresAt IS NULL OR expiresAt > ?) ORDER BY key LIMIT ?')
+        .bind(prefix + '%', Date.now(), limit).all();
+      // Gabungkan key KV yang belum termigrasi (auto-migrasi saat dibaca).
+      const kvListing = await env.PB_KV.list(opts).catch(() => ({ keys: [] }));
+      const names = [...new Set([
+        ...(rows.results || []).map((r) => r.key),
+        ...(kvListing.keys || []).map((r) => r.name),
+      ])].sort().slice(0, limit);
+      return {
+        keys: names.map((name) => ({ name })),
+        list_complete: true,
+        cursor: '',
+      };
+    },
+  };
+  storeCache.set(env, store);
+  return store;
+}
+
 async function getJson(kv, key, fallback) {
   const raw = await kv.get(key);
   if (!raw) return fallback;
@@ -694,7 +775,7 @@ async function getJson(kv, key, fallback) {
 }
 
 async function getConfig(env) {
-  const stored = await getJson(env.PB_KV, CONFIG_KEY, {});
+  const stored = await getJson(pbStore(env), CONFIG_KEY, {});
   const storedRpm = stored.rpm && typeof stored.rpm === 'object' ? stored.rpm : {};
   return {
     ...DEFAULT_CONFIG,
@@ -776,7 +857,7 @@ function cleanPortfolio(input) {
 const CACHE_STATS_KEY = 'cache_stats';
 
 async function cachedJson(env, key, ttlSeconds, producer) {
-  const raw = await env.PB_KV.get(key);
+  const raw = await pbStore(env).get(key);
   if (raw) {
     try {
       const parsed = JSON.parse(raw);
@@ -788,7 +869,7 @@ async function cachedJson(env, key, ttlSeconds, producer) {
   }
   const value = await producer();
   try {
-    await env.PB_KV.put(key, JSON.stringify(value), {
+    await pbStore(env).put(key, JSON.stringify(value), {
       expirationTtl: ttlSeconds,
     });
   } catch (_) {
@@ -800,7 +881,7 @@ async function cachedJson(env, key, ttlSeconds, producer) {
 
 async function recordCacheStat(env, hit) {
   try {
-    const stats = await getJson(env.PB_KV, CACHE_STATS_KEY, {});
+    const stats = await getJson(pbStore(env), CACHE_STATS_KEY, {});
     const hour = new Date().toISOString().slice(0, 13); // YYYY-MM-DDTHH
     const bucket = stats[hour] || { hits: 0, misses: 0 };
     if (hit) bucket.hits = (Number(bucket.hits) || 0) + 1;
@@ -808,7 +889,7 @@ async function recordCacheStat(env, hit) {
     stats[hour] = bucket;
     const keys = Object.keys(stats).sort();
     while (keys.length > 48) delete stats[keys.shift()];
-    await env.PB_KV.put(CACHE_STATS_KEY, JSON.stringify(stats));
+    await pbStore(env).put(CACHE_STATS_KEY, JSON.stringify(stats));
   } catch (_) {
     // Statistik tidak boleh menggagalkan request.
   }
@@ -816,7 +897,7 @@ async function recordCacheStat(env, hit) {
 
 /// Statistik cache 24 jam terakhir: hit rate + jumlah hit/miss per jam.
 async function cacheStats(env) {
-  const stats = await getJson(env.PB_KV, CACHE_STATS_KEY, {});
+  const stats = await getJson(pbStore(env), CACHE_STATS_KEY, {});
   const now = new Date();
   const hours = [];
   let hits = 0;
@@ -878,7 +959,7 @@ async function recordModelUsage(env, modelId, sample = {}) {
   const id = String(modelId || '').trim();
   if (!id) return;
   try {
-    const stats = await getJson(env.PB_KV, MODEL_STATS_KEY, {});
+    const stats = await getJson(pbStore(env), MODEL_STATS_KEY, {});
     const entry = stats[id] || emptyModelStat();
     const promptTokens = Math.max(0, Number(sample.promptTokens) || 0);
     const cachedTokens = Math.max(0, Number(sample.cachedTokens) || 0);
@@ -923,7 +1004,7 @@ async function recordModelUsage(env, modelId, sample = {}) {
         delete stats[old];
       }
     }
-    await env.PB_KV.put(MODEL_STATS_KEY, JSON.stringify(stats));
+    await pbStore(env).put(MODEL_STATS_KEY, JSON.stringify(stats));
   } catch (_) {
     // Statistik tidak boleh menggagalkan request.
   }
@@ -957,7 +1038,7 @@ async function recordAccountUsage(env, account, sample = {}) {
   if (!accountId) return;
   try {
     const key = `${ACCOUNT_USAGE_PREFIX}${accountId}`;
-    const data = (await getJson(env.PB_KV, key, null)) || emptyAccountUsage();
+    const data = (await getJson(pbStore(env), key, null)) || emptyAccountUsage();
     const at = Number(sample.at) || Date.now();
     const error = sample.ok === false || sample.error
       ? String(sample.error || 'Request gagal.').slice(0, 400)
@@ -1040,13 +1121,13 @@ async function recordAccountUsage(env, account, sample = {}) {
     });
     data.events = events.slice(0, ACCOUNT_USAGE_MAX_EVENTS);
     data.updatedAt = at;
-    await env.PB_KV.put(key, JSON.stringify(data));
+    await pbStore(env).put(key, JSON.stringify(data));
 
     // Request GAGAL juga harus terlihat di dashboard admin. Request sukses
     // sudah dicatat `chargeUsage` — jangan duplikat di sini.
     if (!ok) {
       try {
-        const logs = await getJson(env.PB_KV, 'usage_logs', []);
+        const logs = await getJson(pbStore(env), 'usage_logs', []);
         logs.push({
           accountId: String(account.id),
           accountName: String(account.name || ''),
@@ -1066,7 +1147,7 @@ async function recordAccountUsage(env, account, sample = {}) {
           timestamp: at,
         });
         if (logs.length > 200) logs.splice(0, logs.length - 200);
-        await env.PB_KV.put('usage_logs', JSON.stringify(logs));
+        await pbStore(env).put('usage_logs', JSON.stringify(logs));
       } catch (_) {}
     }
   } catch (_) {
@@ -1078,7 +1159,7 @@ async function recordAccountUsage(env, account, sample = {}) {
 async function accountUsageSummary(env, account) {
   const accountId = account && account.id;
   const data = (accountId
-    ? await getJson(env.PB_KV, `${ACCOUNT_USAGE_PREFIX}${accountId}`, null)
+    ? await getJson(pbStore(env), `${ACCOUNT_USAGE_PREFIX}${accountId}`, null)
     : null) || emptyAccountUsage();
   const days = (data.days && typeof data.days === 'object') ? data.days : {};
 
@@ -1234,8 +1315,8 @@ function modelHourlyCache(rawHours) {
 /// model yang belum pernah dipakai tetap muncul (dengan angka 0).
 async function modelCacheStats(env) {
   const [stats, models] = await Promise.all([
-    getJson(env.PB_KV, MODEL_STATS_KEY, {}),
-    getJson(env.PB_KV, 'server_models', []),
+    getJson(pbStore(env), MODEL_STATS_KEY, {}),
+    getJson(pbStore(env), 'server_models', []),
   ]);
   const nameById = new Map();
   for (const model of models) {
@@ -1484,7 +1565,7 @@ function parseSkillMarkdown(raw) {
 /// Skill yang berlaku untuk model ini: terikat model tertentu ATAU kategori
 /// yang cocok dengan nama model. Skill kategori `claude` hanya untuk Claude.
 async function modelSkillsFor(env, modelConfig) {
-  const stored = await getJson(env.PB_KV, MODEL_SKILLS_KEY, []);
+  const stored = await getJson(pbStore(env), MODEL_SKILLS_KEY, []);
   if (!Array.isArray(stored) || !stored.length) return [];
   const ids = new Set(
     [modelConfig.modelId, modelConfig.backendModelId]
@@ -1826,7 +1907,7 @@ function cleanApiProvider(body, existing) {
 }
 
 async function apiProviderList(env) {
-  const list = await getJson(env.PB_KV, API_PROVIDERS_KEY, []);
+  const list = await getJson(pbStore(env), API_PROVIDERS_KEY, []);
   return Array.isArray(list) ? list : [];
 }
 
@@ -2728,12 +2809,12 @@ function saveRpmState(env, accountId, state, ttlSeconds) {
     models: state.models,
   });
   try {
-    return env.PB_KV.put(`rpm:${accountId}`, payload, {
+    return pbStore(env).put(`rpm:${accountId}`, payload, {
       expirationTtl: Math.max(ttlSeconds, 60),
     });
   } catch {
     // Mock KV lama / KV tanpa opsi tetap harus menyimpan angka.
-    return env.PB_KV.put(`rpm:${accountId}`, payload);
+    return pbStore(env).put(`rpm:${accountId}`, payload);
   }
 }
 
@@ -2758,7 +2839,7 @@ function rpmPeriodState(config, nowMs) {
 async function rpmState(env, accountId, config, nowMs) {
   const period = rpmPeriodState(config, nowMs);
   let models = {};
-  const raw = await env.PB_KV.get(`rpm:${accountId}`);
+  const raw = await pbStore(env).get(`rpm:${accountId}`);
   if (raw) {
     try {
       const parsed = JSON.parse(raw);
@@ -3068,7 +3149,7 @@ async function handleApiProviders(request, env, pathname) {
       }
       list.push(entry);
     }
-    await env.PB_KV.put(API_PROVIDERS_KEY, JSON.stringify(list));
+    await pbStore(env).put(API_PROVIDERS_KEY, JSON.stringify(list));
     await invalidateModelCaches(env);
     return jsonResponse(request, 200, {
       ok: true,
@@ -3083,7 +3164,7 @@ async function handleApiProviders(request, env, pathname) {
     const list = await apiProviderList(env);
     const filtered = list.filter(
       (p) => slugProviderId(p.id) !== slugProviderId(id));
-    await env.PB_KV.put(API_PROVIDERS_KEY, JSON.stringify(filtered));
+    await pbStore(env).put(API_PROVIDERS_KEY, JSON.stringify(filtered));
     await invalidateModelCaches(env);
     return jsonResponse(request, 200, { ok: true, deleted: id });
   }
@@ -3213,11 +3294,11 @@ function ensureMembershipPlan(account) {
 /// dipakai.
 async function resetRpmUsage(env, accountId) {
   try {
-    await env.PB_KV.delete(`rpm:${accountId}`);
+    await pbStore(env).delete(`rpm:${accountId}`);
   } catch {
     // KV lama tanpa opsi delete → timpa dengan state kosong.
     try {
-      await env.PB_KV.put(`rpm:${accountId}`,
+      await pbStore(env).put(`rpm:${accountId}`,
         JSON.stringify({ period: '', models: {} }));
     } catch {
       // Abaikan — reset bersifat best effort.
@@ -3242,7 +3323,7 @@ async function applyPlanExpiry(env, account) {
     const alreadyReset = String(account.rpmResetMarker || '') === planId;
     if (!alreadyReset) next.rpmResetMarker = planId;
     delete next.plan;
-    await env.PB_KV.put(`account:${account.id}`, JSON.stringify(next));
+    await pbStore(env).put(`account:${account.id}`, JSON.stringify(next));
     // Jatah RPM direset sekali per downgrade — user Free melihat jatah segar.
     if (!alreadyReset) {
       await resetRpmUsage(env, account.id);
@@ -3255,7 +3336,7 @@ async function applyPlanExpiry(env, account) {
   if ((tier === 'vip' || tier === 'pro') && !active) {
     const next = { ...account };
     ensureMembershipPlan(next);
-    await env.PB_KV.put(`account:${account.id}`, JSON.stringify(next));
+    await pbStore(env).put(`account:${account.id}`, JSON.stringify(next));
     return next;
   }
   return account;
@@ -3282,7 +3363,7 @@ async function resetExhaustedToken(env, account) {
   if (tokenBalance <= 0 || tokenUsed < tokenBalance) {
     if (exhaustedAt > 0) {
       const next = { ...account, tokenExhaustedAt: 0 };
-      await env.PB_KV.put(`account:${next.id}`, JSON.stringify(next));
+      await pbStore(env).put(`account:${next.id}`, JSON.stringify(next));
       return next;
     }
     return account;
@@ -3302,7 +3383,7 @@ async function resetExhaustedToken(env, account) {
   // Baru habis untuk pertama kalinya: catat waktunya, kuota belum reset.
   if (exhaustedAt <= 0) {
     const next = { ...account, tokenExhaustedAt: now };
-    await env.PB_KV.put(`account:${next.id}`, JSON.stringify(next));
+    await pbStore(env).put(`account:${next.id}`, JSON.stringify(next));
     return next;
   }
 
@@ -3316,7 +3397,7 @@ async function resetExhaustedToken(env, account) {
     lastReset: now,
     tokenExhaustedAt: 0,
   };
-  await env.PB_KV.put(`account:${next.id}`, JSON.stringify(next));
+  await pbStore(env).put(`account:${next.id}`, JSON.stringify(next));
   return next;
 }
 
@@ -3330,18 +3411,18 @@ async function applyAccountLifecycle(env, account) {
 async function sessionAccount(env, request) {
   const token = bearerToken(request);
   if (!token) return null;
-  const accountId = await env.PB_KV.get(`session:${token}`);
+  const accountId = await pbStore(env).get(`session:${token}`);
   if (!accountId) return null;
-  const account = await getJson(env.PB_KV, `account:${accountId}`, null);
+  const account = await getJson(pbStore(env), `account:${accountId}`, null);
   if (!account) return null;
   return { token, account: await applyAccountLifecycle(env, account) };
 }
 
 async function accountBySessionToken(env, token) {
   if (!token) return null;
-  const accountId = await env.PB_KV.get(`session:${token}`);
+  const accountId = await pbStore(env).get(`session:${token}`);
   if (!accountId) return null;
-  const account = await getJson(env.PB_KV, `account:${accountId}`, null);
+  const account = await getJson(pbStore(env), `account:${accountId}`, null);
   return account ? { token, account } : null;
 }
 
@@ -3358,7 +3439,7 @@ async function handleDesktopAuth(request, env, pathname) {
     const code = crypto.randomUUID().replace(/-/g, '') +
       crypto.randomUUID().replace(/-/g, '').slice(0, 8);
     const expiresAt = Date.now() + DESKTOP_LOGIN_TTL_MS;
-    await env.PB_KV.put(`desktop_login:${code}`, JSON.stringify({
+    await pbStore(env).put(`desktop_login:${code}`, JSON.stringify({
       status: 'pending', createdAt: Date.now(), expiresAt,
     }), { expirationTtl: Math.ceil(DESKTOP_LOGIN_TTL_MS / 1000) });
     const pretty = code.toUpperCase().replace(/(.{4})/g, '$1-').replace(/-$/, '');
@@ -3375,14 +3456,14 @@ async function handleDesktopAuth(request, env, pathname) {
     try { body = await request.json(); } catch { body = {}; }
     const code = normalizeDesktopCode(body.code);
     if (!code) return jsonResponse(request, 400, { error: 'Missing code.' });
-    const entry = await getJson(env.PB_KV, `desktop_login:${code}`, null);
+    const entry = await getJson(pbStore(env), `desktop_login:${code}`, null);
     if (!entry || (Number(entry.expiresAt) || 0) <= Date.now()) {
       return jsonResponse(request, 410, { error: 'Kode login kedaluwarsa.' });
     }
     if (entry.status !== 'approved') {
       return jsonResponse(request, 428, { status: 'pending' });
     }
-    await env.PB_KV.delete(`desktop_login:${code}`);
+    await pbStore(env).delete(`desktop_login:${code}`);
     return jsonResponse(request, 200, {
       status: 'ok',
       token: entry.token,
@@ -3398,11 +3479,11 @@ async function handleDesktopAuth(request, env, pathname) {
     if (!session) {
       return jsonResponse(request, 401, { error: 'Session tidak valid.' });
     }
-    const entry = await getJson(env.PB_KV, `desktop_login:${code}`, null);
+    const entry = await getJson(pbStore(env), `desktop_login:${code}`, null);
     if (!entry || (Number(entry.expiresAt) || 0) <= Date.now()) {
       return jsonResponse(request, 410, { error: 'Kode login kedaluwarsa.' });
     }
-    await env.PB_KV.put(`desktop_login:${code}`, JSON.stringify({
+    await pbStore(env).put(`desktop_login:${code}`, JSON.stringify({
       ...entry,
       status: 'approved',
       token: sessionToken,
@@ -3431,9 +3512,9 @@ async function accountFromBearer(env, request) {
     const discordId = String(request.headers.get('x-pb-discord-id') || '').trim();
     if (botCfg.enabled && botTokenHeader === String(botCfg.botToken || '') &&
         botTokenHeader.length > 0 && discordId) {
-      const linked = await env.PB_KV.get(`link:${discordId}`);
+      const linked = await pbStore(env).get(`link:${discordId}`);
       const account = linked
-        ? await getJson(env.PB_KV, `account:${linked}`, null) : null;
+        ? await getJson(pbStore(env), `account:${linked}`, null) : null;
       if (account) {
         return {
           account: await applyAccountLifecycle(env, account),
@@ -3450,10 +3531,10 @@ async function accountFromBearer(env, request) {
     };
   }
   const keyHash = await hashApiKey(bearer);
-  const keyData = await getJson(env.PB_KV, `apikey:${keyHash}`, null);
+  const keyData = await getJson(pbStore(env), `apikey:${keyHash}`, null);
   if (keyData) {
     if (keyData.deleteAt && Date.now() >= keyData.deleteAt) {
-      await env.PB_KV.delete(`apikey:${keyHash}`);
+      await pbStore(env).delete(`apikey:${keyHash}`);
       return { status: 401, error: 'API key has been deleted.' };
     }
     if (keyData.deleteAt) {
@@ -3464,7 +3545,7 @@ async function accountFromBearer(env, request) {
       };
     }
     const account = await getJson(
-      env.PB_KV, `account:${keyData.accountId}`, null);
+      pbStore(env), `account:${keyData.accountId}`, null);
     return account
       ? {
           account: await applyAccountLifecycle(env, account),
@@ -3474,9 +3555,9 @@ async function accountFromBearer(env, request) {
   }
   // Bukan API key → coba session token login. Nilai session di KV adalah
   // string accountId (bukan JSON).
-  const sessionAccountId = await env.PB_KV.get(`session:${bearer}`);
+  const sessionAccountId = await pbStore(env).get(`session:${bearer}`);
   const account = sessionAccountId
-    ? await getJson(env.PB_KV, `account:${sessionAccountId}`, null)
+    ? await getJson(pbStore(env), `account:${sessionAccountId}`, null)
     : null;
   return account
     ? { account: await applyAccountLifecycle(env, account) }
@@ -3492,8 +3573,8 @@ async function handleAuth(request, env, pathname) {
     // saat start) tidak membaca KV terus-menerus. Hit rate-nya tampil di
     // tab Model List sebagai statistik.
     const cached = await cachedJson(env, 'config_models_cache', 60, async () => {
-      const serverModels = await getJson(env.PB_KV, 'server_models', []);
-      const mgrServers = await getJson(env.PB_KV, 'mgr_servers', []);
+      const serverModels = await getJson(pbStore(env), 'server_models', []);
+      const mgrServers = await getJson(pbStore(env), 'mgr_servers', []);
       // Daftar server publik (tanpa secret/API key backend). Dipakai aplikasi
       // untuk tab Model List dan provider Local AI. Alamat internal server
       // (IP VPS / tunnel) tidak ikut publicized.
@@ -3672,14 +3753,14 @@ async function handleAuth(request, env, pathname) {
     }
 
     // Resolve the account: direct link first, then a pre-linked row.
-    let accountId = await env.PB_KV.get(`link:${discordId}`);
+    let accountId = await pbStore(env).get(`link:${discordId}`);
     let account = accountId
-      ? await getJson(env.PB_KV, `account:${accountId}`, null)
+      ? await getJson(pbStore(env), `account:${accountId}`, null)
       : null;
     if (!account) {
-      const list = await env.PB_KV.list({ prefix: 'account:' });
+      const list = await pbStore(env).list({ prefix: 'account:' });
       for (const key of list.keys) {
-        const candidate = await getJson(env.PB_KV, key.name, null);
+        const candidate = await getJson(pbStore(env), key.name, null);
         if (candidate && String(candidate.discordId || '') === discordId) {
           accountId = String(candidate.id);
           account = candidate;
@@ -3716,7 +3797,7 @@ async function handleAuth(request, env, pathname) {
       return jsonResponse(request, 403, { error: 'This account is banned.' });
     }
     // ACC Discord → isi otomatis channel/server terakhir tempat bot dipakai.
-    const botAccess = await getJson(env.PB_KV, BOT_ACCESS_KEY, null);
+    const botAccess = await getJson(pbStore(env), BOT_ACCESS_KEY, null);
     const botUser = botAccess && botAccess.users && botAccess.users[discordId];
     if (botUser) {
       account.discordChannelId =
@@ -3724,11 +3805,11 @@ async function handleAuth(request, env, pathname) {
       account.discordGuildId =
         String(botUser.guildId || account.discordGuildId || '');
     }
-    await env.PB_KV.put(`account:${accountId}`, JSON.stringify(account));
-    await env.PB_KV.put(`link:${discordId}`, accountId);
+    await pbStore(env).put(`account:${accountId}`, JSON.stringify(account));
+    await pbStore(env).put(`link:${discordId}`, accountId);
 
     const sessionToken = `${crypto.randomUUID()}${crypto.randomUUID()}`.replace(/-/g, '');
-    await env.PB_KV.put(`session:${sessionToken}`, accountId, {
+    await pbStore(env).put(`session:${sessionToken}`, accountId, {
       expirationTtl: SESSION_TTL_SECONDS,
     });
     // Simpan claim short-lived (TTL 5 menit) — dipakai aplikasi native (desktop)
@@ -3737,7 +3818,7 @@ async function handleAuth(request, env, pathname) {
     const clientState = body && body.state ? String(body.state).trim() : '';
     if (clientState) {
       try {
-        await env.PB_KV.put(
+        await pbStore(env).put(
           `desktop_claim:${clientState}`,
           JSON.stringify({
             token: sessionToken,
@@ -3779,7 +3860,7 @@ async function handleAuth(request, env, pathname) {
     const key = `desktop_claim:${state}`;
     let claim = null;
     try {
-      claim = await getJson(env.PB_KV, key, null);
+      claim = await getJson(pbStore(env), key, null);
     } catch {
       claim = null;
     }
@@ -3790,7 +3871,7 @@ async function handleAuth(request, env, pathname) {
       });
     }
     try {
-      await env.PB_KV.delete(key);
+      await pbStore(env).delete(key);
     } catch {
       // Gagal menghapus tidak fatal — TTL otomatis membersihkan.
     }
@@ -3839,7 +3920,7 @@ async function handleAuth(request, env, pathname) {
 
   if (pathname === '/api/auth/logout' && request.method === 'POST') {
     const token = bearerToken(request);
-    if (token) await env.PB_KV.delete(`session:${token}`);
+    if (token) await pbStore(env).delete(`session:${token}`);
     return jsonResponse(request, 200, { ok: true });
   }
 
@@ -3890,7 +3971,7 @@ async function handleDeviceVisit(request, env) {
   // Device yang sudah di-ban admin (dari dashboard) tidak akan dicatat
   // sebagai kunjungan aktif lagi.
   try {
-    const bannedList = await getJson(env.PB_KV, 'banned_devices', []);
+    const bannedList = await getJson(pbStore(env), 'banned_devices', []);
     const isBanned = (Array.isArray(bannedList) ? bannedList : []).some(
       (b) => String(b || '') === id,
     );
@@ -3932,7 +4013,7 @@ async function handleDeviceVisit(request, env) {
   };
 
   try {
-    const logs = await getJson(env.PB_KV, 'device_logs', []);
+    const logs = await getJson(pbStore(env), 'device_logs', []);
     const index = logs.findIndex((item) => String(item.id || '') === id);
     if (index >= 0) {
       entry.firstSeen = Number(logs[index].firstSeen) || now;
@@ -3945,7 +4026,7 @@ async function handleDeviceVisit(request, env) {
       logs.sort((a, b) => (Number(b.lastSeen) || 0) - (Number(a.lastSeen) || 0));
       logs.length = 300;
     }
-    await env.PB_KV.put('device_logs', JSON.stringify(logs));
+    await pbStore(env).put('device_logs', JSON.stringify(logs));
   } catch (error) {
     return jsonResponse(request, 500, {
       error: `Could not record device: ${error}`,
@@ -3972,7 +4053,7 @@ async function handleAdmin(request, env, pathname) {
   // dan ringkasan pool key tiap provider (health monitor).
   if (pathname === '/api/admin/metrics' && request.method === 'GET') {
     const today = usageDayKey(Date.now());
-    const listing = await env.PB_KV.list({ prefix: ACCOUNT_USAGE_PREFIX });
+    const listing = await pbStore(env).list({ prefix: ACCOUNT_USAGE_PREFIX });
     let requests = 0;
     let promptTokens = 0;
     let completionTokens = 0;
@@ -3981,7 +4062,7 @@ async function handleAdmin(request, env, pathname) {
     const allDays = new Map();
     const modelTotals = new Map();
     for (const key of listing.keys || []) {
-      const data = await getJson(env.PB_KV, key.name, null);
+      const data = await getJson(pbStore(env), key.name, null);
       if (!data) continue;
       for (const [dayKey, day] of Object.entries(data.days || {})) {
         const agg = allDays.get(dayKey) ||
@@ -4053,7 +4134,7 @@ async function handleAdmin(request, env, pathname) {
   // GET /api/admin/device-logs — perangkat yang pernah membuka aplikasi,
   // lengkap dengan akun (kalau login) dan IP publik dari Cloudflare.
   if (pathname === '/api/admin/device-logs' && request.method === 'GET') {
-    const logs = await getJson(env.PB_KV, 'device_logs', []);
+    const logs = await getJson(pbStore(env), 'device_logs', []);
     logs.sort((a, b) => (Number(b.lastSeen) || 0) - (Number(a.lastSeen) || 0));
     return jsonResponse(request, 200, { logs });
   }
@@ -4067,7 +4148,7 @@ async function handleAdmin(request, env, pathname) {
     } catch {
       body = {};
     }
-    const logs = await getJson(env.PB_KV, 'device_logs', []);
+    const logs = await getJson(pbStore(env), 'device_logs', []);
     const id = body && body.id ? String(body.id) : '';
     let next = logs;
     if (id) {
@@ -4079,7 +4160,7 @@ async function handleAdmin(request, env, pathname) {
         error: 'Sebutkan id perangkat yang mau dihapus (atau all: true).',
       });
     }
-    await env.PB_KV.put('device_logs', JSON.stringify(next));
+    await pbStore(env).put('device_logs', JSON.stringify(next));
     return jsonResponse(request, 200, {
       ok: true,
       removed: logs.length - next.length,
@@ -4100,16 +4181,16 @@ async function handleAdmin(request, env, pathname) {
     if (!id) {
       return jsonResponse(request, 400, { error: 'Missing device id.' });
     }
-    const logs = await getJson(env.PB_KV, 'device_logs', []);
+    const logs = await getJson(pbStore(env), 'device_logs', []);
     const target = (Array.isArray(logs) ? logs : []).find(
       (l) => String(l.id || '') === id,
     );
     const deviceKey = target ? String(target.id || '') : id;
-    const banned = await getJson(env.PB_KV, 'banned_devices', []);
+    const banned = await getJson(pbStore(env), 'banned_devices', []);
     const list = Array.isArray(banned) ? banned.map((b) => String(b)) : [];
     if (!list.includes(deviceKey)) {
       list.push(deviceKey);
-      await env.PB_KV.put('banned_devices', JSON.stringify(list));
+      await pbStore(env).put('banned_devices', JSON.stringify(list));
     }
     return jsonResponse(request, 200, { ok: true, banned: deviceKey });
   }
@@ -4117,7 +4198,7 @@ async function handleAdmin(request, env, pathname) {
   // GET /api/admin/model-stats — cache/pemakaian per model untuk dashboard.
   if (pathname === '/api/admin/model-stats' && request.method === 'GET') {
     const rows = await modelCacheStats(env);
-    const models = await getJson(env.PB_KV, 'server_models', []);
+    const models = await getJson(pbStore(env), 'server_models', []);
     const byId = new Map(models.map((m) => [String(m.modelId), m]));
     return jsonResponse(request, 200, {
       models: rows.map((row) => {
@@ -4139,7 +4220,7 @@ async function handleAdmin(request, env, pathname) {
   // tempat isi file MD boleh dibaca — endpoint publik TIDAK pernah
   // mengembalikan `body`/`md`, supaya isi skill tidak bocor ke user.
   if (pathname === '/api/admin/model-skills') {
-    const stored = await getJson(env.PB_KV, MODEL_SKILLS_KEY, []);
+    const stored = await getJson(pbStore(env), MODEL_SKILLS_KEY, []);
     const list = Array.isArray(stored) ? stored : [];
     if (request.method === 'GET') {
       return jsonResponse(request, 200, { skills: list });
@@ -4196,7 +4277,7 @@ async function handleAdmin(request, env, pathname) {
         createdAt: Date.now(),
       };
       const next = [...list, entry].slice(-200);
-      await env.PB_KV.put(MODEL_SKILLS_KEY, JSON.stringify(next));
+      await pbStore(env).put(MODEL_SKILLS_KEY, JSON.stringify(next));
       return jsonResponse(request, 200, { ok: true, skills: next });
     }
     return jsonResponse(request, 405, { error: 'Use GET or POST.' });
@@ -4205,10 +4286,10 @@ async function handleAdmin(request, env, pathname) {
       request.method === 'DELETE') {
     const id = decodeURIComponent(
       pathname.slice('/api/admin/model-skills/'.length));
-    const stored = await getJson(env.PB_KV, MODEL_SKILLS_KEY, []);
+    const stored = await getJson(pbStore(env), MODEL_SKILLS_KEY, []);
     const list = Array.isArray(stored) ? stored : [];
     const next = list.filter((s) => !(s && s.id === id));
-    await env.PB_KV.put(MODEL_SKILLS_KEY, JSON.stringify(next));
+    await pbStore(env).put(MODEL_SKILLS_KEY, JSON.stringify(next));
     return jsonResponse(request, 200, { ok: true, skills: next });
   }
 
@@ -4444,16 +4525,16 @@ async function handleAdmin(request, env, pathname) {
       if (!next.tiers.includes(next.defaultTier)) {
         next.tiers.unshift(next.defaultTier);
       }
-      await env.PB_KV.put(CONFIG_KEY, JSON.stringify(next));
+      await pbStore(env).put(CONFIG_KEY, JSON.stringify(next));
       return jsonResponse(request, 200, { ok: true });
     }
   }
 
   if (pathname === '/api/admin/accounts' && request.method === 'GET') {
-    const list = await env.PB_KV.list({ prefix: 'account:' });
+    const list = await pbStore(env).list({ prefix: 'account:' });
     const accounts = [];
     for (const key of list.keys) {
-      const account = await getJson(env.PB_KV, key.name, null);
+      const account = await getJson(pbStore(env), key.name, null);
       if (account) accounts.push(await applyPlanExpiry(env, account));
     }
     accounts.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
@@ -4474,7 +4555,7 @@ async function handleAdmin(request, env, pathname) {
         return jsonResponse(request, 400, { error: 'Missing account body.' });
       }
       const config = await getConfig(env);
-      const existing = await getJson(env.PB_KV, `account:${id}`, {});
+      const existing = await getJson(pbStore(env), `account:${id}`, {});
       const now = Date.now();
       const account = {
         ...existing,
@@ -4541,17 +4622,17 @@ async function handleAdmin(request, env, pathname) {
       } else {
         ensureMembershipPlan(account);
       }
-      await env.PB_KV.put(`account:${id}`, JSON.stringify(account));
+      await pbStore(env).put(`account:${id}`, JSON.stringify(account));
       if (account.discordId) {
-        await env.PB_KV.put(`link:${account.discordId}`, id);
+        await pbStore(env).put(`link:${account.discordId}`, id);
       }
       return jsonResponse(request, 200, { ok: true, account });
     }
     if (request.method === 'DELETE') {
-      const existing = await getJson(env.PB_KV, `account:${id}`, null);
-      await env.PB_KV.delete(`account:${id}`);
+      const existing = await getJson(pbStore(env), `account:${id}`, null);
+      await pbStore(env).delete(`account:${id}`);
       if (existing && existing.discordId) {
-        await env.PB_KV.delete(`link:${existing.discordId}`);
+        await pbStore(env).delete(`link:${existing.discordId}`);
       }
       return jsonResponse(request, 200, { ok: true });
     }
@@ -4603,7 +4684,7 @@ async function handleAdmin(request, env, pathname) {
       }
       // Sort biar urutan di UI konsisten.
       cleaned.sort((a, b) => a.sort - b.sort);
-      await env.PB_KV.put('plans', JSON.stringify(cleaned));
+      await pbStore(env).put('plans', JSON.stringify(cleaned));
       return jsonResponse(request, 200, { ok: true, plans: cleaned });
     }
   }
@@ -4635,7 +4716,7 @@ async function handleAdmin(request, env, pathname) {
           error: 'Minimal satu wallet dengan nomor/va harus diisi.',
         });
       }
-      await env.PB_KV.put('payment_wallets', JSON.stringify(cleaned));
+      await pbStore(env).put('payment_wallets', JSON.stringify(cleaned));
       return jsonResponse(request, 200, { ok: true, wallets: cleaned });
     }
   }
@@ -4677,7 +4758,7 @@ async function handleAdmin(request, env, pathname) {
       }
       const grants = orders[idx].grants || {};
       const key = `account:${orders[idx].accountId}`;
-      const existing = await getJson(env.PB_KV, key, null);
+      const existing = await getJson(pbStore(env), key, null);
       if (!existing) {
         return jsonResponse(request, 404, { error: 'Akun tidak ditemukan.' });
       }
@@ -4734,7 +4815,7 @@ async function handleAdmin(request, env, pathname) {
         });
       }
       existing.planLastPurchaseAt = Date.now();
-      await env.PB_KV.put(key, JSON.stringify(existing));
+      await pbStore(env).put(key, JSON.stringify(existing));
       orders[idx].status = 'paid';
       orders[idx].approvedAt = Date.now();
       orders[idx].updatedAt = Date.now();
@@ -5102,7 +5183,7 @@ function gatewayPublicIdFor(model, servers) {
 }
 
 async function syncDetectedModels(env, server, detected, daemons = []) {
-  const models = await getJson(env.PB_KV, 'server_models', []);
+  const models = await getJson(pbStore(env), 'server_models', []);
   const now = Date.now();
   const others = models.filter(
     (m) => String(m.serverId || '') !== String(server.id));
@@ -5266,7 +5347,7 @@ async function syncDetectedModels(env, server, detected, daemons = []) {
     .filter((m) => !knownDaemons.has(String(m.daemonId || '')))
     .map((m) => m.modelId) : [];
 
-  await env.PB_KV.put(
+  await pbStore(env).put(
     'server_models', JSON.stringify([...others, ...kept]));
   return { added, updated, removed, inactive, total: kept.length };
 }
@@ -5377,7 +5458,7 @@ async function fetchAiProps(base, secret) {
 /// Tandai model server ini sebagai nonaktif (AI server-nya tidak bisa
 /// dihubungi → model dianggap belum dimuat).
 async function markServerModelsInactive(env, serverId) {
-  const models = await getJson(env.PB_KV, 'server_models', []);
+  const models = await getJson(pbStore(env), 'server_models', []);
   let changed = false;
   for (const model of models) {
     if (String(model.serverId || '') === String(serverId) &&
@@ -5387,7 +5468,7 @@ async function markServerModelsInactive(env, serverId) {
     }
   }
   if (changed) {
-    await env.PB_KV.put('server_models', JSON.stringify(models));
+    await pbStore(env).put('server_models', JSON.stringify(models));
     await invalidateModelCaches(env);
   }
 }
@@ -5474,7 +5555,7 @@ async function handleAdminServers(request, env, pathname) {
   }
 
   if (pathname === '/api/admin/servers' && request.method === 'GET') {
-    const servers = await getJson(env.PB_KV, 'mgr_servers', []);
+    const servers = await getJson(pbStore(env), 'mgr_servers', []);
     return jsonResponse(request, 200, { servers });
   }
 
@@ -5486,7 +5567,7 @@ async function handleAdminServers(request, env, pathname) {
       return jsonResponse(request, 400, { error: 'Invalid JSON body.' });
     }
     const incomingId = cleanServerId(body.id);
-    const servers = await getJson(env.PB_KV, 'mgr_servers', []);
+    const servers = await getJson(pbStore(env), 'mgr_servers', []);
     const idx = servers.findIndex((s) => s.id === incomingId);
     const entry = cleanServerEntry(body, idx >= 0 ? servers[idx] : undefined);
     if (!entry.id) {
@@ -5517,7 +5598,7 @@ async function handleAdminServers(request, env, pathname) {
     } else {
       servers.push(entry);
     }
-    await env.PB_KV.put('mgr_servers', JSON.stringify(servers));
+    await pbStore(env).put('mgr_servers', JSON.stringify(servers));
     await invalidateModelCaches(env);
     return jsonResponse(request, 200, { ok: true, server: entry, detection });
   }
@@ -5527,7 +5608,7 @@ async function handleAdminServers(request, env, pathname) {
     /^\/api\/admin\/servers\/([^/]+)\/detect-models$/);
   if (detectMatch && request.method === 'POST') {
     const id = decodeURIComponent(detectMatch[1]);
-    const servers = await getJson(env.PB_KV, 'mgr_servers', []);
+    const servers = await getJson(pbStore(env), 'mgr_servers', []);
     const idx = servers.findIndex((s) => String(s.id) === String(id));
     if (idx < 0) {
       return jsonResponse(request, 404, { error: `Server "${id}" tidak ada.` });
@@ -5536,7 +5617,7 @@ async function handleAdminServers(request, env, pathname) {
     try {
       const detection = await detectViaManager(env, server);
       servers[idx] = server;
-      await env.PB_KV.put('mgr_servers', JSON.stringify(servers));
+      await pbStore(env).put('mgr_servers', JSON.stringify(servers));
       await invalidateModelCaches(env);
       return jsonResponse(request, 200, { ok: true, server, ...detection });
     } catch (error) {
@@ -5553,14 +5634,14 @@ async function handleAdminServers(request, env, pathname) {
   const match = pathname.match(/^\/api\/admin\/servers\/([^/]+)$/);
   if (match && request.method === 'DELETE') {
     const id = decodeURIComponent(match[1]);
-    const servers = await getJson(env.PB_KV, 'mgr_servers', []);
+    const servers = await getJson(pbStore(env), 'mgr_servers', []);
     const next = servers.filter((s) => s.id !== id);
-    await env.PB_KV.put('mgr_servers', JSON.stringify(next));
+    await pbStore(env).put('mgr_servers', JSON.stringify(next));
     // Hapus juga model yang menempel ke server ini supaya tidak orphan.
-    const models = await getJson(env.PB_KV, 'server_models', []);
+    const models = await getJson(pbStore(env), 'server_models', []);
     const kept = models.filter((m) => String(m.serverId || '') !== id);
     if (kept.length !== models.length) {
-      await env.PB_KV.put('server_models', JSON.stringify(kept));
+      await pbStore(env).put('server_models', JSON.stringify(kept));
     }
     await invalidateModelCaches(env);
     return jsonResponse(request, 200, {
@@ -5673,23 +5754,23 @@ const BOT_ACCESS_KEY = 'bot_access';
 const DISCORD_SERVERS_KEY = 'discord_servers';
 
 async function getDiscordServerRegistry(env) {
-  const raw = await getJson(env.PB_KV, DISCORD_SERVERS_KEY, null);
+  const raw = await getJson(pbStore(env), DISCORD_SERVERS_KEY, null);
   return (raw && typeof raw === 'object' && !Array.isArray(raw)) ? raw : {};
 }
 
 async function saveDiscordServerRegistry(env, registry) {
-  await env.PB_KV.put(DISCORD_SERVERS_KEY, JSON.stringify(registry));
+  await pbStore(env).put(DISCORD_SERVERS_KEY, JSON.stringify(registry));
 }
 
 /// Saldo req server. Server baru (belum terdaftar) dapat jatah awal 20.
 async function discordReqBalance(env, guildId) {
-  const raw = await env.PB_KV.get(`discord_reqs:${guildId}`);
+  const raw = await pbStore(env).get(`discord_reqs:${guildId}`);
   return raw === null ? 20
     : Math.max(0, Math.floor(Number(raw) || 0));
 }
 
 async function setDiscordReqBalance(env, guildId, value) {
-  await env.PB_KV.put(`discord_reqs:${guildId}`,
+  await pbStore(env).put(`discord_reqs:${guildId}`,
     String(Math.max(0, Math.floor(Number(value) || 0))));
 }
 
@@ -5713,7 +5794,7 @@ async function registerDiscordServer(env, guildId, patch) {
 }
 
 async function botAccessRead(env) {
-  const data = await getJson(env.PB_KV, BOT_ACCESS_KEY, null);
+  const data = await getJson(pbStore(env), BOT_ACCESS_KEY, null);
   const guilds = (data && data.guilds && typeof data.guilds === 'object')
     ? data.guilds : {};
   // Gabungkan ban dari registry server (dashboard admin) ke akses bot.
@@ -5766,7 +5847,7 @@ async function botAccessTouch(env, discordId, guildId, channelId) {
   data.users = trim(data.users);
   data.channels = trim(data.channels);
   data.guilds = trim(data.guilds);
-  await env.PB_KV.put(BOT_ACCESS_KEY, JSON.stringify(data));
+  await pbStore(env).put(BOT_ACCESS_KEY, JSON.stringify(data));
 }
 
 /// Guard bersama untuk slash command & pesan mention/balas.
@@ -5774,7 +5855,7 @@ async function botGuard(env, bot, ids) {
   const discordId = String(ids.discordId || '');
   const guild = String(ids.guildId || '');
   const channel = String(ids.channelId || '');
-  const linked = discordId ? await env.PB_KV.get(`link:${discordId}`) : '';
+  const linked = discordId ? await pbStore(env).get(`link:${discordId}`) : '';
   if (bot.verificationRequired && !linked) {
     return 'Hubungkan akun Discord kamu dulu di web PiercingBlow.';
   }
@@ -5927,7 +6008,7 @@ async function handleBotMessage(request, env) {
 /// Info user Discord (nama + avatar) di-cache 1 jam di KV.
 async function discordUserInfo(env, bot, discordId) {
   const cacheKey = `bot_user_info:${discordId}`;
-  const cached = await getJson(env.PB_KV, cacheKey, null);
+  const cached = await getJson(pbStore(env), cacheKey, null);
   if (cached && Number(cached.cachedAt || 0) > Date.now() - 3600000) {
     return cached;
   }
@@ -5946,7 +6027,7 @@ async function discordUserInfo(env, bot, discordId) {
     avatar,
     cachedAt: Date.now(),
   };
-  await env.PB_KV.put(cacheKey, JSON.stringify(result),
+  await pbStore(env).put(cacheKey, JSON.stringify(result),
     { expirationTtl: 3600 });
   return result;
 }
@@ -5965,7 +6046,7 @@ async function handleDiscordServersAdmin(request, env) {
     for (const id of ids.slice(0, 100)) {
       const s = registry[id] || {};
       const g = (access.guilds && access.guilds[id]) || {};
-      const cached = await getJson(env.PB_KV, `bot_guild_info:${id}`, null);
+      const cached = await getJson(pbStore(env), `bot_guild_info:${id}`, null);
       servers.push({
         id,
         name: String(s.name || g.name || (cached && cached.name) || id),
@@ -5999,7 +6080,7 @@ async function handleDiscordServersAdmin(request, env) {
     const data = await botAccessRead(env);
     if (data.guilds && data.guilds[id]) {
       delete data.guilds[id];
-      await env.PB_KV.put(BOT_ACCESS_KEY, JSON.stringify(data));
+      await pbStore(env).put(BOT_ACCESS_KEY, JSON.stringify(data));
     }
     return jsonResponse(request, 200, { ok: true, removed: id });
   }
@@ -6009,7 +6090,7 @@ async function handleDiscordServersAdmin(request, env) {
     const g = data.guilds[id] || { count: 0, lastSeen: 0, banned: false };
     g.banned = body.banned === true;
     data.guilds[id] = g;
-    await env.PB_KV.put(BOT_ACCESS_KEY, JSON.stringify(data));
+    await pbStore(env).put(BOT_ACCESS_KEY, JSON.stringify(data));
     return jsonResponse(request, 200, { ok: true, id, banned: g.banned });
   }
 
@@ -6054,7 +6135,7 @@ async function handleBotAccessAdmin(request, env) {
     // Info server Discord di-cache 1 jam.
     const guildInfo = async (guildId) => {
       const cacheKey = `bot_guild_info:${guildId}`;
-      const cached = await getJson(env.PB_KV, cacheKey, null);
+      const cached = await getJson(pbStore(env), cacheKey, null);
       if (cached && Number(cached.cachedAt || 0) > Date.now() - 3600000) {
         return cached;
       }
@@ -6065,7 +6146,7 @@ async function handleBotAccessAdmin(request, env) {
         ? `https://cdn.discordapp.com/icons/${info.id}/${info.icon}.png?size=64`
         : '';
       const result = { name: String(info.name || guildId), icon, cachedAt: Date.now() };
-      await env.PB_KV.put(cacheKey, JSON.stringify(result),
+      await pbStore(env).put(cacheKey, JSON.stringify(result),
         { expirationTtl: 3600 });
       return result;
     };
@@ -6076,7 +6157,7 @@ async function handleBotAccessAdmin(request, env) {
     const infoById = Object.fromEntries(infos.map((x) => [x.id, x.info]));
     for (const [id, value] of entries) {
       const info = infoById[id] || {};
-      const rawBalance = await env.PB_KV.get(`discord_reqs:${id}`);
+      const rawBalance = await pbStore(env).get(`discord_reqs:${id}`);
       const balance = rawBalance === null ? 20
         : Math.max(0, Math.floor(Number(rawBalance) || 0));
       guilds.push({
@@ -6131,7 +6212,7 @@ async function handleBotAccessAdmin(request, env) {
         data[type][id]);
     }
   }
-  await env.PB_KV.put(BOT_ACCESS_KEY, JSON.stringify(data));
+  await pbStore(env).put(BOT_ACCESS_KEY, JSON.stringify(data));
   return jsonResponse(request, 200, { ok: true, ...data });
 }
 
@@ -6299,13 +6380,13 @@ async function handleBotApi(request, env, pathname) {
     }
 
     // Lookup linked account
-    let accountId = await env.PB_KV.get(`link:${discordId}`);
-    let account = accountId ? await getJson(env.PB_KV, `account:${accountId}`, null) : null;
+    let accountId = await pbStore(env).get(`link:${discordId}`);
+    let account = accountId ? await getJson(pbStore(env), `account:${accountId}`, null) : null;
 
     if (!account) {
-      const list = await env.PB_KV.list({ prefix: 'account:' });
+      const list = await pbStore(env).list({ prefix: 'account:' });
       for (const key of list.keys) {
-        const candidate = await getJson(env.PB_KV, key.name, null);
+        const candidate = await getJson(pbStore(env), key.name, null);
         if (candidate && String(candidate.discordId || '') === discordId) {
           accountId = String(candidate.id);
           account = candidate;
@@ -6363,8 +6444,8 @@ async function handleBotApi(request, env, pathname) {
     if (!discordId || !tier) {
       return jsonResponse(request, 400, { error: 'discord_id and tier are required.' });
     }
-    let accountId = await env.PB_KV.get(`link:${discordId}`);
-    let account = accountId ? await getJson(env.PB_KV, `account:${accountId}`, null) : null;
+    let accountId = await pbStore(env).get(`link:${discordId}`);
+    let account = accountId ? await getJson(pbStore(env), `account:${accountId}`, null) : null;
     if (!account) {
       return jsonResponse(request, 404, { error: 'Account not found for this discord_id.' });
     }
@@ -6378,7 +6459,7 @@ async function handleBotApi(request, env, pathname) {
     } else {
       delete account.plan;
     }
-    await env.PB_KV.put(`account:${account.id}`, JSON.stringify(account));
+    await pbStore(env).put(`account:${account.id}`, JSON.stringify(account));
     return jsonResponse(request, 200, { ok: true, account });
   }
 
@@ -6395,14 +6476,14 @@ async function handleBotApi(request, env, pathname) {
     if (!discordId || tokens <= 0) {
       return jsonResponse(request, 400, { error: 'discord_id and positive tokens number required.' });
     }
-    let accountId = await env.PB_KV.get(`link:${discordId}`);
-    let account = accountId ? await getJson(env.PB_KV, `account:${accountId}`, null) : null;
+    let accountId = await pbStore(env).get(`link:${discordId}`);
+    let account = accountId ? await getJson(pbStore(env), `account:${accountId}`, null) : null;
     if (!account) {
       return jsonResponse(request, 404, { error: 'Account not found for this discord_id.' });
     }
     account = await applyAccountLifecycle(env, account);
     account.tokenBalance = (account.tokenBalance ?? 0) + tokens;
-    await env.PB_KV.put(`account:${account.id}`, JSON.stringify(account));
+    await pbStore(env).put(`account:${account.id}`, JSON.stringify(account));
     return jsonResponse(request, 200, { ok: true, account });
   }
 
@@ -6557,7 +6638,7 @@ async function handleSearch(request, env, url) {
   const cacheKey =
     'websearch:' + q.toLowerCase().replace(/\s+/g, ' ').trim().slice(0, 160);
   try {
-    const cached = await getJson(env.PB_KV, cacheKey, null);
+    const cached = await getJson(pbStore(env), cacheKey, null);
     if (cached && Array.isArray(cached.results)) {
       return jsonResponse(request, 200, cached);
     }
@@ -6583,7 +6664,7 @@ async function handleSearch(request, env, url) {
     }
     const payload = { query: q, results };
     try {
-      await env.PB_KV.put(cacheKey, JSON.stringify(payload), {
+      await pbStore(env).put(cacheKey, JSON.stringify(payload), {
         expirationTtl: 600,
       });
     } catch (_) {
@@ -6976,7 +7057,7 @@ async function handleUniversalSearch(request, env) {
     (limits[tier] || limits.free);
   const minute = Math.floor(Date.now() / 60000);
   const rlKey = `websearch_rl:${auth.account.id}:${minute}`;
-  const used = Number(await env.PB_KV.get(rlKey)) || 0;
+  const used = Number(await pbStore(env).get(rlKey)) || 0;
   if (used >= limit) {
     return jsonResponse(request, 429, {
       error: 'Batas pencarian web tercapai. Coba lagi sebentar.',
@@ -6984,7 +7065,7 @@ async function handleUniversalSearch(request, env) {
       limit,
     }, { 'Retry-After': String(Math.max(1, 60 - (Math.floor(Date.now() / 1000) % 60))) });
   }
-  await env.PB_KV.put(rlKey, String(used + 1), { expirationTtl: 120 });
+  await pbStore(env).put(rlKey, String(used + 1), { expirationTtl: 120 });
 
   let body;
   try {
@@ -7006,7 +7087,7 @@ async function handleUniversalSearch(request, env) {
   const cacheKey = 'websearch:v1:' + depth + ':' + maxResults + ':' +
     query.toLowerCase().replace(/\s+/g, ' ').slice(0, 140);
   try {
-    const cached = await getJson(env.PB_KV, cacheKey, null);
+    const cached = await getJson(pbStore(env), cacheKey, null);
     if (cached && Array.isArray(cached.sources)) {
       return jsonResponse(request, 200, cached);
     }
@@ -7036,7 +7117,7 @@ async function handleUniversalSearch(request, env) {
     })),
   };
   try {
-    await env.PB_KV.put(cacheKey, JSON.stringify(payload), {
+    await pbStore(env).put(cacheKey, JSON.stringify(payload), {
       expirationTtl: 600,
     });
   } catch (_) {}
@@ -7256,7 +7337,7 @@ const TELEMETRY_MAX = 300;
 
 async function recordTelemetry(env, request, sample = {}) {
   try {
-    const events = await getJson(env.PB_KV, TELEMETRY_KEY, []);
+    const events = await getJson(pbStore(env), TELEMETRY_KEY, []);
     const bearer = String(request.headers.get('authorization') || '');
     // Bot Discord memanggil gateway dengan header bot / Bearer discord-bot,
     // bukan prefix pb_ — jangan sampai tercatat sebagai WEB.
@@ -7276,7 +7357,7 @@ async function recordTelemetry(env, request, sample = {}) {
       promptTokens: Math.max(0, Number(sample.promptTokens) || 0),
       completionTokens: Math.max(0, Number(sample.completionTokens) || 0),
     });
-    await env.PB_KV.put(TELEMETRY_KEY,
+    await pbStore(env).put(TELEMETRY_KEY,
       JSON.stringify(events.slice(-TELEMETRY_MAX)));
   } catch (_) {
     // Telemetry tidak boleh menggagalkan request chat.
@@ -7285,9 +7366,9 @@ async function recordTelemetry(env, request, sample = {}) {
 
 async function telemetrySnapshot(env) {
   const [events, metrics, devices] = await Promise.all([
-    getJson(env.PB_KV, TELEMETRY_KEY, []),
-    getJson(env.PB_KV, 'metrics', null),
-    getJson(env.PB_KV, 'device_logs', []),
+    getJson(pbStore(env), TELEMETRY_KEY, []),
+    getJson(pbStore(env), 'metrics', null),
+    getJson(pbStore(env), 'device_logs', []),
   ]);
   const list = Array.isArray(events) ? events : [];
   const now = Date.now();
@@ -7429,10 +7510,10 @@ async function handleCorsProxy(request) {
 /// langsung melihat data terbaru.
 async function invalidateModelCaches(env) {
   try {
-    await env.PB_KV.delete('config_models_cache');
-    const list = await env.PB_KV.list({ prefix: 'models_cache:' });
+    await pbStore(env).delete('config_models_cache');
+    const list = await pbStore(env).list({ prefix: 'models_cache:' });
     for (const key of list.keys) {
-      await env.PB_KV.delete(key.name);
+      await pbStore(env).delete(key.name);
     }
   } catch (_) {
     // Cache bersifat tambahan.
@@ -7463,7 +7544,7 @@ async function chargeUsage(env, account, options) {
   const mode = options.mode || (options.useCredits ? 'credit' : 'token');
   const useCredits = !!options.useCredits;
   const fresh = await getJson(
-    env.PB_KV, `account:${account.id}`, account) || account;
+    pbStore(env), `account:${account.id}`, account) || account;
   let credits = 0;
   // Mode RPM: jatah request sudah dipotong oleh bumpRpm. Jangan potong
   // token/kredit lagi — kalau tidak, kuota token ikut habis walaupun model
@@ -7485,9 +7566,9 @@ async function chargeUsage(env, account, options) {
     // Mode RPM memakai jatah request (bumpRpm), jangan potong token juga.
     fresh.tokenUsed = (Number(fresh.tokenUsed) || 0) + totalTokens;
   }
-  await env.PB_KV.put(`account:${account.id}`, JSON.stringify(fresh));
+  await pbStore(env).put(`account:${account.id}`, JSON.stringify(fresh));
   try {
-    const logs = await getJson(env.PB_KV, 'usage_logs', []);
+    const logs = await getJson(pbStore(env), 'usage_logs', []);
     logs.push({
       accountId: account.id,
       accountName: account.name || '',
@@ -7503,7 +7584,7 @@ async function chargeUsage(env, account, options) {
       timestamp: Date.now(),
     });
     if (logs.length > 200) logs.splice(0, logs.length - 200);
-    await env.PB_KV.put('usage_logs', JSON.stringify(logs));
+    await pbStore(env).put('usage_logs', JSON.stringify(logs));
   } catch (_) {
     // Log pemakaian tidak boleh menggagalkan request.
   }
@@ -7514,7 +7595,7 @@ async function chargeUsage(env, account, options) {
 /// terlihat di dashboard (bukan "hilang" karena token terhitung 0).
 async function recordIncompleteUsage(env, account, info) {
   try {
-    const logs = await getJson(env.PB_KV, 'usage_logs', []);
+    const logs = await getJson(pbStore(env), 'usage_logs', []);
     logs.push({
       accountId: account && account.id ? String(account.id) : '',
       accountName: (account && account.name) || '',
@@ -7532,7 +7613,7 @@ async function recordIncompleteUsage(env, account, info) {
       timestamp: Date.now(),
     });
     if (logs.length > 200) logs.splice(0, logs.length - 200);
-    await env.PB_KV.put('usage_logs', JSON.stringify(logs));
+    await pbStore(env).put('usage_logs', JSON.stringify(logs));
   } catch (_) {}
 }
 
@@ -7550,9 +7631,9 @@ const MAX_USER_API_KEYS = 3;
 /// Semua API key milik akun (aktif maupun yang menunggu dihapus).
 async function accountApiKeys(env, accountId) {
   const keys = [];
-  const list = await env.PB_KV.list({ prefix: 'apikey:' });
+  const list = await pbStore(env).list({ prefix: 'apikey:' });
   for (const k of list.keys) {
-    const keyData = await getJson(env.PB_KV, k.name, null);
+    const keyData = await getJson(pbStore(env), k.name, null);
     if (!keyData || keyData.accountId !== accountId) continue;
     keys.push({
       name: k.name,
@@ -7595,7 +7676,7 @@ async function handleApiKey(request, env, pathname) {
       createdAt: now,
       deleteAt: null,
     };
-    await env.PB_KV.put(`apikey:${keyHash}`, JSON.stringify(keyData));
+    await pbStore(env).put(`apikey:${keyHash}`, JSON.stringify(keyData));
     // Log creation for admin audit
     const logEntry = {
       id: crypto.randomUUID(),
@@ -7605,10 +7686,10 @@ async function handleApiKey(request, env, pathname) {
       keyPrefix: rawKey.slice(0, 8),
       timestamp: now,
     };
-    const existingLogs = await getJson(env.PB_KV, 'apikey_logs', []);
+    const existingLogs = await getJson(pbStore(env), 'apikey_logs', []);
     existingLogs.push(logEntry);
     if (existingLogs.length > 200) existingLogs.splice(0, existingLogs.length - 200);
-    await env.PB_KV.put('apikey_logs', JSON.stringify(existingLogs));
+    await pbStore(env).put('apikey_logs', JSON.stringify(existingLogs));
     return jsonResponse(request, 200, { ok: true, apiKey: rawKey, prefix: rawKey.slice(0, 8) });
   }
 
@@ -7633,12 +7714,12 @@ async function handleApiKey(request, env, pathname) {
 
   // DELETE /api/auth/api-key — mark for deletion (3-day cooldown)
   if (pathname === '/api/auth/api-key' && request.method === 'DELETE') {
-    const list = await env.PB_KV.list({ prefix: 'apikey:' });
+    const list = await pbStore(env).list({ prefix: 'apikey:' });
     for (const k of list.keys) {
-      const keyData = await getJson(env.PB_KV, k.name, null);
+      const keyData = await getJson(pbStore(env), k.name, null);
       if (keyData && keyData.accountId === accountId && !keyData.deleteAt) {
         keyData.deleteAt = Date.now() + 3 * 24 * 60 * 60 * 1000; // 3 days
-        await env.PB_KV.put(k.name, JSON.stringify(keyData));
+        await pbStore(env).put(k.name, JSON.stringify(keyData));
         return jsonResponse(request, 200, {
           ok: true,
           message: 'API key scheduled for deletion in 3 days.',
@@ -7947,11 +8028,11 @@ async function handleGateway(request, env, pathname) {
 
   // GET /api/gateway/models — list models available to this user's tier
   if (pathname === '/api/gateway/models' && request.method === 'GET') {
-    const servers = await getJson(env.PB_KV, 'mgr_servers', []);
+    const servers = await getJson(pbStore(env), 'mgr_servers', []);
     const userTier = account.tier || config.defaultTier || 'free';
     const cached = await cachedJson(
       env, `models_cache:${userTier}`, 120, async () => {
-        const serverModels = await getJson(env.PB_KV, 'server_models', []);
+        const serverModels = await getJson(pbStore(env), 'server_models', []);
         const disabled = new Set(
           servers.filter((s) => s.enabled === false).map((s) => String(s.id)));
         const serverById = new Map(
@@ -8351,8 +8432,8 @@ async function handleGateway(request, env, pathname) {
       }, { 'Retry-After': String(retryAfter) });
     }
 
-    const servers = await getJson(env.PB_KV, 'mgr_servers', []);
-    const serverModels = await getJson(env.PB_KV, 'server_models', []);
+    const servers = await getJson(pbStore(env), 'mgr_servers', []);
+    const serverModels = await getJson(pbStore(env), 'server_models', []);
     const providers = await apiProviderList(env);
     const publicAliases = buildGatewayAliasMap(servers, serverModels, providers);
     // Alias `pbai/<nama-model>` → id asli. Dibangun ulang dari urutan model
@@ -8822,7 +8903,7 @@ async function handleGateway(request, env, pathname) {
           : null;
       }
       // Key pool + auto-rotasi: coba key utama, lalu cadangan jika 429/5xx
-      // atau timeout > 15 detik. Model tidak pernah diganti/diturunkan.
+      // atau timeout > 45 detik. Model tidak pernah diganti/diturunkan.
       const keyPool = providerConfig ? apiProviderKeys(providerConfig) : [''];
       for (let attempt = 0; attempt < keyPool.length; attempt++) {
         if (providerConfig) {
@@ -8833,7 +8914,9 @@ async function handleGateway(request, env, pathname) {
         // supaya stream reasoning panjang tidak dipotong gateway ~15 detik
         // (penyebab finish_reason: null walaupun provider aslinya lancar).
         const connectController = new AbortController();
-        const connectTimer = setTimeout(() => connectController.abort(), 15000);
+        // 45 detik: prefill model lokal di CPU sering > 15 detik. Timer tetap
+        // dimatikan setelah header diterima, jadi stream panjang tidak terpotong.
+        const connectTimer = setTimeout(() => connectController.abort(), 45000);
         try {
           const signal = typeof AbortSignal.any === 'function'
             ? AbortSignal.any([request.signal, connectController.signal])
@@ -9319,8 +9402,8 @@ async function handleServerModels(request, env, pathname) {
 
   // GET /api/admin/server-models
   if (pathname === '/api/admin/server-models' && request.method === 'GET') {
-    const stored = await getJson(env.PB_KV, 'server_models', []);
-    const servers = await getJson(env.PB_KV, 'mgr_servers', []);
+    const stored = await getJson(pbStore(env), 'server_models', []);
+    const servers = await getJson(pbStore(env), 'mgr_servers', []);
     // Rapikan id turunan yang tag tier-nya masih lama (`…:free`) supaya sama
     // dengan tier yang disimpan di dashboard. Sekali jalan, lalu simpan lagi.
     let changed = false;
@@ -9333,7 +9416,7 @@ async function handleServerModels(request, env, pathname) {
       return m;
     });
     if (changed) {
-      await env.PB_KV.put('server_models', JSON.stringify(models));
+      await pbStore(env).put('server_models', JSON.stringify(models));
       await invalidateModelCaches(env);
     }
     // `publicId` = id yang dipakai client ke gateway (`label:model:tier`).
@@ -9357,7 +9440,7 @@ async function handleServerModels(request, env, pathname) {
     if (!body.modelId) {
       return jsonResponse(request, 400, { error: 'modelId is required.' });
     }
-    const models = await getJson(env.PB_KV, 'server_models', []);
+    const models = await getJson(pbStore(env), 'server_models', []);
     const submittedId = String(body.modelId).trim();
     // Cari entri lama lewat id yang dikirim. Kalau modal mengirim id yang
     // sudah di-retag (…:pro) sementara KV masih …:free, cocokkan lewat
@@ -9440,7 +9523,7 @@ async function handleServerModels(request, env, pathname) {
     } else {
       models.push(entry);
     }
-    await env.PB_KV.put('server_models', JSON.stringify(models));
+    await pbStore(env).put('server_models', JSON.stringify(models));
     await invalidateModelCaches(env);
     return jsonResponse(request, 200, { ok: true, model: entry });
   }
@@ -9449,12 +9532,12 @@ async function handleServerModels(request, env, pathname) {
   const deleteMatch = pathname.match(/^\/api\/admin\/server-models\/(.+)$/);
   if (deleteMatch && request.method === 'DELETE') {
     const modelId = decodeURIComponent(deleteMatch[1]);
-    const models = await getJson(env.PB_KV, 'server_models', []);
+    const models = await getJson(pbStore(env), 'server_models', []);
     // Id dari tab dashboard yang masih lama (`…:free`) tetap harus menghapus
     // entri yang sudah di-retag (`…:pro`) — cocokkan lewat retag juga.
     const filtered = models.filter((m) => m.modelId !== modelId &&
       retagPublicId(m.modelId, m.tierAccess) !== modelId);
-    await env.PB_KV.put('server_models', JSON.stringify(filtered));
+    await pbStore(env).put('server_models', JSON.stringify(filtered));
     await invalidateModelCaches(env);
     return jsonResponse(request, 200, { ok: true, deleted: modelId });
   }
@@ -9467,6 +9550,44 @@ async function handleServerModels(request, env, pathname) {
   // GET/POST /api/admin/discord-servers — server terdaftar + nominal req.
   if (pathname === '/api/admin/discord-servers') {
     return await handleDiscordServersAdmin(request, env);
+  }
+
+  // POST /api/admin/migrate-store — salin state lama dari KV ke D1 (sekali).
+  if (pathname === '/api/admin/migrate-store' && request.method === 'POST') {
+    const db = env.PB_D1;
+    if (!db) {
+      return jsonResponse(request, 400, { error: 'Binding PB_D1 belum ada.' });
+    }
+    const ephemeral = (k) => /^(session:|desktop_login:|rpm:|bot_|models_cache:|config_models_cache)/.test(k);
+    let cursor = null;
+    let total = 0;
+    let copied = 0;
+    let skipped = 0;
+    let failed = 0;
+    do {
+      const listing = await env.PB_KV.list(cursor ? { cursor } : {});
+      for (const entry of listing.keys || []) {
+        const key = String(entry.name);
+        if (ephemeral(key)) { skipped++; continue; }
+        total++;
+        const raw = await env.PB_KV.get(key);
+        if (raw == null) continue;
+        try {
+          await db.prepare(
+            'INSERT INTO kv_store (key, value, expiresAt) VALUES (?, ?, NULL) ' +
+            'ON CONFLICT(key) DO UPDATE SET value = excluded.value, ' +
+            'expiresAt = NULL')
+            .bind(key, String(raw)).run();
+          copied++;
+        } catch (_) {
+          failed++;
+        }
+      }
+      cursor = listing.list_complete ? null : listing.cursor;
+    } while (cursor);
+    return jsonResponse(request, 200, {
+      ok: true, total, copied, skipped, failed,
+    });
   }
 
   // POST /api/admin/bot-commands — daftarkan slash command ke Discord.
@@ -9527,7 +9648,7 @@ async function handleServerModels(request, env, pathname) {
 
   // GET /api/admin/api-key-logs
   if (pathname === '/api/admin/api-key-logs' && request.method === 'GET') {
-    const logs = await getJson(env.PB_KV, 'apikey_logs', []);
+    const logs = await getJson(pbStore(env), 'apikey_logs', []);
     return jsonResponse(request, 200, { logs: logs.slice().reverse() });
   }
 
@@ -9540,7 +9661,7 @@ async function handleServerModels(request, env, pathname) {
     } catch {
       body = {};
     }
-    const logs = await getJson(env.PB_KV, 'apikey_logs', []);
+    const logs = await getJson(pbStore(env), 'apikey_logs', []);
     const id = body && body.id ? String(body.id) : '';
     let next = logs;
     if (id) {
@@ -9552,7 +9673,7 @@ async function handleServerModels(request, env, pathname) {
         error: 'Sebutkan id log yang mau dihapus (atau all: true).',
       });
     }
-    await env.PB_KV.put('apikey_logs', JSON.stringify(next));
+    await pbStore(env).put('apikey_logs', JSON.stringify(next));
     return jsonResponse(request, 200, {
       ok: true,
       removed: logs.length - next.length,
@@ -9561,7 +9682,7 @@ async function handleServerModels(request, env, pathname) {
 
   // GET /api/admin/usage-logs — pemakaian token & credit per request.
   if (pathname === '/api/admin/usage-logs' && request.method === 'GET') {
-    const logs = await getJson(env.PB_KV, 'usage_logs', []);
+    const logs = await getJson(pbStore(env), 'usage_logs', []);
     return jsonResponse(request, 200, { logs: logs.slice().reverse() });
   }
 
@@ -9735,7 +9856,7 @@ async function pollDiscordMentions(env) {
       if (channels.length >= 50) break;
     }
   }
-  const last = await getJson(env.PB_KV, 'bot_last_messages', {});
+  const last = await getJson(pbStore(env), 'bot_last_messages', {});
   const updated = { ...last };
   const fakeRequest = new Request('https://piercingblow.ai.id/');
 
@@ -9818,7 +9939,7 @@ async function pollDiscordMentions(env) {
     }
   }
 
-  await env.PB_KV.put('bot_last_messages', JSON.stringify(updated));
+  await pbStore(env).put('bot_last_messages', JSON.stringify(updated));
 }
 
 export default {
@@ -9856,7 +9977,8 @@ export default {
           pathname === '/api/admin/usage-logs' ||
           pathname === '/api/admin/telemetry' ||
           pathname === '/api/admin/bot-access' ||
-          pathname === '/api/admin/discord-servers') {
+          pathname === '/api/admin/discord-servers' ||
+          pathname === '/api/admin/migrate-store') {
         return await handleServerModels(request, env, pathname);
       }
       // Provider API eksternal (base URL + API key), CRUD admin.

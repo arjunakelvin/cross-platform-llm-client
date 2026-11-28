@@ -259,10 +259,12 @@ class CloudService extends GetxService {
   /// during prefill, but the edge may not flush anything before that). Not
   /// const so tests can shorten it; [streamIdleTimeout] still catches a
   /// stream that dies mid-reply.
-  static Duration streamConnectTimeout = const Duration(seconds: 90);
+  static Duration streamConnectTimeout = const Duration(seconds: 120);
 
-  /// Max gap between streamed chunks. Not const so tests can shorten it.
-  static Duration streamIdleTimeout = const Duration(seconds: 60);
+  /// Max gap between streamed chunks. Model berpikir lama (reasoning) atau
+  /// server AI yang sibuk bisa diam > 60 detik — jangan sampai dianggap putus.
+  /// Not const so tests can shorten it.
+  static Duration streamIdleTimeout = const Duration(seconds: 180);
 
   Future<http.Response> _post(Uri url,
           {Map<String, String>? headers, Object? body}) =>
