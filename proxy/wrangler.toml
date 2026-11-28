@@ -46,5 +46,8 @@ routes = [
   { pattern = "piercingblow.ai.id/api/", zone_name = "piercingblow.ai.id" }
 ]
 
-# Cron hapus bukti >3 hari tidak dipakai — akun tidak punya workers.dev
-# subdomain, jadi cleanup dilakukan lazy di getPlanOrders.
+# Bot Discord: cek mention/balas pesan tiap menit (tanpa VPS).
+# [triggers] harus di paling bawah supaya kv_namespaces/routes tidak ikut
+# terserap ke tabel ini.
+[triggers]
+crons = ["*/1 * * * *"]

@@ -5537,11 +5537,14 @@ async function verifyDiscordSignature(publicKeyHex, signatureHex, timestamp, bod
 }
 
 async function discordEdit(webhookUrl, payload) {
+  // Discord menolak content kosong / >2000 char ("invalid body").
+  const content = String((payload && payload.content) || '').trim() ||
+    'Maaf, balasan kosong — coba ulangi pertanyaanmu.';
   try {
     await fetch(webhookUrl, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
+      body: JSON.stringify({ ...payload, content: content.slice(0, 1900) }),
       signal: AbortSignal.timeout(10000),
     });
   } catch (_) {}
@@ -5552,7 +5555,8 @@ async function discordSendImage(webhookUrl, text, base64) {
     const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
     const form = new FormData();
     form.append('payload_json', JSON.stringify({
-      content: String(text || '').slice(0, 1800),
+      content: (String(text || '').trim() || 'Berikut gambar yang kamu minta.')
+        .slice(0, 1800),
     }));
     form.append('files[0]', new Blob([bytes], { type: 'image/png' }),
       'image.png');
@@ -9131,6 +9135,140 @@ async function handleServerModels(request, env, pathname) {
   return jsonResponse(request, 404, { error: 'Unknown server-models endpoint.' });
 }
 
+// ── Poll mention/balas Discord via Cron (tanpa VPS) ───────────────────
+async function discordRest(path, token, init = {}) {
+  const res = await fetch('https://discord.com/api/v10' + path, {
+    ...init,
+    headers: { Authorization: `Bot ${token}`, ...(init.headers || {}) },
+    signal: AbortSignal.timeout(10000),
+  });
+  if (!res.ok) return null;
+  try {
+    return await res.json();
+  } catch (_) {
+    return null;
+  }
+}
+
+async function discordPostMessage(channelId, token, text, image) {
+  const content = (String(text || '').trim() ||
+    'Maaf, belum ada jawaban — coba ulangi.').slice(0, 1900);
+  if (image) {
+    try {
+      const bytes = Uint8Array.from(atob(image), (c) => c.charCodeAt(0));
+      const form = new FormData();
+      form.append('payload_json', JSON.stringify({ content }));
+      form.append('files[0]', new Blob([bytes], { type: 'image/png' }),
+        'image.png');
+      const res = await fetch(
+        `https://discord.com/api/v10/channels/${channelId}/messages`,
+        {
+          method: 'POST',
+          headers: { Authorization: `Bot ${token}` },
+          body: form,
+          signal: AbortSignal.timeout(15000),
+        },
+      );
+      if (res.ok) return;
+    } catch (_) {}
+  }
+  await fetch(`https://discord.com/api/v10/channels/${channelId}/messages`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bot ${token}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ content }),
+    signal: AbortSignal.timeout(10000),
+  });
+}
+
+async function pollDiscordMentions(env) {
+  const config = await getConfig(env);
+  const bot = config.discordBot || {};
+  const token = String(bot.botToken || '').trim();
+  if (!bot.enabled || !token || bot.chat === false) return;
+  const me = await discordRest('/users/@me', token);
+  const botId = me && String(me.id || '');
+  if (!botId) return;
+
+  let channels = (bot.allowedChannelIds || []).slice(0, 50);
+  if (!channels.length) {
+    const guilds = await discordRest('/users/@me/guilds', token) || [];
+    for (const guild of guilds) {
+      if ((bot.allowedGuildIds || []).length &&
+          !bot.allowedGuildIds.includes(String(guild.id))) continue;
+      const list = await discordRest(`/guilds/${guild.id}/channels`, token) || [];
+      for (const ch of list) {
+        if (ch.type !== 0 && ch.type !== 5) continue;
+        channels.push(String(ch.id));
+        if (channels.length >= 50) break;
+      }
+      if (channels.length >= 50) break;
+    }
+  }
+  const last = await getJson(env.PB_KV, 'bot_last_messages', {});
+  const updated = { ...last };
+  const fakeRequest = new Request('https://piercingblow.ai.id/');
+
+  for (const channelId of channels) {
+    const messages = await discordRest(
+      `/channels/${channelId}/messages?limit=20`, token) || [];
+    for (const msg of messages.slice().reverse()) {
+      const id = String(msg.id || '');
+      if (!id) continue;
+      const marker = `${channelId}:${id}`;
+      if (last[channelId] && id <= last[channelId]) continue;
+      if (String(msg.author?.id || '') === botId || msg.author?.bot) {
+        updated[channelId] = id;
+        continue;
+      }
+      const mentioned = (msg.mentions || []).some((m) => m.id === botId);
+      const replyToBot = String(msg.referenced_message?.author?.id || '') === botId;
+      if (!mentioned && !replyToBot) {
+        updated[channelId] = id;
+        continue;
+      }
+      let content = String(msg.content || '')
+        .replace(new RegExp(`<@!?${botId}>`, 'g'), '')
+        .replace(/<#[0-9]+>/g, '')
+        .trim();
+      if (!content && replyToBot) {
+        content = String(msg.referenced_message?.content || '')
+          .replace(new RegExp(`<@!?${botId}>`, 'g'), '').trim();
+      }
+      updated[channelId] = id;
+      if (!content) continue;
+      const blocked = await botGuard(env, bot, {
+        discordId: String(msg.author.id || ''),
+        guildId: String(msg.guild_id || ''),
+        channelId,
+      });
+      if (blocked) {
+        await discordPostMessage(channelId, token, blocked, '');
+        continue;
+      }
+      const allowed = Array.isArray(bot.allowedModels) ? bot.allowedModels : [];
+      let model = String(bot.defaultModel || '');
+      if (allowed.length && !allowed.includes(model)) model = allowed[0];
+      if (!model) {
+        await discordPostMessage(channelId, token,
+          'Admin belum memilih model untuk bot.', '');
+        continue;
+      }
+      try {
+        const out = await botCallModel(
+          fakeRequest, env, bot, String(msg.author.id || ''), content, model);
+        await discordPostMessage(channelId, token, out.text, out.image);
+      } catch (error) {
+        await discordPostMessage(channelId, token,
+          'Gagal menjawab: ' + String(error && error.message || error), '');
+      }
+    }
+  }
+  await env.PB_KV.put('bot_last_messages', JSON.stringify(updated));
+}
+
 export default {
   async fetch(request, env, ctx) {
     if (request.method === 'OPTIONS') {
@@ -9232,9 +9370,9 @@ export default {
       return jsonResponse(request, 500, { error: `Worker error: ${error}`, stack: String(error && error.stack) });
     }
   },
-  // Cron harian (03:00 UTC): hapus bukti pembayaran yang >3 hari supaya KV
-  // tidak penuh dengan media besar.
+  // Cron: balas mention/reply bot tiap menit + bersihkan bukti lama.
   async scheduled(event, env, ctx) {
+    ctx.waitUntil(pollDiscordMentions(env));
     ctx.waitUntil(purgeOldProofs(env, 3));
   },
 };

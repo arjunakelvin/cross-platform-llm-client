@@ -333,16 +333,6 @@ async function loadDiscordBotConfig() {
     '<span class="hint">Belum ada model di dashboard.</span>';
 }
 
-$('registerDiscordCommands').addEventListener('click', async () => {
-  try {
-    const result = await api('POST', '/api/admin/bot-commands', {});
-    setStatus($('dbStatus'),
-      'Slash command terdaftar (' + result.commands + ') di Discord.', true);
-  } catch (e) {
-    setStatus($('dbStatus'), String((e && e.message) || e), false);
-  }
-});
-
 $('saveDiscordBot').addEventListener('click', async () => {
   const lines = (id) => $(id).value.split(/[\n,]+/)
     .map((s) => s.trim()).filter(Boolean);

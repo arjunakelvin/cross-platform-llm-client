@@ -165,6 +165,68 @@ test('bot memakai aturan identitas & persona saat menjawab', async () => {
   }
 });
 
+test('cron membalas mention tanpa VPS & payload tidak kosong', async () => {
+  const { store, env } = makeEnv();
+  store.set('account:u1', JSON.stringify({
+    id: 'u1', discordId: 'u1', name: 'User', tier: 'free', status: 'active',
+    tokenBalance: 1000, tokenUsed: 0, creditBalance: 1, creditUsed: 0,
+  }));
+  store.set('link:u1', 'u1');
+  store.set('config', JSON.stringify({
+    discordBot: {
+      enabled: true, chat: true, verificationRequired: false,
+      botToken: 'bot-secret', defaultModel: 'pbai/model',
+      creatorName: 'Arjuna', identityAnswer: 'Dibuat Arjuna',
+    },
+  }));
+  const posts = [];
+  const original = globalThis.fetch;
+  globalThis.fetch = async (url, init = {}) => {
+    const u = String(url);
+    if (u.endsWith('/users/@me')) {
+      return jsonResponseLike({ id: 'bot1' });
+    }
+    if (u.includes('/users/@me/guilds')) return jsonResponseLike([{ id: 'g1' }]);
+    if (u.includes('/guilds/g1/channels')) {
+      return jsonResponseLike([{ id: 'c1', type: 0 }]);
+    }
+    if (u.includes('/channels/c1/messages') && init.method !== 'POST') {
+      return jsonResponseLike([{
+        id: 'm1', author: { id: 'u1', bot: false },
+        mentions: [{ id: 'bot1' }], content: '<@bot1> halo bot',
+        guild_id: 'g1',
+      }]);
+    }
+    if (u.includes('/chat/completions')) {
+      return jsonResponseLike({
+        choices: [{ message: { role: 'assistant', content: 'Halo user!' },
+          finish_reason: 'stop' }],
+      });
+    }
+    if (u.includes('/channels/c1/messages') && init.method === 'POST') {
+      posts.push(JSON.parse(init.body));
+      return new Response('{}', { status: 200 });
+    }
+    return new Response('{}', { status: 200 });
+  };
+  try {
+    const pending = [];
+    await worker.scheduled({}, env, { waitUntil(p) { pending.push(p); } });
+    await Promise.all(pending);
+    assert.equal(posts.length, 1);
+    assert.equal(posts[0].content, 'Halo user!');
+    assert.ok(posts[0].content.length > 0);
+  } finally {
+    globalThis.fetch = original;
+  }
+});
+
+function jsonResponseLike(data) {
+  return new Response(JSON.stringify(data), {
+    status: 200, headers: { 'Content-Type': 'application/json' },
+  });
+}
+
 test('admin menyimpan konfigurasi bot; token tidak bocor', async () => {
   const { store, env } = makeEnv();
   const patch = await worker.fetch(new Request(

@@ -320,10 +320,11 @@ async with aiohttp.ClientSession() as session:<br>
       <h2>Bot Discord —.chat &amp; gambar</h2>
       <p class="hint" style="margin:0 0 12px">
         Daftarkan aplikasi di Discord Developer Portal, lalu isi Public Key,
-        Application ID, dan Bot Token di bawah. Slash command
-        <span class="mono">/pbai prompt:&lt;pertanyaan&gt;</span> otomatis memanggil
-        model yang kamu izinkan — hanya untuk chat &amp; kirim gambar.
-        Token/key disimpan di worker, tidak pernah dikirim ke user.
+        Application ID, dan Bot Token di bawah. Cukup <b>tag bot</b>
+        (<span class="mono">@NamaBot pertanyaanmu</span>) atau <b>balas pesan bot</b>
+        — worker mengecek tiap menit dan menjawab otomatis, tanpa VPS.
+        Hanya untuk chat &amp; kirim gambar. Token/key disimpan di worker, tidak
+        pernah dikirim ke user.
       </p>
       <div class="row">
         <div>
@@ -376,9 +377,8 @@ async with aiohttp.ClientSession() as session:<br>
       </div>
       <label for="dbUsers">ID User yang diizinkan (baris per id)</label>
       <textarea id="dbUsers" rows="2" placeholder="Kosong = semua user terverifikasi"></textarea>
-      <div style="margin-top:12px; display:flex; gap:8px; flex-wrap:wrap">
+      <div style="margin-top:12px">
         <button class="primary" id="saveDiscordBot">Simpan konfigurasi bot</button>
-        <button id="registerDiscordCommands">Daftarkan slash command</button>
       </div>
       <div class="status" id="dbStatus"></div>
       <div class="row" style="margin-top:14px">
@@ -426,19 +426,15 @@ async with aiohttp.ClientSession() as session:<br>
           4. Isi <b>Interactions Endpoint URL</b> (di bawah) dengan
           <span class="mono">https://piercingblow.ai.id/api/bot/interactions</span>.<br>
           5. Menu <b>OAuth2 → URL Generator</b>: centang scope
-          <span class="mono">bot</span> + <span class="mono">applications.commands</span>,
-          izinkan <b>Send Messages, Attach Files, Read Message History</b>, lalu
-          undang bot ke server.<br>
-          6. Klik tombol <b>Daftarkan slash command</b> di atas — lalu coba
-          <span class="mono">/pbai prompt:halo</span> di channel.<br>
-          7. Supaya bot membalas saat <b>di-tag / dibalas</b>, jalankan di VPS:
-          <div class="mono" style="background:#0d1117;padding:8px;border-radius:8px;
-            margin:6px 0;word-break:break-all">
-            DISCORD_BOT_TOKEN=&lt;token&gt; PB_BOT_SECRET=&lt;nilai Bot API Key
-            di tab ini&gt; node tools/discord_bot_gateway.mjs
-          </div>
-          Catatan: <b>Bot API Key</b> (kartu pertama) dipakai untuk endpoint
-          verifikasi; <b>Bot Token</b> (kartu ini) dipakai bot untuk mengirim
+          <span class="mono">bot</span>, izinkan <b>View Channel, Read Message
+          History, Send Messages, Attach Files</b>, lalu undang bot ke server.<br>
+          6. Tidak perlu slash command &amp; tidak perlu VPS: cukup tag bot
+          <span class="mono">@NamaBot apa itu AI?</span> atau balas pesan bot.
+          Worker mengekalannya tiap menit (cron) lalu membalas otomatis.<br>
+          7. Pastikan akun Discord sudah login &amp; terhubung di web (jika
+          tombol verifikasi aktif), lalu atur model &amp; pembatasan di atas.<br>
+          Catatan: <b>Bot API Key</b> (kartu pertama) dipakai endpoint verifikasi;
+          <b>Bot Token</b> (kartu ini) dipakai worker untuk membaca &amp; mengirim
           pesan. Keduanya disimpan di worker, tidak pernah ditampilkan ke user.
         </div>
       </details>
@@ -448,8 +444,7 @@ async with aiohttp.ClientSession() as session:<br>
         border:1px solid var(--line);word-break:break-all;font-size:12px">
         https://piercingblow.ai.id/api/bot/interactions
       </div>
-      <div class="hint">Command: <span class="mono">/pbai prompt:&lt;teks&gt;</span>
-        · <span class="mono">/pbping</span> · verifikasi:
+      <div class="hint">Tanpa command: tag bot atau balas pesan bot · verifikasi:
         <span class="mono">/api/bot/verify?discord_id=...</span></div>
     </div>
     <div class="card">
