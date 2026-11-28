@@ -157,6 +157,34 @@ test('event Limited Sale yang sudah berakhir tidak tampil di plan user',
     assert.ok((await admin.json()).plans.some((p) => p.id === 'expired'));
   });
 
+test('paket Discord menambah req ke channel saat di-ACC', async () => {
+  const { store, env } = makeEnv();
+  seedAccount(store);
+  seedWallet(store);
+  const created = await call(env, '/api/gateway/plans/order', {
+    method: 'POST',
+    headers: jsonHeader(),
+    body: JSON.stringify({
+      planId: 'discord-req', method: 'shopeepay',
+      discordChannelId: 'channel-99', discordGuildId: 'guild-1',
+    }),
+  });
+  assert.equal(created.status, 200);
+  const { order } = await created.json();
+  store.set('discord_reqs:channel-99', '20');
+
+  const approved = await call(env,
+    `/api/admin/plan-orders/${order.id}/approve`, {
+      method: 'POST',
+      headers: { 'X-Admin-Key': ADMIN_KEY },
+    });
+  assert.equal(approved.status, 200);
+  const body = await approved.json();
+  assert.equal(body.discord.channelId, 'channel-99');
+  assert.equal(body.discord.balance, 220);
+  assert.equal(Number(store.get('discord_reqs:channel-99')), 220);
+});
+
 test('admin menyimpan paket & wallet; user bisa pesan + approve', async () => {
   const { store, env } = makeEnv();
   seedAccount(store);

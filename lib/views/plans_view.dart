@@ -107,6 +107,8 @@ class _PlansViewState extends State<PlansView> {
                       plans.where((p) => p.kind == 'credit').toList();
                   final membershipPlans =
                       plans.where((p) => p.kind == 'membership').toList();
+                  final discordPlans =
+                      plans.where((p) => p.isDiscord).toList();
                   final failed = snap.connectionState == ConnectionState.done &&
                       snap.data == null;
 
@@ -131,8 +133,15 @@ class _PlansViewState extends State<PlansView> {
                             padding: EdgeInsets.fromLTRB(4, 4, 4, 8)),
                         if (loading) _loadingTiles(2),
                         for (final p in membershipPlans) _planCard(context, p),
+                        if (discordPlans.isNotEmpty) ...[
+                          const SizedBox(height: 6),
+                          const SectionHeader('Discord Requests',
+                              padding: EdgeInsets.fromLTRB(4, 4, 4, 8)),
+                          for (final p in discordPlans) _planCard(context, p),
+                        ],
                         if (!loading && !failed &&
-                            creditPlans.isEmpty && membershipPlans.isEmpty)
+                            creditPlans.isEmpty && membershipPlans.isEmpty &&
+                            discordPlans.isEmpty)
                           Padding(
                             padding: const EdgeInsets.all(12),
                             child: Text('Belum ada paket tersedia.',
@@ -226,6 +235,8 @@ class _PlansViewState extends State<PlansView> {
       if (plan.isMembership)
         'Berlaku ${plan.durationDays > 0 ? plan.durationDays : 30} hari',
       if (plan.rpm > 0) '${plan.rpm} RPM per model',
+      if (plan.reqQuota > 0)
+        '${plan.reqQuota} request Discord per channel',
       if (plan.isLimitedSale) 'Maks 2x per user',
       if (plan.isSpecialItem) 'Harga spesial',
       if (stockLeft != null) 'Stok terbatas $stockLeft',
@@ -260,6 +271,32 @@ class _PlansViewState extends State<PlansView> {
                   : null,
             ),
           ),
+          // Pita miring di pojok kanan atas untuk VIP / PRO.
+          if (plan.tier == 'vip' || plan.tier == 'pro')
+            Positioned(
+              top: 16,
+              right: -34,
+              child: Transform.rotate(
+                angle: 0.78,
+                child: Container(
+                  width: 130,
+                  padding: const EdgeInsets.symmetric(vertical: 5),
+                  color: plan.tier == 'pro'
+                      ? const Color(0xFFB388FF)
+                      : const Color(0xFF38BDF8),
+                  child: Text(
+                    plan.tier.toUpperCase(),
+                    textAlign: TextAlign.center,
+                    style: GoogleFonts.inter(
+                      fontSize: 10,
+                      fontWeight: FontWeight.w900,
+                      letterSpacing: 1.4,
+                      color: const Color(0xFF0B0E14),
+                    ),
+                  ),
+                ),
+              ),
+            ),
           if (special)
             Positioned.fill(
               child: ClipRRect(
@@ -717,6 +754,57 @@ class _PlansViewState extends State<PlansView> {
 
   // ─── _buy flow ───────────────────────────────────────────────
 
+  /// Target paket Discord — otomatis dari data ACC, tetap bisa diedit.
+  Future<Map<String, String>?> _askDiscordTarget(BuildContext context) async {
+    final discordService = Get.isRegistered<DiscordService>()
+        ? Get.find<DiscordService>()
+        : null;
+    final account = discordService?.sessionAccount.value;
+    final discordCtrl = TextEditingController(text: account?.discordId ?? '');
+    final guildCtrl =
+        TextEditingController(text: account?.discordGuildId ?? '');
+    final channelCtrl =
+        TextEditingController(text: account?.discordChannelId ?? '');
+    final result = await showAppSheet<Map<String, String>>(
+      context,
+      title: 'Target bot Discord',
+      subtitle: 'Request masuk ke channel ini, bukan ke akun user.',
+      builder: (ctx) => Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          TextField(
+            controller: discordCtrl,
+            decoration: const InputDecoration(labelText: 'ID Discord'),
+          ),
+          const SizedBox(height: 10),
+          TextField(
+            controller: guildCtrl,
+            decoration: const InputDecoration(labelText: 'ID Server'),
+          ),
+          const SizedBox(height: 10),
+          TextField(
+            controller: channelCtrl,
+            decoration: const InputDecoration(labelText: 'ID Channel'),
+          ),
+          const SizedBox(height: 14),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, {
+              'discord': discordCtrl.text.trim(),
+              'guild': guildCtrl.text.trim(),
+              'channel': channelCtrl.text.trim(),
+            }),
+            child: const Text('Lanjut'),
+          ),
+        ],
+      ),
+    );
+    discordCtrl.dispose();
+    guildCtrl.dispose();
+    channelCtrl.dispose();
+    return result;
+  }
+
   Future<void> _buy(BuildContext context, PlanInfo plan) async {
     final method = await showAppSheet<String>(
       context,
@@ -741,8 +829,30 @@ class _PlansViewState extends State<PlansView> {
     );
     if (method == null || !mounted) return;
 
-    final response =
-        await Get.find<PlansService>().createOrder(plan.id, method);
+    // Paket Discord: target channel diisi otomatis dari ACC, user bisa ubah.
+    String? channelId;
+    String? guildId;
+    String? discordId;
+    if (plan.isDiscord) {
+      final target = await _askDiscordTarget(context);
+      if (target == null || !mounted) return;
+      channelId = target['channel'];
+      guildId = target['guild'];
+      discordId = target['discord'];
+      if (channelId == null || channelId.trim().isEmpty) {
+        showToast('ID channel wajib',
+            'Isi ID channel Discord tujuan request.', tone: ToastTone.warning);
+        return;
+      }
+    }
+
+    final response = await Get.find<PlansService>().createOrder(
+      plan.id,
+      method,
+      discordChannelId: channelId?.trim(),
+      discordGuildId: guildId?.trim(),
+      discordId: discordId?.trim(),
+    );
     if (!context.mounted) return;
     final result = response.result;
     if (result == null) {

@@ -247,58 +247,37 @@ async function loadDbAccess() {
   if (!box) return;
   try {
     const data = await api('GET', '/api/admin/bot-access');
-    const users = Array.isArray(data.users) ? data.users : [];
-    box.innerHTML = users.map((u) => {
-      const id = u.id;
-      const avatar = u.avatar
-        ? '<img src="' + escapeAttr(u.avatar) +
-          '" width="26" height="26" style="border-radius:50%;object-fit:cover">'
-        : '<span class="cyber-badge">?</span>';
-      const remaining = Number(u.remaining) || 0;
-      const limit = Number(u.limit) || 10;
+    const channels = Array.isArray(data.channels) ? data.channels : [];
+    box.innerHTML = channels.map((c) => {
+      const icon = '<span style="display:inline-flex;width:26px;height:26px;' +
+        'align-items:center;justify-content:center;border-radius:8px;' +
+        'background:rgba(0,229,255,.14);color:var(--accent);' +
+        'font-weight:800">#</span>';
       return '<tr>' +
-        '<td><span style="display:flex;align-items:center;gap:8px">' +
-        avatar + '<span>' + escapeHtml(u.name || id) + '</span></span></td>' +
-        '<td class="mono">' + escapeHtml(id) + '</td>' +
-        '<td>' + Number(u.count || 0) +
-        (u.banned ? ' · <b style="color:var(--red)">BANNED</b>' : '') + '</td>' +
-        '<td><b style="color:var(--accent)">' + remaining + '</b> / ' + limit +
-        ' <input type="number" min="1" max="600" style="width:64px" ' +
-        'data-db-rpm="' + escapeAttr(id) + '" value="' + limit +
-        '" title="Ubah limit user ini"></td>' +
-        '<td>' + escapeHtml(u.lastSeen
-          ? new Date(u.lastSeen).toLocaleString('id-ID') : '—') + '</td>' +
-        '<td><button data-db-save-rpm="' + escapeAttr(id) +
-        '">Simpan</button> <button data-db-ban="user|' + escapeAttr(id) +
-        '">' + (u.banned ? 'Unban' : 'Ban') + '</button> ' +
-        '<button class="danger" data-db-remove="user|' + escapeAttr(id) +
-        '">Hapus</button></td></tr>';
-    }).join('') || '<tr><td colspan="6">Belum ada user yang memakai bot.</td></tr>';
+        '<td><span style="display:flex;align-items:center;gap:8px">' + icon +
+        '<span>' + escapeHtml(c.name || c.id) + '</span></span></td>' +
+        '<td class="mono">' + escapeHtml(c.id) + '</td>' +
+        '<td class="mono">' + escapeHtml(c.guildId || '—') + '</td>' +
+        '<td><b style="color:var(--accent)">' +
+        Number(c.remaining || 0) + '</b> req</td>' +
+        '<td>' + Number(c.count || 0) +
+        (c.banned ? ' · <b style="color:var(--red)">BANNED</b>' : '') + '</td>' +
+        '<td>' + escapeHtml(c.lastSeen
+          ? new Date(c.lastSeen).toLocaleString('id-ID') : '—') + '</td>' +
+        '<td><button data-db-ban="channel|' + escapeAttr(c.id) + '">' +
+        (c.banned ? 'Unban' : 'Ban') + '</button> ' +
+        '<button class="danger" data-db-remove="channel|' +
+        escapeAttr(c.id) + '">Hapus</button></td></tr>';
+    }).join('') ||
+      '<tr><td colspan="7">Belum ada channel yang memakai bot.</td></tr>';
   } catch (e) {
-    box.innerHTML = '<tr><td colspan="6">' +
+    box.innerHTML = '<tr><td colspan="7">' +
       escapeHtml(String((e && e.message) || e)) + '</td></tr>';
   }
 }
 
 $('refreshDbAccess').addEventListener('click', loadDbAccess);
 $('dbAccessRows').addEventListener('click', async (ev) => {
-  const rpmBtn = ev.target.closest('[data-db-save-rpm]');
-  if (rpmBtn) {
-    const id = rpmBtn.dataset.dbSaveRpm;
-    const input = $('dbAccessRows').querySelector(
-      '[data-db-rpm="' + id + '"]');
-    try {
-      await api('POST', '/api/admin/bot-access', {
-        type: 'user', id, rpm: Number(input.value) || 0,
-      });
-      await loadDbAccess();
-      setStatus($('dbStatus'),
-        'Limit per user disimpan (' + (input.value || 'global') + ').', true);
-    } catch (e) {
-      setStatus($('dbStatus'), String((e && e.message) || e), false);
-    }
-    return;
-  }
   const btn = ev.target.closest('[data-db-ban],[data-db-remove]');
   if (!btn) return;
   const raw = btn.dataset.dbBan || btn.dataset.dbRemove;

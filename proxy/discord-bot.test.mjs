@@ -189,6 +189,7 @@ test('cron membalas mention tanpa VPS & payload tidak kosong', async () => {
     tokenBalance: 1000, tokenUsed: 0, creditBalance: 1, creditUsed: 0,
   }));
   store.set('link:u1', 'u1');
+  store.set('discord_reqs:c1', '10');
   store.set('config', JSON.stringify({
     discordBot: {
       enabled: true, chat: true, verificationRequired: false,
@@ -369,7 +370,7 @@ test('ban user mengirim pesan ke Discord', async () => {
   }
 });
 
-test('limit per user menggantikan global tanpa memanggil model', async () => {
+test('kuota channel habis ditolak tanpa memanggil model', async () => {
   const { store, env } = makeEnv();
   store.set('account:u1', JSON.stringify({
     id: 'u1', discordId: 'u1', name: 'U', tier: 'free', status: 'active',
@@ -382,13 +383,8 @@ test('limit per user menggantikan global tanpa memanggil model', async () => {
       botToken: 'bot-secret', defaultModel: 'pbai/model', rpmPerUser: 10,
     },
   }));
-  // Default reset harian: bucket = floor(now / 86400s).
-  const bucket = Math.floor(Date.now() / 86400000);
-  store.set('bot_rpm:u1:' + bucket, '1'); // sudah pakai 1 dari limit 1
-  store.set('bot_access', JSON.stringify({
-    users: { u1: { count: 1, lastSeen: Date.now(), rpm: 1 } },
-    channels: {},
-  }));
+  // Channel sudah habis kuota — req bukan milik user.
+  store.set('discord_reqs:c', '0');
   let modelCalled = false;
   const original = globalThis.fetch;
   globalThis.fetch = async (url) => {
@@ -411,7 +407,7 @@ test('limit per user menggantikan global tanpa memanggil model', async () => {
       }), env, { waitUntil() {} });
     assert.equal(res.status, 200);
     const body = await res.json();
-    assert.match(body.reply, /Kuota 1 request/);
+    assert.match(body.reply, /channel ini sudah habis/);
     assert.equal(modelCalled, false, 'model tidak dipanggil saat kuota habis');
   } finally {
     globalThis.fetch = original;

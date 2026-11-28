@@ -64,6 +64,8 @@ class AdminAccount {
   final int tokenExhaustedAt; // epoch ms — kapan token habis (0 = belum)
   final String status; // 'active' | 'banned'
   final String discordId; // Discord (DS) account id, '' when unlinked
+  final String discordChannelId; // channel terakhir saat bot dipakai
+  final String discordGuildId; // server terakhir saat bot dipakai
   final int createdAt; // epoch ms
   final PlanInfo? plan; // membership plan aktif (VIP/Pro)
 
@@ -81,6 +83,8 @@ class AdminAccount {
     this.tokenExhaustedAt = 0,
     this.status = 'active',
     this.discordId = '',
+    this.discordChannelId = '',
+    this.discordGuildId = '',
     required this.createdAt,
     this.plan,
   });
@@ -99,6 +103,8 @@ class AdminAccount {
         'tokenExhaustedAt': tokenExhaustedAt,
         'status': status,
         'discordId': discordId,
+        'discordChannelId': discordChannelId,
+        'discordGuildId': discordGuildId,
         'createdAt': createdAt,
         if (plan != null) 'plan': plan!.toMap(),
       };
@@ -117,6 +123,8 @@ class AdminAccount {
         tokenExhaustedAt: (m['tokenExhaustedAt'] as num?)?.toInt() ?? 0,
         status: (m['status'] ?? 'active').toString(),
         discordId: (m['discordId'] ?? '').toString(),
+        discordChannelId: (m['discordChannelId'] ?? '').toString(),
+        discordGuildId: (m['discordGuildId'] ?? '').toString(),
         createdAt: (m['createdAt'] as num?)?.toInt() ?? 0,
         plan: m['plan'] is Map
             ? PlanInfo.fromMap(Map<dynamic, dynamic>.from(m['plan'] as Map))
@@ -135,6 +143,8 @@ class AdminAccount {
     int? tokenExhaustedAt,
     String? status,
     String? discordId,
+    String? discordChannelId,
+    String? discordGuildId,
     PlanInfo? plan,
   }) =>
       AdminAccount(
@@ -151,6 +161,8 @@ class AdminAccount {
         tokenExhaustedAt: tokenExhaustedAt ?? this.tokenExhaustedAt,
         status: status ?? this.status,
         discordId: discordId ?? this.discordId,
+        discordChannelId: discordChannelId ?? this.discordChannelId,
+        discordGuildId: discordGuildId ?? this.discordGuildId,
         createdAt: createdAt,
         plan: plan ?? this.plan,
       );

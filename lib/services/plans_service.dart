@@ -36,11 +36,12 @@ class PlanInfo {
     this.saleStock = 0,
     this.saleStockSold = 0,
     this.saleStockLeft,
+    this.reqQuota = 0,
   });
 
   final String id;
   final String name;
-  final String kind; // 'credit' | 'membership'
+  final String kind; // 'credit' | 'membership' | 'discord'
   final int priceIdr; // harga asli dalam rupiah
   final double credits; // kredit ($) yang ditambahkan ke akun
   final int tokenBonus; // token yang ditambahkan ke saldo token
@@ -62,8 +63,10 @@ class PlanInfo {
   final int saleStock; // 0 = tak terbatas
   final int saleStockSold; // terjual pada sale aktif
   final int? saleStockLeft; // sisa stok; null = tak terbatas / sale tidak aktif
+  final int reqQuota; // request bot Discord yang dibeli (per channel)
 
   bool get isMembership => kind == 'membership';
+  bool get isDiscord => kind == 'discord';
 
   /// Harga yang benar-benar harus dibayar user.
   int get payablePriceIdr =>
@@ -113,6 +116,7 @@ class PlanInfo {
         saleStockSold: toInt(map['saleStockSold']),
         saleStockLeft:
             map['saleStockLeft'] is num ? toInt(map['saleStockLeft']) : null,
+        reqQuota: toInt(map['reqQuota']),
       );
 
   static int toInt(dynamic v) =>
@@ -228,7 +232,13 @@ class PlansService extends GetxService {
   }
 
   /// Buat pesanan pembelian paket. [method] harus `shopeepay` atau `gopay`.
-  Future<PlanOrderResponse> createOrder(String planId, String method) async {
+  Future<PlanOrderResponse> createOrder(
+    String planId,
+    String method, {
+    String? discordChannelId,
+    String? discordGuildId,
+    String? discordId,
+  }) async {
     try {
       final token = _sessionToken;
       final res = await http
@@ -238,7 +248,13 @@ class PlansService extends GetxService {
               'Content-Type': 'application/json',
               if (token.isNotEmpty) 'Authorization': 'Bearer $token',
             },
-            body: jsonEncode({'planId': planId, 'method': method}),
+            body: jsonEncode({
+              'planId': planId,
+              'method': method,
+              if (discordChannelId != null) 'discordChannelId': discordChannelId,
+              if (discordGuildId != null) 'discordGuildId': discordGuildId,
+              if (discordId != null) 'discordId': discordId,
+            }),
           )
           .timeout(const Duration(seconds: 20));
       final decoded = jsonDecode(res.body);

@@ -129,7 +129,7 @@ function tierAllows(userTier, tierAccess) {
   return Number.isFinite(requiredRank) ? userRank >= requiredRank : false;
 }
 
-const PLAN_KINDS = ['credit', 'membership'];
+const PLAN_KINDS = ['credit', 'membership', 'discord'];
 const PLAN_TIERS = ['none', 'vip', 'pro'];
 const WALLET_TYPES = ['shopeepay', 'gopay'];
 
@@ -153,6 +153,10 @@ const DEFAULT_PLANS = [
     durationDays: PLAN_MEMBERSHIP_DURATION_DAYS,
     description: 'Membership PRO 30 hari — tier PRO, 45 RPM per model, $5 kredit + 20M token',
     active: true, sort: 5 },
+  { id: 'discord-req', kind: 'discord', name: 'Discord Requests', priceIdr: 25000,
+    reqQuota: 200, credits: 0, tokenBonus: 0, tier: 'none', dailyReqLimit: 0,
+    description: '200 request bot Discord untuk 1 channel (bukan user)',
+    active: true, sort: 6 },
 ];
 
 const DEFAULT_WALLETS = [
@@ -246,6 +250,7 @@ function cleanPlan(input, fallbackId) {
     saleStock,
     credits: Math.max(0, Number(src.credits) || 0),
     tokenBonus: Math.max(0, Math.floor(Number(src.tokenBonus) || 0)),
+    reqQuota: Math.max(0, Math.floor(Number(src.reqQuota) || 0)),
     tier: PLAN_TIERS.includes(tier) ? tier : 'none',
     dailyReqLimit: Math.max(0, Math.floor(Number(src.dailyReqLimit) || 0)),
     durationDays,
@@ -3710,6 +3715,15 @@ async function handleAuth(request, env, pathname) {
     if (account.status === 'banned') {
       return jsonResponse(request, 403, { error: 'This account is banned.' });
     }
+    // ACC Discord → isi otomatis channel/server terakhir tempat bot dipakai.
+    const botAccess = await getJson(env.PB_KV, BOT_ACCESS_KEY, null);
+    const botUser = botAccess && botAccess.users && botAccess.users[discordId];
+    if (botUser) {
+      account.discordChannelId =
+        String(botUser.channelId || account.discordChannelId || '');
+      account.discordGuildId =
+        String(botUser.guildId || account.discordGuildId || '');
+    }
     await env.PB_KV.put(`account:${accountId}`, JSON.stringify(account));
     await env.PB_KV.put(`link:${discordId}`, accountId);
 
@@ -4666,6 +4680,29 @@ async function handleAdmin(request, env, pathname) {
       const existing = await getJson(env.PB_KV, key, null);
       if (!existing) {
         return jsonResponse(request, 404, { error: 'Akun tidak ditemukan.' });
+      }
+      // Paket Discord: request masuk ke saldo CHANNEL, bukan akun user.
+      if (String(grants.kind || '') === 'discord') {
+        const channelId = String(grants.discordChannelId || '').trim();
+        if (!channelId) {
+          return jsonResponse(request, 400, {
+            error: 'Pesanan Discord tidak punya ID channel.',
+          });
+        }
+        const keyChannel = `discord_reqs:${channelId}`;
+        const balance = Math.max(0,
+          Math.floor(Number(await env.PB_KV.get(keyChannel)) || 0));
+        const quota = Math.max(0, Math.floor(Number(grants.reqQuota) || 0));
+        await env.PB_KV.put(keyChannel, String(balance + quota));
+        orders[idx].status = 'paid';
+        orders[idx].approvedAt = Date.now();
+        orders[idx].updatedAt = Date.now();
+        await savePlanOrders(env, orders);
+        return jsonResponse(request, 200, {
+          ok: true,
+          order: { id: orders[idx].id, status: orders[idx].status },
+          discord: { channelId, granted: quota, balance: balance + quota },
+        });
       }
       const credits = Math.max(0, Number(grants.credits) || 0);
       const tokenBonus = Math.max(0, Math.floor(Number(grants.tokenBonus) || 0));
@@ -5683,28 +5720,18 @@ async function botGuard(env, bot, ids) {
       !bot.allowedChannelIds.includes(channel)) return '';
   if ((bot.allowedUserIds || []).length &&
       !bot.allowedUserIds.includes(discordId)) return '';
-  // Periode reset bisa diatur admin (default 1 hari).
-  const period = Math.max(60, Math.floor(Number(bot.rpmPeriodSeconds) || 86400));
-  const bucket = Math.floor(Date.now() / (period * 1000));
-  const key = `bot_rpm:${discordId}:${bucket}`;
-  const used = Number(await env.PB_KV.get(key)) || 0;
-  // Limit per user mengesampingkan global — diatur admin di User Manager.
-  const userOverride = access.users[discordId] &&
-    Number(access.users[discordId].rpm);
-  const limit = Math.max(1,
-    Number.isFinite(userOverride) && userOverride > 0
-      ? userOverride : (Number(bot.rpmPerUser) || 10));
-  if (used >= limit) {
-    // Request ditolak SEBELUM model dipanggil — token tidak berkurang.
-    const label = period >= 86400
-      ? 'hari ini'
-      : (period >= 3600 ? 'periode ini' : 'menit ini');
-    return `Kuota ${limit} request untuk akun ini sudah habis ${label}. ` +
-      'Coba lagi setelah kuota di-reset.';
+  // Req dimiliki CHANNEL (hasil pembelian di web), bukan user.
+  const reqKey = `discord_reqs:${channel}`;
+  const rawBalance = await env.PB_KV.get(reqKey);
+  // Channel baru mendapat jatah awal 20 request sebelum membeli paket.
+  const balance = rawBalance === null ? 20
+    : Math.max(0, Math.floor(Number(rawBalance) || 0));
+  if (balance <= 0) {
+    // Ditolak SEBELUM model dipanggil — token tidak berkurang.
+    return 'Request untuk channel ini sudah habis. Beli paket Discord ' +
+      'di halaman Subscribe web, lalu tag bot lagi.';
   }
-  await env.PB_KV.put(key, String(used + 1), {
-    expirationTtl: Math.max(120, period + 120),
-  });
+  await env.PB_KV.put(reqKey, String(balance - 1));
   await botAccessTouch(env, discordId, guild, channel);
   return '';
 }
@@ -5861,34 +5888,47 @@ async function handleBotAccessAdmin(request, env) {
     const period = Math.max(60,
       Math.floor(Number(bot.rpmPeriodSeconds) || 86400));
     const bucket = Math.floor(Date.now() / (period * 1000));
-    const users = [];
-    const entries = Object.entries(data.users).slice(0, 100);
-    const infos = await Promise.all(entries.map(async ([id, value]) =>
-      ({ id, info: await discordUserInfo(env, bot, id) })));
+    // Info channel Discord di-cache 1 jam.
+    const channelInfo = async (channelId) => {
+      const cacheKey = `bot_channel_info:${channelId}`;
+      const cached = await getJson(env.PB_KV, cacheKey, null);
+      if (cached && Number(cached.cachedAt || 0) > Date.now() - 3600000) {
+        return cached;
+      }
+      const info = await discordRest('/channels/' + encodeURIComponent(channelId),
+        String(bot.botToken || ''));
+      if (!info || !info.id) return cached || null;
+      const result = {
+        name: String(info.name || channelId),
+        guildId: String(info.guild_id || ''),
+        cachedAt: Date.now(),
+      };
+      await env.PB_KV.put(cacheKey, JSON.stringify(result),
+        { expirationTtl: 3600 });
+      return result;
+    };
+    const channels = [];
+    const entries = Object.entries(data.channels).slice(0, 100);
+    const infos = await Promise.all(entries.map(async ([id]) =>
+      ({ id, info: await channelInfo(id) })));
     const infoById = Object.fromEntries(infos.map((x) => [x.id, x.info]));
     for (const [id, value] of entries) {
-      const override = Number(value && value.rpm);
-      const limit = Math.max(1,
-        Number.isFinite(override) && override > 0
-          ? override : (Number(bot.rpmPerUser) || 10));
-      const used = Number(await env.PB_KV.get(
-        `bot_rpm:${id}:${bucket}`)) || 0;
       const info = infoById[id] || {};
-      users.push({
+      const rawBalance = await env.PB_KV.get(`discord_reqs:${id}`);
+      const balance = rawBalance === null ? 20
+        : Math.max(0, Math.floor(Number(rawBalance) || 0));
+      channels.push({
         id,
         name: info.name || String((value && value.name) || id),
-        username: info.username || '',
-        avatar: info.avatar || '',
+        guildId: info.guildId || String((value && value.guildId) || ''),
         count: Number(value && value.count) || 0,
         lastSeen: Number(value && value.lastSeen) || 0,
         banned: !!(value && value.banned),
-        limit,
-        used,
-        remaining: Math.max(0, limit - used),
+        remaining: balance,
       });
     }
-    users.sort((a, b) => b.lastSeen - a.lastSeen);
-    return jsonResponse(request, 200, { users, channels: data.channels });
+    channels.sort((a, b) => b.lastSeen - a.lastSeen);
+    return jsonResponse(request, 200, { channels, users: data.users });
   }
   let body;
   try {
@@ -7876,6 +7916,19 @@ async function handleGateway(request, env, pathname) {
     if (!plan) {
       return jsonResponse(request, 404, { error: 'Paket tidak ditemukan / nonaktif.' });
     }
+    // Paket Discord diisi otomatis dari channel terakhir saat ACC/login.
+    const discordChannelId = String((body && body.discordChannelId) ||
+      account.discordChannelId || '').trim().slice(0, 120);
+    const discordGuildId = String((body && body.discordGuildId) ||
+      account.discordGuildId || '').trim().slice(0, 120);
+    const discordUserId = String((body && body.discordId) ||
+      account.discordId || '').trim().slice(0, 120);
+    if (plan.kind === 'discord' && !discordChannelId) {
+      return jsonResponse(request, 400, {
+        error: 'ID channel Discord belum terisi. Buka Discord, tag bot di ' +
+          'channel tujuan, lalu buka halaman Subscribe lagi.',
+      });
+    }
     // Membership: user tidak bisa membeli plan yang sudah dimiliki sampai
     // masa aktifnya habis (VIP → boleh upgrade ke PRO; PRO → VIP & PRO
     // terkunci karena sudah punya PRO).
@@ -7950,6 +8003,9 @@ async function handleGateway(request, env, pathname) {
       accountId: account.id,
       accountName: account.name || '',
       accountDiscordId: account.discordId || '',
+      discordId: discordUserId,
+      discordChannelId,
+      discordGuildId,
       planId: plan.id,
       planName: plan.name,
       kind: plan.kind,
@@ -7974,6 +8030,9 @@ async function handleGateway(request, env, pathname) {
         planName: plan.name,
         kind: plan.kind,
         durationDays: plan.durationDays || 0,
+        reqQuota: plan.reqQuota || 0,
+        discordChannelId,
+        discordGuildId,
       },
     };
     orders.unshift(order);

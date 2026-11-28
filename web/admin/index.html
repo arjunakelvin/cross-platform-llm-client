@@ -412,15 +412,15 @@ async with aiohttp.ClientSession() as session:<br>
       <label class="switch"><input type="checkbox" id="dbEmpathy">
         <span>Balas dengan empati sesuai perasaan user</span></label>
 
-      <h3 style="margin-top:18px">User &amp; channel yang memakai bot</h3>
-      <p class="hint">Bisa di-ban atau dihapus dari daftar. Kosong = belum ada
-        pemakaian.</p>
+      <h3 style="margin-top:18px">Channel yang memakai bot</h3>
+      <p class="hint">Req dimiliki per channel (dibeli di halaman Subscribe),
+        bukan per user. Channel bisa di-ban atau dihapus dari daftar.</p>
       <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px">
         <button id="refreshDbAccess">Refresh daftar</button>
       </div>
       <div class="table-scroll db-user-list"><table>
-        <thead><tr><th>User Discord</th><th>ID</th><th>Pemakaian</th>
-          <th>Sisa kuota</th><th>Terakhir</th><th>Aksi</th></tr></thead>
+        <thead><tr><th>Channel</th><th>ID</th><th>Server</th>
+          <th>Sisa req</th><th>Pemakaian</th><th>Terakhir</th><th>Aksi</th></tr></thead>
         <tbody id="dbAccessRows"></tbody>
       </table></div>
 
