@@ -8867,6 +8867,57 @@ async function handleServerModels(request, env, pathname) {
     return jsonResponse(request, 200, { ok: true, deleted: modelId });
   }
 
+  // POST /api/admin/bot-commands — daftarkan slash command ke Discord.
+  if (pathname === '/api/admin/bot-commands' && request.method === 'POST') {
+    const cfg = await getConfig(env);
+    const bot = cfg.discordBot || {};
+    const appId = String(bot.applicationId || '').trim();
+    const token = String(bot.botToken || '').trim();
+    if (!appId || !token) {
+      return jsonResponse(request, 400, {
+        error: 'Isi Application ID & Bot Token dulu di konfigurasi bot.',
+      });
+    }
+    const commands = [
+      {
+        name: 'pbai',
+        description: 'Tanya AI PiercingBlow (chat / gambar)',
+        options: [
+          { name: 'prompt', type: 3, required: true,
+            description: 'Pertanyaan kamu' },
+          { name: 'model', type: 3, required: false,
+            description: 'Model tertentu (opsional)' },
+        ],
+      },
+      { name: 'pbping', description: 'Cek status bot PiercingBlow' },
+    ];
+    try {
+      const res = await fetch(
+        `https://discord.com/api/v10/applications/${appId}/commands`,
+        {
+          method: 'PUT',
+          headers: {
+            Authorization: `Bot ${token}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify(commands),
+          signal: AbortSignal.timeout(10000),
+        },
+      );
+      if (!res.ok) {
+        return jsonResponse(request, 502, {
+          error: `Discord menolak pendaftaran command (${res.status}).`,
+          detail: (await res.text()).slice(0, 300),
+        });
+      }
+      return jsonResponse(request, 200, { ok: true, commands: commands.length });
+    } catch (error) {
+      return jsonResponse(request, 502, {
+        error: `Gagal mendaftarkan command: ${String(error && error.message || error)}`,
+      });
+    }
+  }
+
   // GET /api/admin/telemetry — live KPI, 5m buckets, request feed.
   if (pathname === '/api/admin/telemetry' && request.method === 'GET') {
     return jsonResponse(request, 200, await telemetrySnapshot(env));

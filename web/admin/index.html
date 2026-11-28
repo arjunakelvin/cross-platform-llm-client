@@ -951,8 +951,9 @@ async with aiohttp.ClientSession() as session:<br>
       </div>
       <label for="dbUsers">ID User yang diizinkan (baris per id)</label>
       <textarea id="dbUsers" rows="2" placeholder="Kosong = semua user terverifikasi"></textarea>
-      <div style="margin-top:12px">
+      <div style="margin-top:12px; display:flex; gap:8px; flex-wrap:wrap">
         <button class="primary" id="saveDiscordBot">Simpan konfigurasi bot</button>
+        <button id="registerDiscordCommands">Daftarkan slash command</button>
       </div>
       <div class="status" id="dbStatus"></div>
       <label style="margin-top:12px">Interactions Endpoint URL (daftarkan di Discord):</label>
@@ -2135,6 +2136,16 @@ function loadDiscordBotConfig() {
     escapeHtml(o.label) + '</span></label>').join('') ||
     '<span class="hint">Belum ada model di dashboard.</span>';
 }
+
+$('registerDiscordCommands').addEventListener('click', async () => {
+  try {
+    const result = await api('POST', '/api/admin/bot-commands', {});
+    setStatus($('dbStatus'),
+      'Slash command terdaftar (' + result.commands + ') di Discord.', true);
+  } catch (e) {
+    setStatus($('dbStatus'), String((e && e.message) || e), false);
+  }
+});
 
 $('saveDiscordBot').addEventListener('click', async () => {
   const lines = (id) => $(id).value.split(/[\n,]+/)
