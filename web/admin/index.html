@@ -346,8 +346,10 @@ async with aiohttp.ClientSession() as session:<br>
             placeholder="Kosongkan = pakai token tersimpan">
         </div>
         <div>
-          <label for="dbRpm">Request per user</label>
+          <label for="dbRpm">Req user/hari (non-Discord)</label>
           <input type="number" id="dbRpm" min="1" max="600" value="10">
+          <div class="hint">Tidak memengaruhi req Discord — req Discord
+            diatur per server di bawah.</div>
         </div>
         <div>
           <label for="dbRpmPeriod">Reset kuota</label>
@@ -412,15 +414,40 @@ async with aiohttp.ClientSession() as session:<br>
       <label class="switch"><input type="checkbox" id="dbEmpathy">
         <span>Balas dengan empati sesuai perasaan user</span></label>
 
-      <h3 style="margin-top:18px">Server yang memakai bot</h3>
-      <p class="hint">Req dimiliki per server (dibeli di halaman Subscribe),
-        bukan per user/channel. Server bisa di-ban atau dihapus dari daftar.</p>
+      <h3 style="margin-top:18px">Daftar server Discord</h3>
+      <p class="hint">Daftarkan server agar muncul di form pembelian req. Saat
+        pesanan di-ACC, req masuk ke saldo server ini (bukan user). Bisa juga
+        diisi manual lewat kolom + req di tabel.</p>
+      <div class="row">
+        <div>
+          <label for="discordServerId">ID server Discord</label>
+          <input type="text" id="discordServerId"
+            placeholder="123456789012345678">
+        </div>
+        <div>
+          <label for="discordServerName">Nama server</label>
+          <input type="text" id="discordServerName" placeholder="Nama server">
+        </div>
+        <div>
+          <label for="discordServerReq">Saldo req awal (opsional)</label>
+          <input type="number" id="discordServerReq" min="0" step="10"
+            placeholder="20">
+        </div>
+      </div>
+      <div style="margin:8px 0 12px">
+        <button id="addDiscordServer">Daftarkan server</button>
+      </div>
+
+      <h3 style="margin-top:18px">Server terdaftar &amp; sisa req</h3>
+      <p class="hint">Req Discord per server dibeli di halaman Subscribe.
+        Berbeda dengan req user (kuota harian akun). Server bisa di-ban atau
+        dihapus dari daftar.</p>
       <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px">
         <button id="refreshDbAccess">Refresh daftar</button>
       </div>
       <div class="table-scroll db-user-list"><table>
         <thead><tr><th>Server</th><th>ID</th>
-          <th>Sisa req</th><th>Pemakaian</th><th>Terakhir</th><th>Aksi</th></tr></thead>
+          <th>Sisa req Discord</th><th>Pemakaian</th><th>Terakhir</th><th>Aksi</th></tr></thead>
         <tbody id="dbAccessRows"></tbody>
       </table></div>
 
@@ -1150,10 +1177,11 @@ async with aiohttp.ClientSession() as session:<br>
             <th>#</th><th>Nama</th><th>Jenis</th>
             <th>Harga (Rp)</th><th>Tipe sale</th><th>Diskon %</th><th>Event sale</th><th>Sale sampai</th><th>Stok</th>
             <th>Kredit ($)</th><th>Token bonus</th><th>Req Discord</th>
+            <th>Req user/hari</th>
             <th>Tier</th><th>RPM</th><th>Durasi (hari)</th><th>Deskripsi</th><th>Aktif</th><th></th>
           </tr></thead>
           <tbody id="planRows">
-            <tr><td colspan="18" style="color:var(--muted)">Memuat paket…</td></tr>
+            <tr><td colspan="19" style="color:var(--muted)">Memuat paket…</td></tr>
           </tbody>
         </table>
       </div>

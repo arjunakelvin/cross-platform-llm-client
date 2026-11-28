@@ -300,9 +300,9 @@ class _PlansViewState extends State<PlansView> {
                 child: Text(plan.name,
                     style: t.body.copyWith(fontWeight: FontWeight.w600)),
               ),
-              // Badge Discord tidak boleh tertimpa badge Limited/Sale.
+              // Badge Discord berkilau, tidak tertimpa badge Limited/Sale.
               if (plan.isDiscord)
-                AppTag('DISCORD', color: t.accent, icon: Icons.groups_rounded),
+                _glowBadge('DISCORD', t.accent, Icons.groups_rounded),
               _priceBlock(plan, t),
             ]),
             if (plan.description.isNotEmpty) ...[
@@ -393,30 +393,56 @@ class _PlansViewState extends State<PlansView> {
         );
         }),
         // Pita miring VIP / PRO — digambar PALING ATAS supaya tidak tertimpa
-        // header Limited Sale / Spesial Item.
+        // header Limited Sale / Spesial Item. Kilau + glow biar lebih mewah.
         if (plan.tier == 'vip' || plan.tier == 'pro')
           Positioned(
             top: 6,
             right: -38,
             child: Transform.rotate(
               angle: 0.78,
-              child: Container(
-                width: 130,
-                padding: const EdgeInsets.symmetric(vertical: 5),
-                color: plan.tier == 'pro'
-                    ? const Color(0xFFB388FF)
-                    : const Color(0xFF38BDF8),
-                child: Text(
-                  plan.tier.toUpperCase(),
-                  textAlign: TextAlign.center,
-                  style: GoogleFonts.inter(
-                    fontSize: 10,
-                    fontWeight: FontWeight.w900,
-                    letterSpacing: 1.4,
-                    color: const Color(0xFF0B0E14),
+              child: Builder(builder: (context) {
+                final ribbon = plan.tier == 'pro'
+                    ? const Color(0xFFC79BFF)
+                    : const Color(0xFF5DD4FF);
+                return Container(
+                  decoration: BoxDecoration(
+                    color: ribbon,
+                    boxShadow: [
+                      BoxShadow(
+                        color: ribbon.withValues(alpha: 0.6),
+                        blurRadius: 16,
+                        spreadRadius: 1,
+                        offset: const Offset(0, 2),
+                      ),
+                    ],
                   ),
-                ),
-              ),
+                  child: ShimmerSweep(
+                    borderRadius: BorderRadius.circular(2),
+                    period: const Duration(milliseconds: 2600),
+                    child: Container(
+                      width: 138,
+                      padding: const EdgeInsets.symmetric(vertical: 6),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          const Icon(Icons.star_rounded,
+                              size: 12, color: Color(0xFF0B0E14)),
+                          const SizedBox(width: 5),
+                          Text(
+                            plan.tier.toUpperCase(),
+                            style: GoogleFonts.inter(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w900,
+                              letterSpacing: 1.6,
+                              color: const Color(0xFF0B0E14),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                );
+              }),
             ),
           ),
       if (soldOut)
@@ -513,6 +539,47 @@ class _PlansViewState extends State<PlansView> {
   /// Baris label di atas kartu sale. **Spesial Item** biru elektrik tanpa
   /// hitung mundur; **Limited Sale** emas dengan sapuan cahaya + hitung
   /// mundur.
+  /// Badge kecil berkilau (shimmer + glow) untuk kategori paket.
+  Widget _glowBadge(String label, Color color, IconData icon) {
+    return Container(
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(8),
+        boxShadow: [
+          BoxShadow(
+            color: color.withValues(alpha: 0.45),
+            blurRadius: 12,
+            spreadRadius: 0.5,
+          ),
+        ],
+      ),
+      child: ShimmerSweep(
+        borderRadius: BorderRadius.circular(8),
+        period: const Duration(milliseconds: 2800),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+          decoration: BoxDecoration(
+            color: color.withValues(alpha: 0.16),
+            borderRadius: BorderRadius.circular(8),
+            border: Border.all(color: color.withValues(alpha: 0.65), width: 1),
+          ),
+          child: Row(mainAxisSize: MainAxisSize.min, children: [
+            Icon(icon, size: 12, color: color),
+            const SizedBox(width: 4),
+            Text(
+              label,
+              style: GoogleFonts.inter(
+                fontSize: 11,
+                fontWeight: FontWeight.w800,
+                letterSpacing: 0.6,
+                color: color,
+              ),
+            ),
+          ]),
+        ),
+      ),
+    );
+  }
+
   Widget _saleHeader(PlanInfo plan) {
     final special = plan.isSpecialItem;
     final label = special
@@ -764,54 +831,108 @@ class _PlansViewState extends State<PlansView> {
 
   // ─── _buy flow ───────────────────────────────────────────────
 
-  /// Target paket Discord — otomatis dari data ACC, tetap bisa diedit.
+  /// Target paket Discord — HANYA server. Daftar server dibaca dari admin.
   Future<Map<String, String>?> _askDiscordTarget(BuildContext context) async {
+    final t = AppTokens.of(context);
+    final plansService = Get.find<PlansService>();
+    List<DiscordServerInfo> servers = const [];
+    try {
+      servers = await plansService.fetchDiscordServers();
+    } catch (_) {}
+    if (!context.mounted) return null;
+
     final discordService = Get.isRegistered<DiscordService>()
         ? Get.find<DiscordService>()
         : null;
     final account = discordService?.sessionAccount.value;
-    final discordCtrl = TextEditingController(text: account?.discordId ?? '');
-    final guildCtrl =
-        TextEditingController(text: account?.discordGuildId ?? '');
-    final channelCtrl =
-        TextEditingController(text: account?.discordChannelId ?? '');
+    final lastGuild = (account?.discordGuildId ?? '').trim();
+
+    var manual = servers.isEmpty;
+    String? selectedId;
+    if (!manual) {
+      final matched = servers.where((s) => s.id == lastGuild);
+      selectedId =
+          matched.isEmpty ? servers.first.id : matched.first.id;
+    }
+    final manualCtrl = TextEditingController(text: lastGuild);
+    final nameCtrl = TextEditingController();
+
     final result = await showAppSheet<Map<String, String>>(
       context,
-      title: 'Target bot Discord',
-      subtitle: 'Request masuk ke server ini, bukan ke user/channel.',
-      builder: (ctx) => Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          TextField(
-            controller: discordCtrl,
-            decoration: const InputDecoration(labelText: 'ID Discord'),
-          ),
-          const SizedBox(height: 10),
-          TextField(
-            controller: guildCtrl,
-            decoration: const InputDecoration(labelText: 'ID Server'),
-          ),
-          const SizedBox(height: 10),
-          TextField(
-            controller: channelCtrl,
-            decoration: const InputDecoration(labelText: 'ID Channel'),
-          ),
-          const SizedBox(height: 14),
-          FilledButton(
-            onPressed: () => Navigator.pop(ctx, {
-              'discord': discordCtrl.text.trim(),
-              'guild': guildCtrl.text.trim(),
-              'channel': channelCtrl.text.trim(),
-            }),
-            child: const Text('Lanjut'),
-          ),
-        ],
+      title: 'Server Discord',
+      subtitle: 'Pilih server yang terdaftar di admin, atau isi manual.',
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setState) => Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (servers.isNotEmpty) ...[
+              DropdownButtonFormField<String>(
+                initialValue: selectedId,
+                isExpanded: true,
+                decoration: const InputDecoration(labelText: 'Server Discord'),
+                items: [
+                  for (final s in servers)
+                    DropdownMenuItem<String>(
+                      value: s.id,
+                      child: Text('${s.name} · ${s.id}',
+                          overflow: TextOverflow.ellipsis),
+                    ),
+                  const DropdownMenuItem<String>(
+                    value: '__manual__',
+                    child: Text('Isi manual ID server'),
+                  ),
+                ],
+                onChanged: (v) => setState(() {
+                  manual = v == '__manual__';
+                  if (!manual) selectedId = v;
+                }),
+              ),
+              const SizedBox(height: 10),
+            ],
+            if (manual) ...[
+              TextField(
+                controller: manualCtrl,
+                decoration: const InputDecoration(
+                  labelText: 'ID server Discord',
+                  hintText: 'Contoh: 123456789012345678',
+                ),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: nameCtrl,
+                decoration: const InputDecoration(
+                  labelText: 'Nama server (opsional)',
+                ),
+              ),
+              const SizedBox(height: 10),
+            ],
+            Text(
+              'Request masuk ke server ini. Admin mencocokkan nominal req '
+              'saat pembayaran di-ACC.',
+              style: t.caption,
+            ),
+            const SizedBox(height: 14),
+            FilledButton(
+              onPressed: () {
+                final id = (manual
+                        ? manualCtrl.text.trim()
+                        : (selectedId ?? '').trim())
+                    .trim();
+                final matched = servers.where((s) => s.id == id);
+                final name = manual
+                    ? nameCtrl.text.trim()
+                    : (matched.isEmpty ? '' : matched.first.name);
+                Navigator.pop(ctx, {'guild': id, 'name': name});
+              },
+              child: const Text('Lanjut'),
+            ),
+          ],
+        ),
       ),
     );
-    discordCtrl.dispose();
-    guildCtrl.dispose();
-    channelCtrl.dispose();
+    manualCtrl.dispose();
+    nameCtrl.dispose();
     return result;
   }
 
@@ -839,24 +960,18 @@ class _PlansViewState extends State<PlansView> {
     );
     if (method == null || !mounted) return;
 
-    // Paket Discord: target server diisi otomatis dari ACC, user bisa ubah.
-    String? channelId;
+    // Paket Discord: hanya server yang diisi (dari daftar admin / manual).
     String? guildId;
-    String? discordId;
+    String? serverName;
     if (plan.isDiscord) {
       final target = await _askDiscordTarget(context);
       if (target == null || !mounted) return;
-      channelId = target['channel'];
       guildId = target['guild'];
-      discordId = target['discord'];
+      serverName = target['name'];
       if (guildId == null || guildId.trim().isEmpty) {
-        showToast('ID server wajib',
-            'Isi ID server Discord tujuan request.', tone: ToastTone.warning);
-        return;
-      }
-      if (channelId == null || channelId.trim().isEmpty) {
-        showToast('ID channel wajib',
-            'Isi ID channel Discord tujuan request.', tone: ToastTone.warning);
+        showToast('Server wajib',
+            'Pilih server terdaftar atau isi ID server Discord.',
+            tone: ToastTone.warning);
         return;
       }
     }
@@ -864,9 +979,8 @@ class _PlansViewState extends State<PlansView> {
     final response = await Get.find<PlansService>().createOrder(
       plan.id,
       method,
-      discordChannelId: channelId?.trim(),
       discordGuildId: guildId?.trim(),
-      discordId: discordId?.trim(),
+      discordServerName: serverName?.trim(),
     );
     if (!context.mounted) return;
     final result = response.result;

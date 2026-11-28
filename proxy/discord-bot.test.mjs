@@ -361,6 +361,42 @@ test('cron mengirim attachment gambar ke model', async () => {
   }
 });
 
+test('admin mendaftarkan server Discord + nominal req manual', async () => {
+  const { store, env } = makeEnv();
+  const add = await worker.fetch(new Request(
+    `${ORIGIN}/api/admin/discord-servers`, {
+      method: 'POST',
+      headers: {
+        'X-Admin-Key': ADMIN_KEY, 'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        action: 'add', id: 'srv-1', name: 'Server A', addReq: 50,
+      }),
+    }), env);
+  assert.equal(add.status, 200);
+  const added = await add.json();
+  assert.equal(added.server.name, 'Server A');
+  assert.equal(added.balance, 70); // jatah awal 20 + tambahan 50
+
+  const got = await worker.fetch(new Request(
+    `${ORIGIN}/api/admin/discord-servers`,
+    { headers: { 'X-Admin-Key': ADMIN_KEY } }), env);
+  assert.equal(got.status, 200);
+  const list = await got.json();
+  assert.equal(list.servers[0].id, 'srv-1');
+  assert.equal(list.servers[0].remaining, 70);
+
+  const set = await worker.fetch(new Request(
+    `${ORIGIN}/api/admin/discord-servers`, {
+      method: 'POST',
+      headers: {
+        'X-Admin-Key': ADMIN_KEY, 'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ action: 'add', id: 'srv-1', setReq: 5 }),
+    }), env);
+  assert.equal((await set.json()).balance, 5);
+});
+
 test('admin bisa menambah req server secara manual', async () => {
   const { store, env } = makeEnv();
   store.set('discord_reqs:guild-7', '5');

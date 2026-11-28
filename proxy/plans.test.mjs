@@ -161,16 +161,27 @@ test('paket Discord menambah req ke server saat di-ACC', async () => {
   const { store, env } = makeEnv();
   seedAccount(store);
   seedWallet(store);
+  // Server terdaftar di dashboard admin — nama diambil dari sini.
+  store.set('discord_servers', JSON.stringify({
+    'guild-1': { id: 'guild-1', name: 'Server Utama', banned: false },
+  }));
+  const pub = await call(env, '/api/gateway/discord-servers', {
+    headers: authHeader(),
+  });
+  assert.equal(pub.status, 200);
+  assert.equal((await pub.json()).data[0].name, 'Server Utama');
+
   const created = await call(env, '/api/gateway/plans/order', {
     method: 'POST',
     headers: jsonHeader(),
     body: JSON.stringify({
       planId: 'discord-req', method: 'shopeepay',
-      discordChannelId: 'channel-99', discordGuildId: 'guild-1',
+      discordGuildId: 'guild-1',
     }),
   });
   assert.equal(created.status, 200);
   const { order } = await created.json();
+  assert.equal(order.discordServerName, 'Server Utama');
   store.set('discord_reqs:guild-1', '20');
 
   const approved = await call(env,
@@ -181,8 +192,34 @@ test('paket Discord menambah req ke server saat di-ACC', async () => {
   assert.equal(approved.status, 200);
   const body = await approved.json();
   assert.equal(body.discord.guildId, 'guild-1');
+  assert.equal(body.discord.name, 'Server Utama');
   assert.equal(body.discord.balance, 220);
   assert.equal(Number(store.get('discord_reqs:guild-1')), 220);
+});
+
+test('server baru otomatis terdaftar di dashboard saat di-ACC', async () => {
+  const { store, env } = makeEnv();
+  seedAccount(store);
+  seedWallet(store);
+  const created = await call(env, '/api/gateway/plans/order', {
+    method: 'POST',
+    headers: jsonHeader(),
+    body: JSON.stringify({
+      planId: 'discord-req', method: 'shopeepay',
+      discordGuildId: 'new-server', discordServerName: 'Server Baru',
+    }),
+  });
+  assert.equal(created.status, 200);
+  const { order } = await created.json();
+  const approved = await call(env,
+    `/api/admin/plan-orders/${order.id}/approve`, {
+      method: 'POST',
+      headers: { 'X-Admin-Key': ADMIN_KEY },
+    });
+  assert.equal(approved.status, 200);
+  const registry = JSON.parse(store.get('discord_servers'));
+  assert.equal(registry['new-server'].name, 'Server Baru');
+  assert.equal(Number(store.get('discord_reqs:new-server')), 220);
 });
 
 test('admin menyimpan paket & wallet; user bisa pesan + approve', async () => {

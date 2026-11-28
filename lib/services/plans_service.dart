@@ -205,6 +205,22 @@ class PlanOrderResult {
   final String message;
 }
 
+/// Server Discord yang didaftarkan admin — dipakai saat membeli req Discord.
+class DiscordServerInfo {
+  const DiscordServerInfo({required this.id, required this.name, this.icon = ''});
+
+  final String id;
+  final String name;
+  final String icon;
+
+  factory DiscordServerInfo.fromMap(Map<String, dynamic> m) =>
+      DiscordServerInfo(
+        id: (m['id'] ?? '').toString(),
+        name: (m['name'] ?? '').toString(),
+        icon: (m['icon'] ?? '').toString(),
+      );
+}
+
 /// Mengambil & mengirim data paket berbayar lewat gateway.
 ///
 /// Semua endpoint memerlukan sesi login (Authorization: Bearer <session>).
@@ -231,13 +247,27 @@ class PlansService extends GetxService {
     return plans;
   }
 
+  /// Server Discord yang terdaftar di dashboard admin.
+  Future<List<DiscordServerInfo>> fetchDiscordServers() async {
+    final data = await _getJson('/api/gateway/discord-servers');
+    final list = data?['data'];
+    if (list is! List) return const [];
+    return list
+        .whereType<Map>()
+        .map((e) =>
+            DiscordServerInfo.fromMap(Map<String, dynamic>.from(e)))
+        .where((s) => s.id.isNotEmpty)
+        .toList();
+  }
+
   /// Buat pesanan pembelian paket. [method] harus `shopeepay` atau `gopay`.
+  /// Untuk paket Discord cukup kirim [discordGuildId] (+ nama dari daftar
+  /// admin). User/channel tidak dipakai lagi.
   Future<PlanOrderResponse> createOrder(
     String planId,
     String method, {
-    String? discordChannelId,
     String? discordGuildId,
-    String? discordId,
+    String? discordServerName,
   }) async {
     try {
       final token = _sessionToken;
@@ -251,9 +281,9 @@ class PlansService extends GetxService {
             body: jsonEncode({
               'planId': planId,
               'method': method,
-              if (discordChannelId != null) 'discordChannelId': discordChannelId,
               if (discordGuildId != null) 'discordGuildId': discordGuildId,
-              if (discordId != null) 'discordId': discordId,
+              if (discordServerName != null)
+                'discordServerName': discordServerName,
             }),
           )
           .timeout(const Duration(seconds: 20));

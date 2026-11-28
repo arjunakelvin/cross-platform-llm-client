@@ -246,9 +246,9 @@ async function loadDbAccess() {
   const box = $('dbAccessRows');
   if (!box) return;
   try {
-    const data = await api('GET', '/api/admin/bot-access');
-    const guilds = Array.isArray(data.guilds) ? data.guilds : [];
-    box.innerHTML = guilds.map((g) => {
+    const data = await api('GET', '/api/admin/discord-servers');
+    const servers = Array.isArray(data.servers) ? data.servers : [];
+    box.innerHTML = servers.map((g) => {
       const icon = g.icon
         ? '<img src="' + escapeAttr(g.icon) +
           '" width="26" height="26" style="border-radius:8px;object-fit:cover">'
@@ -261,7 +261,7 @@ async function loadDbAccess() {
         '<span>' + escapeHtml(g.name || g.id) + '</span></span></td>' +
         '<td class="mono">' + escapeHtml(g.id) + '</td>' +
         '<td><b style="color:var(--accent)">' +
-        Number(g.remaining || 0) + '</b> req</td>' +
+        Number(g.remaining || 0) + '</b> req Discord</td>' +
         '<td>' + Number(g.count || 0) +
         (g.banned ? ' · <b style="color:var(--red)">BANNED</b>' : '') + '</td>' +
         '<td>' + escapeHtml(g.lastSeen
@@ -274,7 +274,7 @@ async function loadDbAccess() {
         '<button class="danger" data-db-remove="guild|' +
         escapeAttr(g.id) + '">Hapus</button></td></tr>';
     }).join('') ||
-      '<tr><td colspan="6">Belum ada server yang memakai bot.</td></tr>';
+      '<tr><td colspan="6">Belum ada server terdaftar — daftarkan di bawah.</td></tr>';
   } catch (e) {
     box.innerHTML = '<tr><td colspan="6">' +
       escapeHtml(String((e && e.message) || e)) + '</td></tr>';
@@ -294,8 +294,8 @@ $('dbAccessRows').addEventListener('click', async (ev) => {
       return;
     }
     try {
-      const result = await api('POST', '/api/admin/bot-access', {
-        type: 'guild', id, addReq: amount,
+      const result = await api('POST', '/api/admin/discord-servers', {
+        action: 'add', id, addReq: amount,
       });
       await loadDbAccess();
       setStatus($('dbStatus'),
@@ -313,9 +313,17 @@ $('dbAccessRows').addEventListener('click', async (ev) => {
   const removing = !!btn.dataset.dbRemove;
   const banned = !!(btn.dataset.dbBan && !btn.textContent.includes('Unban'));
   try {
-    await api('POST', '/api/admin/bot-access', {
-      type, id, remove: removing, banned,
-    });
+    if (type === 'guild') {
+      await api('POST', '/api/admin/discord-servers', {
+        action: removing ? 'remove' : 'ban',
+        id,
+        banned,
+      });
+    } else {
+      await api('POST', '/api/admin/bot-access', {
+        type, id, remove: removing, banned,
+      });
+    }
     await loadDbAccess();
     setStatus($('dbStatus'), removing
       ? 'Server dihapus dari daftar.'
@@ -324,6 +332,31 @@ $('dbAccessRows').addEventListener('click', async (ev) => {
           ? 'User di-ban — pesan ban sudah dikirim ke Discord.'
           : (type === 'guild' ? 'Server di-ban.' : 'Channel di-ban.'))
         : 'Ban dicabut.'),
+      true);
+  } catch (e) {
+    setStatus($('dbStatus'), String((e && e.message) || e), false);
+  }
+});
+
+$('addDiscordServer')?.addEventListener('click', async () => {
+  const id = ($('discordServerId')?.value || '').trim();
+  const name = ($('discordServerName')?.value || '').trim();
+  const req = Number($('discordServerReq')?.value) || 0;
+  if (!id || !name) {
+    setStatus($('dbStatus'), 'ID & nama server wajib diisi.', false);
+    return;
+  }
+  try {
+    const result = await api('POST', '/api/admin/discord-servers', {
+      action: 'add', id, name,
+      ...(req > 0 ? { setReq: req } : {}),
+    });
+    $('discordServerId').value = '';
+    $('discordServerName').value = '';
+    $('discordServerReq').value = '';
+    await loadDbAccess();
+    setStatus($('dbStatus'),
+      'Server "' + name + '" terdaftar — saldo ' + result.balance + ' req.',
       true);
   } catch (e) {
     setStatus($('dbStatus'), String((e && e.message) || e), false);
@@ -566,8 +599,11 @@ function planRowHtml(p, i) {
       '<td><input type="number" data-f="tokenBonus" min="0" step="1000000"' +
         ' style="min-width:110px" value="' + (p.tokenBonus ?? 0) + '"></td>' +
       '<td><input type="number" data-f="reqQuota" min="0" step="10"' +
-        ' style="min-width:80px" title="Request Discord per server"' +
+        ' style="min-width:80px" title="Req Discord per server"' +
         ' value="' + (p.reqQuota ?? 0) + '"></td>' +
+      '<td><input type="number" data-f="dailyReqLimit" min="0" step="1"' +
+        ' style="min-width:80px" title="Req user per hari (akun, bukan Discord)"' +
+        ' value="' + (p.dailyReqLimit ?? 0) + '"></td>' +
       '<td><select data-f="tier" style="min-width:88px">' +
         '<option value="none"' + (p.tier === 'none' ? ' selected' : '') + '>—</option>' +
         '<option value="vip"' + (p.tier === 'vip' ? ' selected' : '') + '>VIP</option>' +
@@ -619,7 +655,7 @@ function updateSaleHint(tr) {
 function renderPlanRows(plans) {
   const rows = $('planRows');
   if (!plans || plans.length === 0) {
-    rows.innerHTML = '<tr><td colspan="18" style="color:var(--muted)">' +
+    rows.innerHTML = '<tr><td colspan="19" style="color:var(--muted)">' +
       'Belum ada subscribe. Klik "+ Tambah subscribe".</td></tr>';
     return;
   }
@@ -670,6 +706,7 @@ function collectPlans() {
       credits: Math.max(0, Number(get('credits')) || 0),
       tokenBonus: Math.max(0, Math.floor(Number(get('tokenBonus')) || 0)),
       reqQuota: Math.max(0, Math.floor(Number(get('reqQuota')) || 0)),
+      dailyReqLimit: Math.max(0, Math.floor(Number(get('dailyReqLimit')) || 0)),
       tier: get('tier') || 'none',
       durationDays: Math.max(0, Math.floor(Number(get('durationDays')) || 0)),
       description: get('description').trim(),
@@ -1589,8 +1626,8 @@ $('addPlanRow').addEventListener('click', () => {
   const blank = {
     id: 'plan-' + Date.now().toString(36),
     name: '', kind: 'credit', priceIdr: 0, credits: 1, tokenBonus: 0,
-    reqQuota: 0,
-    tier: 'none', dailyReqLimit: 0, durationDays: 0, description: '', active: true,
+    reqQuota: 0, dailyReqLimit: 0,
+    tier: 'none', durationDays: 0, description: '', active: true,
     discountPercent: 0, saleType: '', saleEvent: '', saleUntil: 0, saleStock: 0,
   };
   const tr = document.createElement('tr');

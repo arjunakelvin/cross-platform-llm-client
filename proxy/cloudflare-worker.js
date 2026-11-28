@@ -4681,7 +4681,8 @@ async function handleAdmin(request, env, pathname) {
       if (!existing) {
         return jsonResponse(request, 404, { error: 'Akun tidak ditemukan.' });
       }
-      // Paket Discord: request masuk ke saldo SERVER (guild), bukan user/channel.
+      // Paket Discord: req masuk ke saldo SERVER (backend), bukan user/channel.
+      // Server otomatis terdaftar di dashboard admin saat di-ACC.
       if (String(grants.kind || '') === 'discord') {
         const guildId = String(grants.discordGuildId || '').trim();
         if (!guildId) {
@@ -4689,19 +4690,27 @@ async function handleAdmin(request, env, pathname) {
             error: 'Pesanan Discord tidak punya ID server.',
           });
         }
-        const keyGuild = `discord_reqs:${guildId}`;
-        const balance = Math.max(0,
-          Math.floor(Number(await env.PB_KV.get(keyGuild)) || 0));
+        const srv = await registerDiscordServer(env, guildId, {
+          name: String(grants.discordServerName || '').trim() || undefined,
+        });
+        const balance = await discordReqBalance(env, guildId);
         const quota = Math.max(0, Math.floor(Number(grants.reqQuota) || 0));
-        await env.PB_KV.put(keyGuild, String(balance + quota));
+        const nextBalance = balance + quota;
+        await setDiscordReqBalance(env, guildId, nextBalance);
         orders[idx].status = 'paid';
         orders[idx].approvedAt = Date.now();
         orders[idx].updatedAt = Date.now();
+        orders[idx].discordServerName = srv && srv.name ? srv.name : guildId;
         await savePlanOrders(env, orders);
         return jsonResponse(request, 200, {
           ok: true,
           order: { id: orders[idx].id, status: orders[idx].status },
-          discord: { guildId, granted: quota, balance: balance + quota },
+          discord: {
+            guildId,
+            name: (srv && srv.name) || guildId,
+            granted: quota,
+            balance: nextBalance,
+          },
         });
       }
       const credits = Math.max(0, Number(grants.credits) || 0);
@@ -5661,15 +5670,67 @@ async function runDiscordBotReply(request, env, bot, data, webhookUrl) {
 
 // ── Akses bot: user/channel terpakai, ban, dan persona ────────────────
 const BOT_ACCESS_KEY = 'bot_access';
+const DISCORD_SERVERS_KEY = 'discord_servers';
+
+async function getDiscordServerRegistry(env) {
+  const raw = await getJson(env.PB_KV, DISCORD_SERVERS_KEY, null);
+  return (raw && typeof raw === 'object' && !Array.isArray(raw)) ? raw : {};
+}
+
+async function saveDiscordServerRegistry(env, registry) {
+  await env.PB_KV.put(DISCORD_SERVERS_KEY, JSON.stringify(registry));
+}
+
+/// Saldo req server. Server baru (belum terdaftar) dapat jatah awal 20.
+async function discordReqBalance(env, guildId) {
+  const raw = await env.PB_KV.get(`discord_reqs:${guildId}`);
+  return raw === null ? 20
+    : Math.max(0, Math.floor(Number(raw) || 0));
+}
+
+async function setDiscordReqBalance(env, guildId, value) {
+  await env.PB_KV.put(`discord_reqs:${guildId}`,
+    String(Math.max(0, Math.floor(Number(value) || 0))));
+}
+
+/// Daftarkan / perbarui server Discord supaya muncul di dashboard admin.
+async function registerDiscordServer(env, guildId, patch) {
+  const id = String(guildId || '').trim();
+  if (!id) return null;
+  const registry = await getDiscordServerRegistry(env);
+  const prev = registry[id] || {};
+  registry[id] = {
+    id,
+    name: String((patch && patch.name) || prev.name || id).slice(0, 120),
+    icon: String((patch && patch.icon) || prev.icon || ''),
+    banned: patch && typeof patch.banned === 'boolean'
+      ? patch.banned : !!prev.banned,
+    addedAt: Number(prev.addedAt) || Date.now(),
+    updatedAt: Date.now(),
+  };
+  await saveDiscordServerRegistry(env, registry);
+  return registry[id];
+}
 
 async function botAccessRead(env) {
   const data = await getJson(env.PB_KV, BOT_ACCESS_KEY, null);
+  const guilds = (data && data.guilds && typeof data.guilds === 'object')
+    ? data.guilds : {};
+  // Gabungkan ban dari registry server (dashboard admin) ke akses bot.
+  const registry = await getDiscordServerRegistry(env);
+  for (const [id, s] of Object.entries(registry)) {
+    const g = guilds[id] || { count: 0, lastSeen: 0, banned: false };
+    if (s && typeof s === 'object') {
+      if (s.banned) g.banned = true;
+      if (s.name) g.name = String(s.name);
+    }
+    guilds[id] = g;
+  }
   return {
     users: (data && data.users && typeof data.users === 'object') ? data.users : {},
     channels: (data && data.channels && typeof data.channels === 'object')
       ? data.channels : {},
-    guilds: (data && data.guilds && typeof data.guilds === 'object')
-      ? data.guilds : {},
+    guilds,
   };
 }
 
@@ -5734,17 +5795,14 @@ async function botGuard(env, bot, ids) {
   if ((bot.allowedUserIds || []).length &&
       !bot.allowedUserIds.includes(discordId)) return '';
   // Req dimiliki SERVER (guild, hasil pembelian di web), bukan user/channel.
-  const reqKey = `discord_reqs:${guild || channel}`;
-  const rawBalance = await env.PB_KV.get(reqKey);
-  // Server baru mendapat jatah awal 20 request sebelum membeli paket.
-  const balance = rawBalance === null ? 20
-    : Math.max(0, Math.floor(Number(rawBalance) || 0));
+  const reqKey = `${guild || channel}`;
+  const balance = await discordReqBalance(env, reqKey);
   if (balance <= 0) {
     // Ditolak SEBELUM model dipanggil — token tidak berkurang.
     return 'Request untuk server ini sudah habis. Beli paket Discord ' +
       'di halaman Subscribe web, lalu tag bot lagi.';
   }
-  await env.PB_KV.put(reqKey, String(balance - 1));
+  await setDiscordReqBalance(env, reqKey, balance - 1);
   await botAccessTouch(env, discordId, guild, channel);
   return '';
 }
@@ -5893,6 +5951,101 @@ async function discordUserInfo(env, bot, discordId) {
   return result;
 }
 
+/// Server Discord yang terdaftar di dashboard admin. Dipakai pengguna saat
+/// membeli paket Discord (dibaca dari sini, bukan dari ID mentahan).
+async function handleDiscordServersAdmin(request, env) {
+  const registry = await getDiscordServerRegistry(env);
+  if (request.method === 'GET') {
+    const access = await botAccessRead(env);
+    const ids = [...new Set([
+      ...Object.keys(registry),
+      ...Object.keys(access.guilds || {}),
+    ])];
+    const servers = [];
+    for (const id of ids.slice(0, 100)) {
+      const s = registry[id] || {};
+      const g = (access.guilds && access.guilds[id]) || {};
+      const cached = await getJson(env.PB_KV, `bot_guild_info:${id}`, null);
+      servers.push({
+        id,
+        name: String(s.name || g.name || (cached && cached.name) || id),
+        icon: String(s.icon || (cached && cached.icon) || ''),
+        banned: !!(s.banned || g.banned),
+        remaining: await discordReqBalance(env, id),
+        count: Number(g.count) || 0,
+        lastSeen: Number(g.lastSeen) || Number(s.updatedAt) || 0,
+      });
+    }
+    servers.sort((a, b) => b.lastSeen - a.lastSeen);
+    return jsonResponse(request, 200, { servers });
+  }
+  if (request.method !== 'POST') {
+    return jsonResponse(request, 405, { error: 'Method tidak didukung.' });
+  }
+  let body;
+  try {
+    body = await request.json();
+  } catch (_) {
+    return jsonResponse(request, 400, { error: 'Invalid JSON body.' });
+  }
+  const action = String((body && body.action) || 'add');
+  const id = String((body && body.id) || '').trim().slice(0, 120);
+  if (!id) return jsonResponse(request, 400, { error: 'ID server wajib.' });
+
+  if (action === 'remove') {
+    const next = { ...registry };
+    delete next[id];
+    await saveDiscordServerRegistry(env, next);
+    const data = await botAccessRead(env);
+    if (data.guilds && data.guilds[id]) {
+      delete data.guilds[id];
+      await env.PB_KV.put(BOT_ACCESS_KEY, JSON.stringify(data));
+    }
+    return jsonResponse(request, 200, { ok: true, removed: id });
+  }
+  if (action === 'ban') {
+    await registerDiscordServer(env, id, { banned: body.banned === true });
+    const data = await botAccessRead(env);
+    const g = data.guilds[id] || { count: 0, lastSeen: 0, banned: false };
+    g.banned = body.banned === true;
+    data.guilds[id] = g;
+    await env.PB_KV.put(BOT_ACCESS_KEY, JSON.stringify(data));
+    return jsonResponse(request, 200, { ok: true, id, banned: g.banned });
+  }
+
+  // add / update server + nominal req.
+  const name = String((body && body.name) || '').trim().slice(0, 120);
+  const existing = registry[id];
+  if (!existing && !name) {
+    return jsonResponse(request, 400, {
+      error: 'Nama server wajib saat mendaftar.',
+    });
+  }
+  const srv = await registerDiscordServer(env, id, {
+    name: name || undefined,
+    icon: (body && body.icon) || undefined,
+  });
+  let current = await discordReqBalance(env, id);
+  if (body.setReq !== undefined) {
+    current = Math.max(0, Math.floor(Number(body.setReq) || 0));
+    await setDiscordReqBalance(env, id, current);
+  }
+  let added = 0;
+  if (body.addReq !== undefined) {
+    added = Math.max(1, Math.floor(Number(body.addReq) || 0));
+    current += added;
+    await setDiscordReqBalance(env, id, current);
+  }
+  // Server baru tanpa nominal apa pun → jatah awal 20.
+  if (!existing && body.setReq === undefined &&
+      body.addReq === undefined && current === 20) {
+    await setDiscordReqBalance(env, id, 20);
+  }
+  return jsonResponse(request, 200, {
+    ok: true, server: srv, added, balance: current,
+  });
+}
+
 async function handleBotAccessAdmin(request, env) {
   const data = await botAccessRead(env);
   if (request.method === 'GET') {
@@ -5954,11 +6107,13 @@ async function handleBotAccessAdmin(request, env) {
     // Admin bisa menambah req server secara manual (tanpa pembayaran).
     const extra = Math.max(1, Math.min(1000000,
       Math.floor(Number(body.addReq) || 0)));
-    const key = `discord_reqs:${id}`;
-    const current = Math.max(0, Math.floor(Number(await env.PB_KV.get(key)) || 0));
-    await env.PB_KV.put(key, String(current + extra));
+    await registerDiscordServer(env, id, {
+      name: String((body && body.name) || '').trim() || undefined,
+    });
+    const current = await discordReqBalance(env, id) + extra;
+    await setDiscordReqBalance(env, id, current);
     return jsonResponse(request, 200, {
-      ok: true, id, added: extra, balance: current + extra,
+      ok: true, id, added: extra, balance: current,
     });
   }
   if (body.remove === true) {
@@ -7871,6 +8026,19 @@ async function handleGateway(request, env, pathname) {
   }
 
   // GET /api/gateway/plans — daftar paket aktif (tanpa secret).
+  // Daftar server Discord yang diset admin — dipakai form pembelian.
+  if (pathname === '/api/gateway/discord-servers' && request.method === 'GET') {
+    const registry = await getDiscordServerRegistry(env);
+    const data = Object.entries(registry)
+      .filter(([, s]) => s && !s.banned)
+      .map(([id, s]) => ({
+        id,
+        name: String(s.name || id),
+        icon: String(s.icon || ''),
+      }));
+    data.sort((a, b) => a.name.localeCompare(b.name));
+    return jsonResponse(request, 200, { object: 'list', data });
+  }
   if (pathname === '/api/gateway/plans' && request.method === 'GET') {
     const plans = (await getPlans(env)).filter((p) => {
       if (p.active === false) return false;
@@ -7938,17 +8106,25 @@ async function handleGateway(request, env, pathname) {
     if (!plan) {
       return jsonResponse(request, 404, { error: 'Paket tidak ditemukan / nonaktif.' });
     }
-    // Paket Discord diisi otomatis dari channel terakhir saat ACC/login.
-    const discordChannelId = String((body && body.discordChannelId) ||
-      account.discordChannelId || '').trim().slice(0, 120);
+    // Paket Discord: HANYA server yang diisi. ID server dibaca dari pilihan
+    // user / data ACC, lalu dicocokkan ke server terdaftar di dashboard admin.
     const discordGuildId = String((body && body.discordGuildId) ||
       account.discordGuildId || '').trim().slice(0, 120);
-    const discordUserId = String((body && body.discordId) ||
-      account.discordId || '').trim().slice(0, 120);
+    const registry = plan.kind === 'discord'
+      ? await getDiscordServerRegistry(env) : {};
+    const registered = registry[discordGuildId] || null;
+    if (registered && registered.banned) {
+      return jsonResponse(request, 403, {
+        error: 'Server Discord ini diblokir admin.',
+      });
+    }
+    const discordServerName = String(
+      (registered && registered.name) ||
+      (body && body.discordServerName) || '').trim().slice(0, 120);
     if (plan.kind === 'discord' && !discordGuildId) {
       return jsonResponse(request, 400, {
-        error: 'ID server Discord belum terisi. Buka Discord, tag bot di ' +
-          'server tujuan, lalu buka halaman Subscribe lagi.',
+        error: 'Server Discord belum dipilih. Pilih server yang terdaftar ' +
+          'di dashboard admin, atau isi manual ID server.',
       });
     }
     // Membership: user tidak bisa membeli plan yang sudah dimiliki sampai
@@ -8025,9 +8201,8 @@ async function handleGateway(request, env, pathname) {
       accountId: account.id,
       accountName: account.name || '',
       accountDiscordId: account.discordId || '',
-      discordId: discordUserId,
-      discordChannelId,
       discordGuildId,
+      discordServerName,
       planId: plan.id,
       planName: plan.name,
       kind: plan.kind,
@@ -8053,8 +8228,8 @@ async function handleGateway(request, env, pathname) {
         kind: plan.kind,
         durationDays: plan.durationDays || 0,
         reqQuota: plan.reqQuota || 0,
-        discordChannelId,
         discordGuildId,
+        discordServerName,
       },
     };
     orders.unshift(order);
@@ -8066,6 +8241,8 @@ async function handleGateway(request, env, pathname) {
         planName: order.planName,
         priceIdr: order.priceIdr,
         method,
+        discordGuildId: order.discordGuildId || '',
+        discordServerName: order.discordServerName || '',
         status: 'pending',
         createdAt: order.createdAt,
       },
@@ -9287,6 +9464,11 @@ async function handleServerModels(request, env, pathname) {
     return await handleBotAccessAdmin(request, env);
   }
 
+  // GET/POST /api/admin/discord-servers — server terdaftar + nominal req.
+  if (pathname === '/api/admin/discord-servers') {
+    return await handleDiscordServersAdmin(request, env);
+  }
+
   // POST /api/admin/bot-commands — daftarkan slash command ke Discord.
   if (pathname === '/api/admin/bot-commands' && request.method === 'POST') {
     const cfg = await getConfig(env);
@@ -9673,7 +9855,8 @@ export default {
           pathname === '/api/admin/api-key-logs' ||
           pathname === '/api/admin/usage-logs' ||
           pathname === '/api/admin/telemetry' ||
-          pathname === '/api/admin/bot-access') {
+          pathname === '/api/admin/bot-access' ||
+          pathname === '/api/admin/discord-servers') {
         return await handleServerModels(request, env, pathname);
       }
       // Provider API eksternal (base URL + API key), CRUD admin.
