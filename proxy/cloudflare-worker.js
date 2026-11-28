@@ -5757,6 +5757,9 @@ async function botCallModel(request, env, bot, discordId, prompt, model) {
       body.choices[0].message.content) || body.error ||
     'Model belum bisa menjawab.');
   text = text.replace(/<think[\s\S]*?<\/think>/gi, '').trim();
+  // Model sering mengutip contoh format "Bold:" — buang artefaknya.
+  text = text.replace(/\*\*\s*Bold:\s*/gi, '**')
+    .replace(/(^|[\s(])Bold:\s*/gi, '$1').trim();
   const image = /\[IMAGE_BASE64\]([A-Za-z0-9+/=]+)/.exec(text);
   if (image && bot.image !== false) {
     text = text.replace(image[0], '').trim();
@@ -6404,8 +6407,9 @@ function blueprintInstruction(blueprint) {
         'JANGAN pakai tabel, heading ##, atau bullet kaku. Bold insight penting.';
     default:
       return '[FORMAT JAWABAN] Jawab inti pertanyaan di kalimat pertama tanpa ' +
-        'basa-basi → gunakan ### heading dan bullet "(Bold: penjelasan)" ' +
-        'agar mudah dipindai.';
+        'basa-basi → gunakan ### heading dan poin-poin dengan kata kunci ' +
+        'yang ditebalkan agar mudah dipindai. Jangan menuliskan kata "Bold" ' +
+        'atau tanda kurung penjelasan format.';
   }
 }
 

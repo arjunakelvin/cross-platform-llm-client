@@ -53,6 +53,12 @@ void main() {
         'cuaca hari ini');
     });
 
+    test('membuang artefak literal "Bold:" dari jawaban', () {
+      final cleaned = cleanAssistantText('**Bold: Ringkasan** penting.');
+      expect(cleaned, '**Ringkasan** penting.');
+      expect(cleanAssistantText('Bold: Penjelasan'), 'Penjelasan');
+    });
+
     test('jawaban yang hanya berisi kutipan/link terdeteksi', () {
       expect(isLinkOnlyAnswer('[1](https://a.test/x) [2](https://b.test/y)'),
         isTrue);

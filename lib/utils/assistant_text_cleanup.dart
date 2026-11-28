@@ -156,6 +156,13 @@ String cleanAssistantText(String text) {
     );
   }
 
+  // Artefak contoh format "Bold:" yang dikutip model dari instruksi.
+  out = out.replaceAllMapped(
+    RegExp(r'\*\*\s*Bold:\s*', caseSensitive: false), (_) => '**');
+  out = out.replaceAllMapped(
+    RegExp(r'(^|[\s(])Bold:\s*', caseSensitive: false),
+    (m) => m.group(1) ?? '');
+
   return out.trimRight();
 }
 
