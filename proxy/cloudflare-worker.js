@@ -3421,7 +3421,7 @@ async function accountFromBearer(env, request) {
   // Bot Discord: auth lewat token bot + discord id (bukan API key user).
   const botTokenHeader = String(request.headers.get('x-pb-bot-token') || '').trim();
   if (botTokenHeader) {
-    const botCfg = (await getConfig(env)).discordBot || {};
+    const botCfg = effectiveDiscordBot(await getConfig(env), env);
     const discordId = String(request.headers.get('x-pb-discord-id') || '').trim();
     if (botCfg.enabled && botTokenHeader === String(botCfg.botToken || '') &&
         botTokenHeader.length > 0 && discordId) {
@@ -4222,9 +4222,11 @@ async function handleAdmin(request, env, pathname) {
         botSecretKey: config.botSecretKey || '',
         hasBotSecret: !!config.botSecretKey,
         discordBot: {
-          ...(config.discordBot || {}),
-          hasBotToken: !!String((config.discordBot || {}).botToken || '').trim(),
-          hasPublicKey: !!String((config.discordBot || {}).publicKey || '').trim(),
+          ...effectiveDiscordBot(config, env),
+          hasBotToken: !!String(effectiveDiscordBot(config, env).botToken || '')
+            .trim(),
+          hasPublicKey: !!String(effectiveDiscordBot(config, env).publicKey || '')
+            .trim(),
           botToken: '',
         },
         aiServerUrl: config.aiServerUrl || '',
@@ -5600,6 +5602,8 @@ async function runDiscordBotReply(request, env, bot, data, webhookUrl) {
     return;
   }
   try {
+    await discordTyping(String(data.channel_id || ''),
+      String(bot.botToken || ''));
     const out = await botCallModel(request, env, bot, discordId, prompt, model);
     if (out.image && bot.image !== false) {
       await discordSendImage(webhookUrl, out.text, out.image);
@@ -5633,6 +5637,7 @@ async function botAccessTouch(env, discordId, guildId, channelId) {
     u.count = (Number(u.count) || 0) + 1;
     u.lastSeen = now;
     u.guildId = String(guildId || u.guildId || '');
+    u.channelId = String(channelId || u.channelId || '');
     data.users[discordId] = u;
   }
   if (channelId) {
@@ -5676,9 +5681,16 @@ async function botGuard(env, bot, ids) {
   const minute = Math.floor(Date.now() / 60000);
   const key = `bot_rpm:${discordId}:${minute}`;
   const used = Number(await env.PB_KV.get(key)) || 0;
-  const limit = Math.max(1, Number(bot.rpmPerUser) || 10);
+  // Limit per user mengesampingkan global — diatur admin di User Manager.
+  const userOverride = access.users[discordId] &&
+    Number(access.users[discordId].rpm);
+  const limit = Math.max(1,
+    Number.isFinite(userOverride) && userOverride > 0
+      ? userOverride : (Number(bot.rpmPerUser) || 10));
   if (used >= limit) {
-    return `Batas ${limit} request/menit tercapai. Coba lagi sebentar.`;
+    // Request ditolak SEBELUM model dipanggil — token tidak berkurang.
+    return `Kuota ${limit} request/menit untuk akun ini sudah habis. ` +
+      'Coba lagi setelah menit berikutnya.';
   }
   await env.PB_KV.put(key, String(used + 1), { expirationTtl: 120 });
   await botAccessTouch(env, discordId, guild, channel);
@@ -5743,8 +5755,7 @@ async function botCallModel(request, env, bot, discordId, prompt, model) {
 
 /// Dipakai gateway bot (mention / reply pesan) lewat worker.
 async function handleBotMessage(request, env) {
-  const config = await getConfig(env);
-  const bot = config.discordBot || {};
+  const bot = effectiveDiscordBot(await getConfig(env), env);
   const token = String(request.headers.get('x-pb-bot-token') || '').trim();
   if (!bot.enabled || !token || token !== String(bot.botToken || '')) {
     return jsonResponse(request, 401, { error: 'Bot tidak aktif / token salah.' });
@@ -5801,15 +5812,65 @@ async function handleBotAccessAdmin(request, env) {
   const type = String((body && body.type) || '') === 'channel' ? 'channels' : 'users';
   const id = String((body && body.id) || '').trim();
   if (!id) return jsonResponse(request, 400, { error: 'id wajib.' });
-  if (body.remove === true) delete data[type][id];
-  else if (data[type][id]) data[type][id].banned = body.banned === true;
+  if (body.remove === true) {
+    delete data[type][id];
+  } else if (data[type][id]) {
+    const wasBanned = !!data[type][id].banned;
+    data[type][id].banned = body.banned === true;
+    if (body.rpm !== undefined) {
+      data[type][id].rpm = Math.max(1, Math.min(600,
+        Math.floor(Number(body.rpm) || 0)));
+    }
+    if (type === 'users' && data[type][id].banned && !wasBanned) {
+      const cfg = await getConfig(env);
+      await discordNotifyBan(env, effectiveDiscordBot(cfg, env), id,
+        data[type][id]);
+    }
+  }
   await env.PB_KV.put(BOT_ACCESS_KEY, JSON.stringify(data));
   return jsonResponse(request, 200, { ok: true, ...data });
 }
 
+/// GET ke endpoint interaksi (dibuka di browser / callback OAuth) — bukan
+/// request Discord. Tampilkan panduan, jangan balas "API key missing".
+async function handleDiscordSetup(request, env) {
+  const url = new URL(request.url);
+  const isOAuthCallback = Boolean(url.searchParams.get('code'));
+  return jsonResponse(request, 200, {
+    ok: true,
+    endpoint: 'Discord Interactions Endpoint',
+    method: 'POST',
+    note: 'Endpoint ini dipanggil Discord dengan tanda tangan Ed25519. ' +
+      'Buka di browser hanya menampilkan panduan ini.',
+    setup: isOAuthCallback
+      ? 'URL dengan ?code=&iss= adalah callback OAuth pemasangan bot, bukan ' +
+        'endpoint interaksi. Set OAuth Redirect URL ke ' +
+        'https://piercingblow.ai.id/ dan Interactions Endpoint URL ke ' +
+        'https://piercingblow.ai.id/api/bot/interactions (tanpa query).'
+      : 'Isi Interactions Endpoint URL di Discord Developers dengan ' +
+        'https://piercingblow.ai.id/api/bot/interactions — lalu aktifkan bot & ' +
+        'pilih model di dashboard admin.',
+  });
+}
+
+/// Secret bot bisa diisi lewat admin ATAU environment (lebih aman).
+function effectiveDiscordBot(config, env) {
+  const bot = { ...((config && config.discordBot) || {}) };
+  if (!String(bot.botToken || '').trim() && env.DISCORD_BOT_TOKEN) {
+    bot.botToken = String(env.DISCORD_BOT_TOKEN);
+  }
+  if (!String(bot.publicKey || '').trim() && env.DISCORD_PUBLIC_KEY) {
+    bot.publicKey = String(env.DISCORD_PUBLIC_KEY);
+  }
+  if (!String(bot.applicationId || '').trim() && env.DISCORD_CLIENT_ID) {
+    bot.applicationId = String(env.DISCORD_CLIENT_ID);
+  }
+  return bot;
+}
+
 async function handleDiscordInteractions(request, env, ctx) {
   const config = await getConfig(env);
-  const bot = config.discordBot || {};
+  const bot = effectiveDiscordBot(config, env);
   const raw = await request.text();
   const signature = String(request.headers.get('x-signature-ed25519') || '');
   const timestamp = String(request.headers.get('x-signature-timestamp') || '');
@@ -9150,6 +9211,42 @@ async function discordRest(path, token, init = {}) {
   }
 }
 
+/// Indikator "bot sedang mengetik…" di channel Discord.
+async function discordTyping(channelId, token) {
+  try {
+    await fetch(
+      `https://discord.com/api/v10/channels/${channelId}/typing`,
+      {
+        method: 'POST',
+        headers: { Authorization: `Bot ${token}` },
+        signal: AbortSignal.timeout(5000),
+      },
+    );
+  } catch (_) {}
+}
+
+/// Kirim pesan ban ke DM user (fallback ke channel terakhir).
+async function discordNotifyBan(env, bot, discordId, record) {
+  const token = String((bot && bot.botToken) || '').trim();
+  if (!token || !discordId) return;
+  const text = `<@${discordId}> akses bot kamu telah diblokir oleh admin. ` +
+    'Hubungi admin PiercingBlow untuk informasi lebih lanjut.';
+  try {
+    const dm = await discordRest('/users/@me/channels', token, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ recipient_id: discordId }),
+    });
+    if (dm && dm.id) {
+      await discordPostMessage(dm.id, token, text, '');
+      return;
+    }
+  } catch (_) {}
+  if (record && record.channelId) {
+    await discordPostMessage(record.channelId, token, text, '');
+  }
+}
+
 async function discordPostMessage(channelId, token, text, image) {
   const content = (String(text || '').trim() ||
     'Maaf, belum ada jawaban — coba ulangi.').slice(0, 1900);
@@ -9184,8 +9281,7 @@ async function discordPostMessage(channelId, token, text, image) {
 }
 
 async function pollDiscordMentions(env) {
-  const config = await getConfig(env);
-  const bot = config.discordBot || {};
+  const bot = effectiveDiscordBot(await getConfig(env), env);
   const token = String(bot.botToken || '').trim();
   if (!bot.enabled || !token || bot.chat === false) return;
   const me = await discordRest('/users/@me', token);
@@ -9257,6 +9353,7 @@ async function pollDiscordMentions(env) {
         continue;
       }
       try {
+        await discordTyping(channelId, token);
         const out = await botCallModel(
           fakeRequest, env, bot, String(msg.author.id || ''), content, model);
         await discordPostMessage(channelId, token, out.text, out.image);
@@ -9321,7 +9418,10 @@ export default {
       if (pathname === '/api/bot/message' && request.method === 'POST') {
         return await handleBotMessage(request, env);
       }
-      // Discord Interactions endpoint (slash command /pbai).
+      // Discord Interactions: GET = panduan, POST = interaksi bertanda tangan.
+      if (pathname === '/api/bot/interactions' && request.method === 'GET') {
+        return await handleDiscordSetup(request, env);
+      }
       if (pathname === '/api/bot/interactions' && request.method === 'POST') {
         return await handleDiscordInteractions(request, env, ctx);
       }

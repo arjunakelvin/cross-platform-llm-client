@@ -50,6 +50,18 @@ async function interaction(env, body, keys, sign = true) {
   }), env, { waitUntil() {} });
 }
 
+test('GET endpoint interaksi menampilkan panduan (bukan error API key)', async () => {
+  const { env } = makeEnv();
+  const res = await worker.fetch(new Request(
+    `${ORIGIN}/api/bot/interactions?code=abc&iss=https%3A%2F%2Fdiscord.com`,
+  ), env);
+  assert.equal(res.status, 200);
+  const body = await res.json();
+  assert.equal(body.ok, true);
+  assert.match(body.note, /tanda tangan/);
+  assert.match(body.setup, /callback OAuth/);
+});
+
 test('PING diterima hanya dengan tanda tangan valid', async () => {
   const { store, env } = makeEnv();
   const keys = await crypto.subtle.generateKey(
@@ -180,9 +192,11 @@ test('cron membalas mention tanpa VPS & payload tidak kosong', async () => {
     },
   }));
   const posts = [];
+  const calls = [];
   const original = globalThis.fetch;
   globalThis.fetch = async (url, init = {}) => {
     const u = String(url);
+    calls.push(u);
     if (u.endsWith('/users/@me')) {
       return jsonResponseLike({ id: 'bot1' });
     }
@@ -213,6 +227,8 @@ test('cron membalas mention tanpa VPS & payload tidak kosong', async () => {
     const pending = [];
     await worker.scheduled({}, env, { waitUntil(p) { pending.push(p); } });
     await Promise.all(pending);
+    assert.ok(calls.some((c) => c.includes('/channels/c1/typing')),
+      'indikator mengetik dikirim sebelum jawaban');
     assert.equal(posts.length, 1);
     assert.equal(posts[0].content, 'Halo user!');
     assert.ok(posts[0].content.length > 0);
@@ -226,6 +242,103 @@ function jsonResponseLike(data) {
     status: 200, headers: { 'Content-Type': 'application/json' },
   });
 }
+
+test('ban user mengirim pesan ke Discord', async () => {
+  const { store, env } = makeEnv();
+  store.set('bot_access', JSON.stringify({
+    users: {
+      '123': {
+        count: 3, lastSeen: Date.now(), banned: false,
+        channelId: 'c1',
+      },
+    },
+    channels: {},
+  }));
+  store.set('config', JSON.stringify({
+    discordBot: {
+      enabled: true, botToken: 'bot-secret', botSecretKey: 'bot-api-key',
+    },
+  }));
+  const sent = [];
+  const original = globalThis.fetch;
+  globalThis.fetch = async (url, init = {}) => {
+    const u = String(url);
+    if (u.includes('/users/@me/channels')) {
+      return new Response(JSON.stringify({ id: 'dm1' }), {
+        status: 200, headers: { 'Content-Type': 'application/json' },
+      });
+    }
+    if (u.includes('/channels/dm1/messages') && init.method === 'POST') {
+      sent.push(JSON.parse(init.body));
+      return new Response('{}', { status: 200 });
+    }
+    return new Response('{}', { status: 200 });
+  };
+  try {
+    const res = await worker.fetch(new Request(
+      `${ORIGIN}/api/admin/bot-access`, {
+        method: 'POST',
+        headers: {
+          'X-Admin-Key': ADMIN_KEY, 'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ type: 'user', id: '123', banned: true }),
+      }), env);
+    assert.equal(res.status, 200);
+    assert.equal(sent.length, 1);
+    assert.match(sent[0].content, /<@123>/);
+    assert.match(sent[0].content, /diblokir/);
+  } finally {
+    globalThis.fetch = original;
+  }
+});
+
+test('limit per user menggantikan global tanpa memanggil model', async () => {
+  const { store, env } = makeEnv();
+  store.set('account:u1', JSON.stringify({
+    id: 'u1', discordId: 'u1', name: 'U', tier: 'free', status: 'active',
+    tokenBalance: 1000, tokenUsed: 0, creditBalance: 1, creditUsed: 0,
+  }));
+  store.set('link:u1', 'u1');
+  store.set('config', JSON.stringify({
+    discordBot: {
+      enabled: true, chat: true, verificationRequired: false,
+      botToken: 'bot-secret', defaultModel: 'pbai/model', rpmPerUser: 10,
+    },
+  }));
+  const minute = Math.floor(Date.now() / 60000);
+  store.set('bot_rpm:u1:' + minute, '1'); // sudah pakai 1 dari limit 1
+  store.set('bot_access', JSON.stringify({
+    users: { u1: { count: 1, lastSeen: Date.now(), rpm: 1 } },
+    channels: {},
+  }));
+  let modelCalled = false;
+  const original = globalThis.fetch;
+  globalThis.fetch = async (url) => {
+    const u = String(url);
+    if (u.includes('/chat/completions')) modelCalled = true;
+    return new Response('{}', { status: 200 });
+  };
+  try {
+    const res = await worker.fetch(new Request(
+      `${ORIGIN}/api/bot/message`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-PB-Bot-Token': 'bot-secret',
+        },
+        body: JSON.stringify({
+          discordId: 'u1', guildId: 'g', channelId: 'c',
+          content: 'halo',
+        }),
+      }), env, { waitUntil() {} });
+    assert.equal(res.status, 200);
+    const body = await res.json();
+    assert.match(body.reply, /Kuota 1 request/);
+    assert.equal(modelCalled, false, 'model tidak dipanggil saat kuota habis');
+  } finally {
+    globalThis.fetch = original;
+  }
+});
 
 test('admin menyimpan konfigurasi bot; token tidak bocor', async () => {
   const { store, env } = makeEnv();

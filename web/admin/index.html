@@ -322,9 +322,10 @@ async with aiohttp.ClientSession() as session:<br>
         Daftarkan aplikasi di Discord Developer Portal, lalu isi Public Key,
         Application ID, dan Bot Token di bawah. Cukup <b>tag bot</b>
         (<span class="mono">@NamaBot pertanyaanmu</span>) atau <b>balas pesan bot</b>
-        — worker mengecek tiap menit dan menjawab otomatis, tanpa VPS.
-        Hanya untuk chat &amp; kirim gambar. Token/key disimpan di worker, tidak
-        pernah dikirim ke user.
+        — worker mengecek tiap menit, menampilkan indikator <i>mengetik…</i>,
+        lalu menjawab otomatis tanpa VPS. Kuota habis dibalas otomatis tanpa
+        memotong token model. Hanya chat &amp; kirim gambar. Token/key disimpan
+        di worker, tidak pernah dikirim ke user.
       </p>
       <div class="row">
         <div>
@@ -408,7 +409,7 @@ async with aiohttp.ClientSession() as session:<br>
       </div>
       <div class="table-scroll"><table>
         <thead><tr><th>Jenis</th><th>ID</th><th>Pemakaian</th>
-          <th>Terakhir</th><th>Aksi</th></tr></thead>
+          <th>Limit/menit</th><th>Terakhir</th><th>Aksi</th></tr></thead>
         <tbody id="dbAccessRows"></tbody>
       </table></div>
 

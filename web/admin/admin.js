@@ -261,21 +261,46 @@ async function loadDbAccess() {
         '<td><span class="cyber-badge">' + t + '</span></td>' +
         '<td class="mono">' + escapeHtml(r.id) + '</td>' +
         '<td>' + Number(r.count || 0) + (r.banned ? ' · <b style="color:var(--red)">BANNED</b>' : '') + '</td>' +
+        '<td>' + (t === 'user'
+          ? '<input type="number" min="1" max="600" style="width:70px" ' +
+            'data-db-rpm="' + escapeAttr(r.id) + '" value="' +
+            Number(r.rpm || 0) + '" placeholder="global">'
+          : '—') + '</td>' +
         '<td>' + escapeHtml(r.lastSeen
           ? new Date(r.lastSeen).toLocaleString('id-ID') : '—') + '</td>' +
-        '<td><button data-db-ban="' + t + '|' + escapeAttr(r.id) + '">' +
+        '<td>' + (t === 'user'
+          ? '<button data-db-save-rpm="' + escapeAttr(r.id) + '">Simpan</button> '
+          : '') +
+        '<button data-db-ban="' + t + '|' + escapeAttr(r.id) + '">' +
         (r.banned ? 'Unban' : 'Ban') + '</button> ' +
         '<button class="danger" data-db-remove="' + t + '|' +
         escapeAttr(r.id) + '">Hapus</button></td></tr>';
-    }).join('') || '<tr><td colspan="5">Belum ada pemakaian bot.</td></tr>';
+    }).join('') || '<tr><td colspan="6">Belum ada pemakaian bot.</td></tr>';
   } catch (e) {
-    box.innerHTML = '<tr><td colspan="5">' +
+    box.innerHTML = '<tr><td colspan="6">' +
       escapeHtml(String((e && e.message) || e)) + '</td></tr>';
   }
 }
 
 $('refreshDbAccess').addEventListener('click', loadDbAccess);
 $('dbAccessRows').addEventListener('click', async (ev) => {
+  const rpmBtn = ev.target.closest('[data-db-save-rpm]');
+  if (rpmBtn) {
+    const id = rpmBtn.dataset.dbSaveRpm;
+    const input = $('dbAccessRows').querySelector(
+      '[data-db-rpm="' + id + '"]');
+    try {
+      await api('POST', '/api/admin/bot-access', {
+        type: 'user', id, rpm: Number(input.value) || 0,
+      });
+      await loadDbAccess();
+      setStatus($('dbStatus'),
+        'Limit per user disimpan (' + (input.value || 'global') + ').', true);
+    } catch (e) {
+      setStatus($('dbStatus'), String((e && e.message) || e), false);
+    }
+    return;
+  }
   const btn = ev.target.closest('[data-db-ban],[data-db-remove]');
   if (!btn) return;
   const raw = btn.dataset.dbBan || btn.dataset.dbRemove;
@@ -288,12 +313,29 @@ $('dbAccessRows').addEventListener('click', async (ev) => {
     });
     await loadDbAccess();
     setStatus($('dbStatus'), removing
-      ? 'Entri dihapus.' : (banned ? 'User/channel di-ban.' : 'Ban dicabut.'),
+      ? 'Entri dihapus.'
+      : (banned
+        ? (type === 'user'
+          ? 'User di-ban — pesan ban sudah dikirim ke Discord.'
+          : 'Channel di-ban.')
+        : 'Ban dicabut.'),
       true);
   } catch (e) {
     setStatus($('dbStatus'), String((e && e.message) || e), false);
   }
 });
+
+let dbPollTimer = null;
+function startBotUserPolling() {
+  if (dbPollTimer) return;
+  dbPollTimer = setInterval(() => {
+    if (typeof currentView === 'undefined' || currentView !== 'bot') return;
+    const box = $('dbAccessRows');
+    if (box && document.activeElement &&
+        document.activeElement.closest('#dbAccessRows')) return;
+    loadDbAccess();
+  }, 5000);
+}
 
 async function loadDiscordBotConfig() {
   const bot = (config && config.discordBot) || {};
@@ -317,6 +359,7 @@ async function loadDiscordBotConfig() {
   set('dbIdentity', bot.identityAnswer);
   set('dbPersona', bot.persona);
   $('dbEmpathy').checked = bot.empathy !== false;
+  startBotUserPolling();
   loadDbAccess();
 
   const options = await dbModelOptions();
