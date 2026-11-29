@@ -344,6 +344,48 @@ test('pemakaian sukses tercatat untuk chart Settings', async () => {
   assert.equal(body.events[0].promptTokens, 120);
 });
 
+test('503 sementara di penyedia di-retry otomatis sebelum menyerah', async () => {
+  const { store, env } = makeEnv();
+  const { token } = seedSession(store);
+  seedGatewayModel(store);
+  const apiKey = await createKey(env, token);
+  const original = globalThis.fetch;
+  let attempts = 0;
+  globalThis.fetch = async () => {
+    attempts++;
+    if (attempts === 1) {
+      return new Response(
+        JSON.stringify({ error: { message: 'Every model we tried was busy' } }),
+        { status: 503, headers: { 'Content-Type': 'application/json' } });
+    }
+    return new Response(JSON.stringify({
+      id: 'c1', object: 'chat.completion',
+      choices: [{ index: 0,
+        message: { role: 'assistant', content: 'OK pulih' },
+        finish_reason: 'stop' }],
+      usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
+    }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+  };
+  try {
+    const chat = await call(env, '/api/gateway/v1/chat/completions', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        model: 'uji:model-uji:free',
+        messages: [{ role: 'user', content: 'ping' }],
+      }),
+    });
+    assert.equal(chat.status, 200);
+    assert.equal(attempts, 2, 'gateway mencoba ulang setelah 503');
+    assert.match((await chat.json()).choices[0].message.content, /OK pulih/);
+  } finally {
+    globalThis.fetch = original;
+  }
+});
+
 test('503 upstream diterjemahkan dan dicatat sebagai log error', async () => {
   const { store, env } = makeEnv();
   const { token } = seedSession(store);

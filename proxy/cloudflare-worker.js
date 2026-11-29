@@ -9081,6 +9081,10 @@ async function handleGateway(request, env, pathname) {
       // Key pool + auto-rotasi: coba key utama, lalu cadangan jika 429/5xx
       // atau timeout > 45 detik. Model tidak pernah diganti/diturunkan.
       const keyPool = providerConfig ? apiProviderKeys(providerConfig) : [''];
+      // Penyedia gratis sering 503/429 sesaat. Ulangi maks 2x dengan backoff
+      // sebelum menyerah — model yang sama tetap dipakai (tanpa downgrade).
+      let retryRound = 0;
+      while (true) {
       for (let attempt = 0; attempt < keyPool.length; attempt++) {
         if (providerConfig) {
           headers = apiProviderHeaders(
@@ -9123,6 +9127,11 @@ async function handleGateway(request, env, pathname) {
         }
         // Key ini kena rate limit / error sementara — coba key berikutnya.
         await upstream.text().catch(() => '');
+      }
+      if (upstream.ok || !isRetryableUpstreamStatus(upstream.status) ||
+          retryRound >= 2) break;
+      retryRound++;
+      await new Promise((resolve) => setTimeout(resolve, 600 * retryRound));
       }
     } catch (error) {
       const message = `Tidak bisa menghubungi backend model ` +
