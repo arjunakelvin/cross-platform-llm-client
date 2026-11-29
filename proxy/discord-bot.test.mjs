@@ -422,6 +422,113 @@ test('antrean per server: user ke-2 diberi nomor antrian & diproses bergiliran',
   }
 });
 
+test('pesan tanpa guild_id tetap memotong req server via channel', async () => {
+  const { store, env } = makeEnv();
+  store.set('discord_reqs:g1', '10');
+  store.set('config', JSON.stringify({
+    discordBot: {
+      enabled: true, chat: true, verificationRequired: false,
+      botToken: 'bot-secret', defaultModel: 'pbai/model',
+    },
+  }));
+  const original = globalThis.fetch;
+  globalThis.fetch = async (url, init = {}) => {
+    const u = String(url);
+    if (u.endsWith('/users/@me')) return jsonResponseLike({ id: 'bot1' });
+    if (u.includes('/users/@me/guilds')) {
+      return jsonResponseLike([{ id: 'g1', name: 'Server Uji' }]);
+    }
+    if (u.includes('/guilds/g1/channels')) {
+      return jsonResponseLike([{ id: 'c1', type: 0 }]);
+    }
+    if (u.includes('/channels/c1/messages') &&
+        (!init.method || init.method === 'GET')) {
+      // Sengaja TANPA guild_id, seperti pesan dari REST Discord.
+      return jsonResponseLike([{
+        id: 'm1', author: { id: 'u1', bot: false },
+        mentions: [{ id: 'bot1' }], content: '<@bot1> halo',
+      }]);
+    }
+    if (u.includes('/chat/completions')) {
+      return new Response(
+        'data: ' + JSON.stringify({
+          choices: [{ delta: { content: 'Halo' } }],
+        }) + '\n\n' +
+        'data: ' + JSON.stringify({
+          choices: [{ delta: {}, finish_reason: 'stop' }],
+        }) + '\n\n' +
+        'data: [DONE]\n\n',
+        { status: 200, headers: { 'Content-Type': 'text/event-stream' } });
+    }
+    return new Response('{}', { status: 200 });
+  };
+  try {
+    const pending = [];
+    await worker.scheduled({}, env, { waitUntil(p) { pending.push(p); } });
+    await Promise.all(pending);
+    assert.equal(Number(store.get('discord_reqs:g1')), 9,
+      'req server berkurang walaupun pesan tanpa guild_id');
+    assert.equal(store.get('discord_reqs:c1'), undefined,
+      'tidak ada saldo tersesat di key channel');
+  } finally {
+    globalThis.fetch = original;
+  }
+});
+
+test('perintah /limit menampilkan jatah & terpakai tanpa memotong req', async () => {
+  const { store, env } = makeEnv();
+  store.set('discord_reqs:g1', '10');
+  store.set('discord_req_total:g1', '20');
+  store.set('config', JSON.stringify({
+    discordBot: {
+      enabled: true, chat: true, verificationRequired: false,
+      botToken: 'bot-secret', defaultModel: 'pbai/model',
+    },
+  }));
+  const posts = [];
+  let modelCalled = false;
+  const original = globalThis.fetch;
+  globalThis.fetch = async (url, init = {}) => {
+    const u = String(url);
+    if (u.endsWith('/users/@me')) return jsonResponseLike({ id: 'bot1' });
+    if (u.includes('/users/@me/guilds')) {
+      return jsonResponseLike([{ id: 'g1', name: 'Server Uji' }]);
+    }
+    if (u.includes('/guilds/g1/channels')) {
+      return jsonResponseLike([{ id: 'c1', type: 0 }]);
+    }
+    if (u.includes('/channels/c1/messages') &&
+        (!init.method || init.method === 'GET')) {
+      return jsonResponseLike([{
+        id: 'm1', author: { id: 'u1', bot: false },
+        mentions: [{ id: 'bot1' }], content: '<@bot1> /limit',
+      }]);
+    }
+    if (u.includes('/chat/completions')) { modelCalled = true; return new Response('{}', { status: 200 }); }
+    if (u.includes('/channels/c1/messages') && init.method === 'POST') {
+      posts.push(JSON.parse(init.body));
+      return new Response(JSON.stringify({ id: 'p1' }), {
+        status: 200, headers: { 'Content-Type': 'application/json' },
+      });
+    }
+    return new Response('{}', { status: 200 });
+  };
+  try {
+    const pending = [];
+    await worker.scheduled({}, env, { waitUntil(p) { pending.push(p); } });
+    await Promise.all(pending);
+    const reply = posts.map((p) => p.content).join('\n');
+    assert.match(reply, /Jatah server: 20/);
+    assert.match(reply, /Sisa: 10/);
+    assert.equal(posts[0].message_reference.message_id, 'm1');
+    assert.equal(modelCalled, false, '/limit tidak memanggil model');
+    assert.equal(Number(store.get('discord_reqs:g1')), 10,
+      '/limit tidak memotong jatah');
+  } finally {
+    globalThis.fetch = original;
+  }
+});
+
 test('cron mengirim attachment gambar ke model', async () => {
   const { store, env } = makeEnv();
   store.set('account:u1', JSON.stringify({

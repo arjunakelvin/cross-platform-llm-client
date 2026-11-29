@@ -378,7 +378,9 @@ async with aiohttp.ClientSession() as session:<br>
       <label for="dbDefaultModel">Model default bot</label>
       <select id="dbDefaultModel"><option value="">— pilih model —</option></select>
       <label>Model yang diizinkan (kosong = semua)</label>
-      <div id="dbAllowedModels" style="max-height:150px;overflow:auto"></div>
+      <input type="search" id="dbModelSearch" class="search-box"
+        placeholder="Cari model…">
+      <div id="dbAllowedModels" class="model-search-list"></div>
       <div class="row">
         <div>
           <label for="dbGuilds">ID Server yang diizinkan (baris per id)</label>
@@ -442,6 +444,8 @@ async with aiohttp.ClientSession() as session:<br>
       <p class="hint">Req Discord per server dibeli di halaman Subscribe.
         Berbeda dengan req user (kuota harian akun). Server bisa di-ban atau
         dihapus dari daftar.</p>
+      <input type="search" id="dbServerSearch" class="search-box"
+        placeholder="Cari server berdasarkan nama atau ID…">
       <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px">
         <button id="refreshDbAccess">Refresh daftar</button>
       </div>
@@ -1096,26 +1100,25 @@ async with aiohttp.ClientSession() as session:<br>
         konfigurasi tier di atas. Per-user limit sama untuk semua model; pakai
         1 model saja yang memotong jatah model itu.
       </p>
-      <div class="row">
+      <div class="account-form">
         <div>
           <label for="newName">Nama akun baru</label>
           <input type="text" id="newName" placeholder="nama user">
         </div>
         <div>
           <label for="newDiscordId">Discord ID (opsional, untuk linking)</label>
-          <input type="text" id="newDiscordId" placeholder="123456789012345678">
+          <input type="text" id="newDiscordId" data-wide
+            placeholder="123456789012345678">
         </div>
         <div>
           <label for="newTier">Tier</label>
           <select id="newTier"></select>
         </div>
-        <div style="flex:0 0 auto; display:flex; align-items:flex-end">
-          <button class="primary" id="addAccount">Tambah</button>
-        </div>
+        <button class="primary" id="addAccount">Tambah</button>
       </div>
       <div class="status" id="accountsInfo"></div>
       <div style="overflow-x:auto">
-        <table>
+        <table class="account-table">
           <thead>
             <tr>
               <th>Nama</th><th>Discord ID</th><th>Role</th><th>Tier</th>

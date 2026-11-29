@@ -256,7 +256,8 @@ async function loadDbAccess() {
           'align-items:center;justify-content:center;border-radius:8px;' +
           'background:rgba(0,229,255,.14);color:var(--accent);font-weight:800">' +
           escapeHtml((g.name || '?').substring(0, 1).toUpperCase()) + '</span>';
-      return '<tr>' +
+      return '<tr data-server-search="' +
+        escapeAttr(((g.name || '') + ' ' + g.id).toLowerCase()) + '">' +
         '<td><span style="display:flex;align-items:center;gap:8px">' + icon +
         '<span>' + escapeHtml(g.name || g.id) + '</span></span></td>' +
         '<td class="mono">' + escapeHtml(g.id) + '</td>' +
@@ -274,12 +275,33 @@ async function loadDbAccess() {
         '<button class="danger" data-db-remove="guild|' +
         escapeAttr(g.id) + '">Hapus</button></td></tr>';
     }).join('') ||
-      '<tr><td colspan="6">Belum ada server terdaftar — daftarkan di bawah.</td></tr>';
+      '<tr data-server-empty><td colspan="6">' +
+      'Belum ada server terdaftar — daftarkan di bawah.</td></tr>';
+    applyServerFilter();
   } catch (e) {
     box.innerHTML = '<tr><td colspan="6">' +
       escapeHtml(String((e && e.message) || e)) + '</td></tr>';
   }
 }
+
+/// Cari server di tabel Server Manager.
+function applyServerFilter() {
+  const box = $('dbAccessRows');
+  const input = $('dbServerSearch');
+  if (!box || !input) return;
+  const q = input.value.trim().toLowerCase();
+  let visible = 0;
+  box.querySelectorAll('tr[data-server-search]').forEach((tr) => {
+    const show = !q || String(tr.dataset.serverSearch || '').includes(q);
+    tr.style.display = show ? '' : 'none';
+    if (show) visible++;
+  });
+  const empty = box.querySelector('tr[data-server-empty]');
+  if (empty) empty.style.display = visible ? 'none' : '';
+}
+
+const serverSearchEl = $('dbServerSearch');
+if (serverSearchEl) serverSearchEl.addEventListener('input', applyServerFilter);
 
 /// Tarik daftar server dari Discord (tempat bot dipasang) ke dashboard.
 async function syncBotServers() {
@@ -428,12 +450,28 @@ async function loadDiscordBotConfig() {
       escapeHtml(o.label) + '</option>').join('');
   $('dbDefaultModel').value = bot.defaultModel || '';
   $('dbAllowedModels').innerHTML = options.map((o) =>
-    '<label class="switch" style="margin:2px 0">' +
+    '<label class="switch" data-model-label="' + escapeAttr(o.label) + '">' +
     '<input type="checkbox" data-db-model value="' + escapeAttr(o.id) + '"' +
     (allowed.includes(o.id) ? ' checked' : '') + '><span>' +
     escapeHtml(o.label) + '</span></label>').join('') ||
     '<span class="hint">Belum ada model di dashboard.</span>';
+  applyModelFilter();
 }
+
+/// Cari model di daftar "Model yang diizinkan" bot.
+function applyModelFilter() {
+  const box = $('dbAllowedModels');
+  const input = $('dbModelSearch');
+  if (!box || !input) return;
+  const q = input.value.trim().toLowerCase();
+  box.querySelectorAll('[data-model-label]').forEach((el) => {
+    el.classList.toggle('is-hidden',
+      !!q && !String(el.dataset.modelLabel || '').toLowerCase().includes(q));
+  });
+}
+
+const modelSearchEl = $('dbModelSearch');
+if (modelSearchEl) modelSearchEl.addEventListener('input', applyModelFilter);
 
 $('saveDiscordBot').addEventListener('click', async () => {
   const lines = (id) => $(id).value.split(/[\n,]+/)

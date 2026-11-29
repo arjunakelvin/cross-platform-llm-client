@@ -4778,6 +4778,7 @@ async function handleAdmin(request, env, pathname) {
         const quota = Math.max(0, Math.floor(Number(grants.reqQuota) || 0));
         const nextBalance = balance + quota;
         await setDiscordReqBalance(env, guildId, nextBalance);
+        await addDiscordReqGrant(env, guildId, quota);
         orders[idx].status = 'paid';
         orders[idx].approvedAt = Date.now();
         orders[idx].updatedAt = Date.now();
@@ -5774,6 +5775,20 @@ async function setDiscordReqBalance(env, guildId, value) {
     String(Math.max(0, Math.floor(Number(value) || 0))));
 }
 
+/// Total jatah yang pernah diberikan ke server (untuk perintah /limit).
+async function discordReqTotal(env, guildId) {
+  const raw = await pbStore(env).get(`discord_req_total:${guildId}`);
+  return raw === null ? 20
+    : Math.max(0, Math.floor(Number(raw) || 0));
+}
+
+async function addDiscordReqGrant(env, guildId, amount) {
+  const next = await discordReqTotal(env, guildId) +
+    Math.max(0, Math.floor(Number(amount) || 0));
+  await pbStore(env).put(`discord_req_total:${guildId}`, String(next));
+  return next;
+}
+
 /// Daftarkan / perbarui server Discord supaya muncul di dashboard admin.
 async function registerDiscordServer(env, guildId, patch) {
   const id = String(guildId || '').trim();
@@ -5870,13 +5885,17 @@ async function botAccessTouch(env, discordId, guildId, channelId) {
 /// Guard bersama untuk slash command & pesan mention/balas.
 async function botGuard(env, bot, ids) {
   const discordId = String(ids.discordId || '');
-  const guild = String(ids.guildId || '');
   const channel = String(ids.channelId || '');
+  const access = await botAccessRead(env);
+  // Pesan dari REST Discord sering tanpa `guild_id`. Pakai guild yang sudah
+  // tercatat di channel (diisi cron saat mendaftar channel per server).
+  const storedGuild = access.channels[channel] &&
+    String(access.channels[channel].guildId || '');
+  const guild = String(ids.guildId || storedGuild || '');
   const linked = discordId ? await pbStore(env).get(`link:${discordId}`) : '';
   if (bot.verificationRequired && !linked) {
     return 'Hubungkan akun Discord kamu dulu di web PiercingBlow.';
   }
-  const access = await botAccessRead(env);
   if (access.users[discordId] && access.users[discordId].banned) {
     return 'Akses bot untuk akun ini diblokir admin.';
   }
@@ -6223,13 +6242,16 @@ async function handleDiscordServersAdmin(request, env) {
       const s = registry[id] || {};
       const g = (access.guilds && access.guilds[id]) || {};
       const cached = await getJson(pbStore(env), `bot_guild_info:${id}`, null);
+      const remaining = await discordReqBalance(env, id);
+      const granted = await discordReqTotal(env, id);
       servers.push({
         id,
         name: String(s.name || g.name || (cached && cached.name) || id),
         icon: String(s.icon || (cached && cached.icon) || ''),
         banned: !!(s.banned || g.banned),
-        remaining: await discordReqBalance(env, id),
-        count: Number(g.count) || 0,
+        remaining,
+        granted,
+        count: Math.max(Number(g.count) || 0, granted - remaining),
         lastSeen: Number(g.lastSeen) || Number(s.updatedAt) || 0,
       });
     }
@@ -6286,12 +6308,14 @@ async function handleDiscordServersAdmin(request, env) {
   if (body.setReq !== undefined) {
     current = Math.max(0, Math.floor(Number(body.setReq) || 0));
     await setDiscordReqBalance(env, id, current);
+    await pbStore(env).put(`discord_req_total:${id}`, String(current));
   }
   let added = 0;
   if (body.addReq !== undefined) {
     added = Math.max(1, Math.floor(Number(body.addReq) || 0));
     current += added;
     await setDiscordReqBalance(env, id, current);
+    await addDiscordReqGrant(env, id, added);
   }
   // Server baru tanpa nominal apa pun → jatah awal 20.
   if (!existing && body.setReq === undefined &&
@@ -6369,6 +6393,7 @@ async function handleBotAccessAdmin(request, env) {
     });
     const current = await discordReqBalance(env, id) + extra;
     await setDiscordReqBalance(env, id, current);
+    await addDiscordReqGrant(env, id, extra);
     return jsonResponse(request, 200, {
       ok: true, id, added: extra, balance: current,
     });
@@ -10075,6 +10100,48 @@ async function botQueueUnlock(env, guildId) {
   await pbStore(env).delete(`discord_active:${guildId}`);
 }
 
+/// Migrasi sekali jalan: saldo req yang dulu tersesat di key channel
+/// (karena pesan REST tanpa guild_id) dipindah ke key server yang benar.
+async function migrateStrayReqKeys(env, token) {
+  const registry = await getDiscordServerRegistry(env);
+  const listing = await pbStore(env).list({ prefix: 'discord_reqs:' });
+  for (const entry of listing.keys || []) {
+    const id = String(entry.name).slice('discord_reqs:'.length);
+    if (!id || registry[id]) continue;
+    const info = await discordRest('/channels/' + encodeURIComponent(id), token);
+    const guildId = String((info && info.guild_id) || '');
+    if (!guildId) continue;
+    const stray = await discordReqBalance(env, id);
+    const target = await discordReqBalance(env, guildId) + stray;
+    await setDiscordReqBalance(env, guildId, target);
+    await addDiscordReqGrant(env, guildId, stray);
+    await pbStore(env).delete(`discord_reqs:${id}`);
+  }
+  await pbStore(env).put('discord_req_migration_done', '1');
+}
+
+/// Perintah `/limit` — dibalas tanpa memanggil model & tanpa memotong jatah.
+async function discordLimitReply(env, bot, token, channelId, guildId, messageId) {
+  const access = await botAccessRead(env);
+  const registry = await getDiscordServerRegistry(env);
+  const s = registry[guildId] || {};
+  const g = access.guilds[guildId] || {};
+  const name = String(s.name || g.name || guildId);
+  const remaining = await discordReqBalance(env, guildId);
+  const total = await discordReqTotal(env, guildId);
+  // total - sisa = req yang benar-benar terpakai (lebih akurat daripada
+  // counter lama yang dulu tersesat di key channel).
+  const used = Math.max(0, total - remaining);
+  const pct = total > 0 ? Math.min(100, Math.round((used / total) * 100)) : 0;
+  const text = `📊 **${name}**\n` +
+    `• Server ID: \`${guildId}\`\n` +
+    `• Jatah server: ${total} request\n` +
+    `• Terpakai: ${used} request\n` +
+    `• Sisa: ${remaining} request\n` +
+    `• Pemakaian: ${pct}%`;
+  await discordPostMessage(channelId, token, text, '', messageId);
+}
+
 /// Proses satu antrean server: job pertama sampai selesai, lalu lanjut job
 /// berikutnya. Server lain diproses paralel oleh pemanggil.
 async function botProcessGuildQueue(env, bot, request, token, guildId) {
@@ -10181,11 +10248,16 @@ async function pollDiscordMentions(env) {
   if (!botId) return;
 
   let channels = (bot.allowedChannelIds || []).slice(0, 50);
+  // REST message sering tanpa `guild_id` — simpan pemetaan channel → server.
+  const channelGuild = {};
   if (!channels.length) {
     const guilds = await discordRest('/users/@me/guilds', token) || [];
     // Server tempat bot dipasang langsung terdaftar di dashboard admin,
     // walaupun belum ada yang menag/balas bot.
     await registerBotGuilds(env, bot, guilds);
+    if (!(await pbStore(env).get('discord_req_migration_done'))) {
+      await migrateStrayReqKeys(env, token);
+    }
     for (const guild of guilds) {
       if ((bot.allowedGuildIds || []).length &&
           !bot.allowedGuildIds.includes(String(guild.id))) continue;
@@ -10193,6 +10265,7 @@ async function pollDiscordMentions(env) {
       for (const ch of list) {
         if (ch.type !== 0 && ch.type !== 5) continue;
         channels.push(String(ch.id));
+        channelGuild[String(ch.id)] = String(guild.id);
         if (channels.length >= 50) break;
       }
       if (channels.length >= 50) break;
@@ -10245,7 +10318,13 @@ async function pollDiscordMentions(env) {
       updated[channelId] = id;
       if (!content && !images.length) continue;
       // Antrean PER SERVER: pesan ke-2, ke-3, … langsung diberi nomor antrian.
-      const guildId = String(msg.guild_id || '') || '__dm__';
+      const guildId = channelGuild[channelId] ||
+        String(msg.guild_id || '') || '__dm__';
+      // Perintah dibaca dari teks setelah tag — bukan slash command Discord.
+      if (/^\/?limit\b/i.test(content)) {
+        await discordLimitReply(env, bot, token, channelId, guildId, id);
+        continue;
+      }
       const estimate = Math.max(3, Math.min(25,
         Math.ceil(content.length / 50) + 4 + (images.length ? 4 : 0)));
       const job = {
