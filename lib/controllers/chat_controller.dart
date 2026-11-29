@@ -1634,6 +1634,7 @@ class ChatController extends GetxController {
 
   /// User belum login: ganti pesan error teknis dengan notifikasi login.
   void _showLoginRequiredNotice() {
+    if (Get.context == null) return;
     final discord = Get.isRegistered<DiscordService>()
         ? Get.find<DiscordService>()
         : null;
@@ -1676,6 +1677,7 @@ class ChatController extends GetxController {
   /// Model khusus tier (mis. PRO/VIP): toast + CTA "Upgrade →" ke halaman
   /// Subscribe/Paket. Dipicu saat gateway menolak 403 "requires tier".
   void _showUpgradePlansToast(String rawError) {
+    if (Get.context == null) return;
     final tierMatch =
         RegExp(r'requires tier:\s*([a-zA-Z, ]+)', caseSensitive: false)
             .firstMatch(rawError);

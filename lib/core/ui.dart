@@ -1084,6 +1084,13 @@ void showToast(
     ToastTone.error => (Icons.error_rounded, const Color(0xFFFF453A)),
     ToastTone.info => (Icons.info_rounded, const Color(0xFF8E8E93)),
   };
+  // Di web, error async bisa muncul saat context sedang tidak tersedia
+  // (mis. setelah navigasi). Get.snackbar memakai `context!` — jangan sampai
+  // toast error menyebabkan "Null check operator used on a null value".
+  if (Get.context == null) {
+    debugPrint('[toast] $title: $message');
+    return;
+  }
   if (Get.isSnackbarOpen) Get.closeCurrentSnackbar();
   Get.snackbar(
     title,

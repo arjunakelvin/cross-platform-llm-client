@@ -9130,8 +9130,14 @@ async function handleGateway(request, env, pathname) {
       }
       if (upstream.ok || !isRetryableUpstreamStatus(upstream.status) ||
           retryRound >= 2) break;
+      // Hormati Retry-After penyedia kalau ada, kalau tidak pakai backoff.
+      const suggested = Number(upstream.headers.get('retry-after'));
+      const waitMs = Number.isFinite(suggested) && suggested > 0
+        ? Math.min(5000, Math.ceil(suggested) * 1000)
+        : 600 * (retryRound + 1);
+      await upstream.text().catch(() => '');
       retryRound++;
-      await new Promise((resolve) => setTimeout(resolve, 600 * retryRound));
+      await new Promise((resolve) => setTimeout(resolve, waitMs));
       }
     } catch (error) {
       const message = `Tidak bisa menghubungi backend model ` +

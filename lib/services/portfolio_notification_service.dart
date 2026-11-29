@@ -27,6 +27,7 @@ class PortfolioNotificationService extends GetxService {
   }
 
   void show() {
+    if (Get.context == null) return;
     if (Get.isSnackbarOpen) Get.closeCurrentSnackbar();
     Get.snackbar(
       'Portofolio · Arjuna Kelvin Pratama',
