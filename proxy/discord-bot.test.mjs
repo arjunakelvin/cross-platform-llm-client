@@ -222,6 +222,56 @@ test('bot memakai aturan identitas & persona saat menjawab', async () => {
   }
 });
 
+test('bot retry otomatis saat gateway 502', async () => {
+  const { store, env } = makeEnv();
+  store.set('account:u1', JSON.stringify({
+    id: 'u1', discordId: '123', name: 'User', tier: 'free', status: 'active',
+    tokenBalance: 1000, tokenUsed: 0, creditBalance: 1, creditUsed: 0,
+  }));
+  store.set('link:123', 'u1');
+  store.set('config', JSON.stringify({
+    discordBot: {
+      enabled: true, chat: true, botToken: 'bot-secret',
+      defaultModel: 'pbai/model',
+    },
+  }));
+  let attempts = 0;
+  const original = globalThis.fetch;
+  globalThis.fetch = async (url) => {
+    if (String(url).includes('/chat/completions')) {
+      attempts++;
+      if (attempts === 1) {
+        return new Response(JSON.stringify({
+          error: 'backend_unreachable', code: 'backend_unreachable',
+        }), { status: 502, headers: { 'Content-Type': 'application/json' } });
+      }
+      return new Response(JSON.stringify({
+        choices: [{ message: { role: 'assistant', content: 'OK pulih' },
+          finish_reason: 'stop' }],
+      }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    }
+    return new Response('{}', { status: 200 });
+  };
+  try {
+    const res = await worker.fetch(new Request(
+      `${ORIGIN}/api/bot/message`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-PB-Bot-Token': 'bot-secret',
+        },
+        body: JSON.stringify({
+          discordId: '123', guildId: 'g', channelId: 'c', content: 'halo',
+        }),
+      }), env, { waitUntil() {} });
+    assert.equal(res.status, 200);
+    assert.equal(attempts, 2, 'gateway dipanggil ulang setelah 502');
+    assert.equal((await res.json()).reply, 'OK pulih');
+  } finally {
+    globalThis.fetch = original;
+  }
+});
+
 test('cron membalas mention tanpa VPS & payload tidak kosong', async () => {
   const { store, env } = makeEnv();
   store.set('account:u1', JSON.stringify({

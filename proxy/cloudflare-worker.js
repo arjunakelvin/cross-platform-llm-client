@@ -5736,7 +5736,7 @@ async function runDiscordBotReply(request, env, bot, data, webhookUrl) {
   try {
     await discordTyping(String(data.channel_id || ''),
       String(bot.botToken || ''));
-    const out = await botCallModel(request, env, bot, discordId, prompt, model);
+    const out = await botCallModelWithFallback(request, env, bot, discordId, prompt, model);
     if (out.image && bot.image !== false) {
       await discordSendImage(webhookUrl, out.text, out.image);
     } else {
@@ -5956,9 +5956,22 @@ async function botCallModel(request, env, bot, discordId, prompt, model,
         },
       ],
     }),
-    signal: AbortSignal.timeout(60000),
+    signal: AbortSignal.timeout(90000),
   });
+  if (!res.ok) {
+    let detail = '';
+    try {
+      const raw = await res.json();
+      detail = String((raw && (raw.error || raw.message)) || '').slice(0, 300);
+    } catch (_) {}
+    throw new Error(
+      `Gateway ${res.status}${detail ? ': ' + detail : ''}`.slice(0, 320));
+  }
   const body = await res.json();
+  if (body && (body.code === 'backend_unreachable' ||
+      (body.error && !body.choices))) {
+    throw new Error(String(body.error).slice(0, 320));
+  }
   let text = String(
     (body.choices && body.choices[0] && body.choices[0].message &&
       body.choices[0].message.content) || body.error ||
@@ -5973,6 +5986,37 @@ async function botCallModel(request, env, bot, discordId, prompt, model,
     return { text, image: image[1] };
   }
   return { text: text.slice(0, 1900) || 'Balasan kosong.', image: '' };
+}
+
+/// Coba model utama, lalu model cadangan dari daftar allowedModels admin.
+/// Provider eksternal sering 502/timeout — satu retry + fallback menutupnya.
+async function botCallModelWithFallback(
+  request, env, bot, discordId, prompt, model, images = []) {
+  const candidates = [model];
+  for (const m of (Array.isArray(bot.allowedModels) ? bot.allowedModels : [])) {
+    if (m && m !== model && !candidates.includes(m)) candidates.push(m);
+    if (candidates.length >= 3) break;
+  }
+  // Tanpa model cadangan tetap coba ulang model utama sekali (502 sering
+  // bersifat sementara).
+  if (candidates.length === 1) candidates.push(model);
+  let lastError;
+  for (let i = 0; i < candidates.length; i++) {
+    try {
+      const out = await botCallModel(
+        request, env, bot, discordId, prompt, candidates[i], images);
+      if (i > 0 && candidates[i] !== candidates[0]) {
+        out.text = `[model: ${candidates[i]}]\n${out.text}`;
+      }
+      return out;
+    } catch (error) {
+      lastError = error;
+      if (i < candidates.length - 1) {
+        await new Promise((resolve) => setTimeout(resolve, 600));
+      }
+    }
+  }
+  throw lastError;
 }
 
 /// Dipakai gateway bot (mention / reply pesan) lewat worker.
@@ -6010,7 +6054,7 @@ async function handleBotMessage(request, env) {
     });
   }
   try {
-    const out = await botCallModel(request, env, bot, discordId, prompt, model);
+    const out = await botCallModelWithFallback(request, env, bot, discordId, prompt, model);
     return jsonResponse(request, 200, {
       reply: out.text,
       image: out.image,
@@ -8950,9 +8994,14 @@ async function handleGateway(request, env, pathname) {
         // supaya stream reasoning panjang tidak dipotong gateway ~15 detik
         // (penyebab finish_reason: null walaupun provider aslinya lancar).
         const connectController = new AbortController();
-        // 45 detik: prefill model lokal di CPU sering > 15 detik. Timer tetap
-        // dimatikan setelah header diterima, jadi stream panjang tidak terpotong.
-        const connectTimer = setTimeout(() => connectController.abort(), 45000);
+        // Timer dimatikan setelah header diterima, jadi stream panjang tidak
+        // terpotong. Web 45 detik (prefill CPU), bot 20 detik (perlu gagal cepat).
+        // Bot butuh gagal cepat supaya retry/fallback tidak bikin user
+        // menunggu terlalu lama di Discord.
+        const isBotCall = !!String(request.headers.get('x-pb-bot-token') || '').trim() ||
+          String(request.headers.get('authorization') || '') === 'Bearer discord-bot';
+        const connectTimer = setTimeout(
+          () => connectController.abort(), isBotCall ? 20000 : 45000);
         try {
           const signal = typeof AbortSignal.any === 'function'
             ? AbortSignal.any([request.signal, connectController.signal])
@@ -9965,7 +10014,7 @@ async function pollDiscordMentions(env) {
         `⏳ Memproses… estimasi ~${estimate} detik.`, '');
       try {
         await discordTyping(channelId, token);
-        const out = await botCallModel(
+        const out = await botCallModelWithFallback(
           fakeRequest, env, bot, String(msg.author.id || ''), content, model,
           images);
         await discordEditMessage(channelId, pendingId, token, out.text);
@@ -9973,8 +10022,12 @@ async function pollDiscordMentions(env) {
           await discordPostMessage(channelId, token, 'Berikut gambar:', out.image);
         }
       } catch (error) {
+        const detail = String(error && error.message || error)
+          .replace(/sk-[A-Za-z0-9_-]+/g, '[key]').slice(0, 220);
         await discordEditMessage(channelId, pendingId, token,
-          'Gagal menjawab: ' + String(error && error.message || error));
+          '⚠️ Gagal menjawab: ' + detail +
+          '\nModel utama & cadangan sedang bermasalah. Coba lagi sebentar, ' +
+          'atau ganti model bot di dashboard admin.');
       }
     }
   }
