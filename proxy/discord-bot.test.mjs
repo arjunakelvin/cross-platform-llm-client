@@ -314,14 +314,20 @@ test('cron membalas mention tanpa VPS & payload tidak kosong', async () => {
       }]);
     }
     if (u.includes('/chat/completions')) {
-      return jsonResponseLike({
-        choices: [{ message: { role: 'assistant', content: 'Halo user!' },
-          finish_reason: 'stop' }],
-      });
+      // Gateway mengirim SSE seperti chat web.
+      return new Response(
+        'data: ' + JSON.stringify({
+          choices: [{ delta: { content: 'Halo user!' } }],
+        }) + '\n\n' +
+        'data: ' + JSON.stringify({
+          choices: [{ delta: {}, finish_reason: 'stop' }],
+        }) + '\n\n' +
+        'data: [DONE]\n\n',
+        { status: 200, headers: { 'Content-Type': 'text/event-stream' } });
     }
     if (u.includes('/channels/c1/messages') && init.method === 'POST') {
       posts.push(JSON.parse(init.body));
-      return new Response(JSON.stringify({ id: 'pending1' }), {
+      return new Response(JSON.stringify({ id: 'pending_' + posts.length }), {
         status: 200, headers: { 'Content-Type': 'application/json' },
       });
     }
@@ -335,8 +341,10 @@ test('cron membalas mention tanpa VPS & payload tidak kosong', async () => {
       'indikator mengetik dikirim sebelum jawaban');
     assert.ok(posts.length >= 1);
     assert.match(posts[0].content, /estimasi ~\d+ detik/);
-    assert.equal(edits.length, 1);
-    assert.equal(edits[0].content, 'Halo user!');
+    assert.equal(posts[0].message_reference.message_id, 'm1',
+      'jawaban direply ke pesan yang di-tag');
+    assert.ok(edits.length >= 1);
+    assert.equal(edits[edits.length - 1].content, 'Halo user!');
   } finally {
     globalThis.fetch = original;
   }
@@ -347,6 +355,72 @@ function jsonResponseLike(data) {
     status: 200, headers: { 'Content-Type': 'application/json' },
   });
 }
+
+test('antrean per server: user ke-2 diberi nomor antrian & diproses bergiliran', async () => {
+  const { store, env } = makeEnv();
+  store.set('discord_reqs:g1', '10');
+  store.set('config', JSON.stringify({
+    discordBot: {
+      enabled: true, chat: true, verificationRequired: false,
+      botToken: 'bot-secret', defaultModel: 'pbai/model',
+    },
+  }));
+  const posts = [];
+  const prompts = [];
+  const original = globalThis.fetch;
+  globalThis.fetch = async (url, init = {}) => {
+    const u = String(url);
+    if (u.endsWith('/users/@me')) return jsonResponseLike({ id: 'bot1' });
+    if (u.includes('/users/@me/guilds')) return jsonResponseLike([{ id: 'g1' }]);
+    if (u.includes('/guilds/g1/channels')) {
+      return jsonResponseLike([{ id: 'c1', type: 0 }]);
+    }
+    if (u.includes('/channels/c1/messages') &&
+        (!init.method || init.method === 'GET')) {
+      return jsonResponseLike([
+        { id: 'm2', author: { id: 'u2', bot: false },
+          mentions: [{ id: 'bot1' }], content: '<@bot1> kedua', guild_id: 'g1' },
+        { id: 'm1', author: { id: 'u1', bot: false },
+          mentions: [{ id: 'bot1' }], content: '<@bot1> pertama', guild_id: 'g1' },
+      ]);
+    }
+    if (u.includes('/chat/completions')) {
+      prompts.push(JSON.parse(init.body).messages[1].content);
+      return new Response(
+        'data: ' + JSON.stringify({
+          choices: [{ delta: { content: 'Selesai' } }],
+        }) + '\n\n' +
+        'data: ' + JSON.stringify({
+          choices: [{ delta: {}, finish_reason: 'stop' }],
+        }) + '\n\n' +
+        'data: [DONE]\n\n',
+        { status: 200, headers: { 'Content-Type': 'text/event-stream' } });
+    }
+    if (u.includes('/channels/c1/messages') && init.method === 'POST') {
+      posts.push(JSON.parse(init.body));
+      return new Response(JSON.stringify({ id: 'p' + posts.length }), {
+        status: 200, headers: { 'Content-Type': 'application/json' },
+      });
+    }
+    return new Response('{}', { status: 200 });
+  };
+  try {
+    const pending = [];
+    await worker.scheduled({}, env, { waitUntil(p) { pending.push(p); } });
+    await Promise.all(pending);
+    const waiting = posts.find((p) => /Menunggu antrian #2/.test(p.content));
+    assert.ok(waiting, 'user ke-2 diberi nomor antrian');
+    assert.equal(waiting.message_reference.message_id, 'm2',
+      'pesan antrian_reply ke pesan yang di-tag');
+    assert.equal(prompts.length, 2, 'dua request diproses bergiliran');
+    assert.equal(prompts[0], 'pertama');
+    assert.equal(prompts[1], 'kedua');
+    assert.deepEqual(JSON.parse(store.get('discord_queue:g1') || '[]'), [],
+      'antrean server habis');
+  } finally {
+    globalThis.fetch = original;
+  }
+});
 
 test('cron mengirim attachment gambar ke model', async () => {
   const { store, env } = makeEnv();

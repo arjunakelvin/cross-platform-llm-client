@@ -6019,6 +6019,102 @@ async function botCallModelWithFallback(
   throw lastError;
 }
 
+/// Bersihkan jawaban model (tag reasoning & artefak "Bold:") + gambar.
+function botCleanAnswer(raw) {
+  let text = String(raw || '')
+    .replace(/<think[\s\S]*?<\/think>/gi, '')
+    .replace(/\*\*\s*Bold:\s*/gi, '**')
+    .replace(/(^|[\s(])Bold:\s*/gi, '$1')
+    .trim();
+  const image = /\[IMAGE_BASE64\]([A-Za-z0-9+/=]+)/.exec(text);
+  if (image) text = text.replace(image[0], '').trim();
+  return {
+    text: text.slice(0, 1900) || 'Balasan kosong.',
+    image: image ? image[1] : '',
+  };
+}
+
+/// Sama seperti chat web: konsumsi SSE gateway sampai [DONE]. onChunk dipanggil
+/// tiap potongan teks supaya pesan Discord bisa diedit bertahap (streaming).
+async function botCallModelStream(request, env, bot, discordId, prompt, model,
+  images = [], onChunk = async () => {}) {
+  const res = await fetch(new URL('/api/gateway/chat/completions', request.url), {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Accept: 'text/event-stream',
+      Authorization: 'Bearer discord-bot',
+      'X-PB-Bot-Token': String(bot.botToken || ''),
+      'X-PB-Discord-Id': String(discordId || ''),
+    },
+    body: JSON.stringify({
+      model,
+      stream: true,
+      messages: [
+        { role: 'system', content: botPersonaInstruction(bot) },
+        {
+          role: 'user',
+          content: images.length
+            ? [
+                { type: 'text', text: String(prompt || '').slice(0, 8000) },
+                ...images.map((url) => ({
+                  type: 'image_url', image_url: { url },
+                })),
+              ]
+            : String(prompt || '').slice(0, 8000),
+        },
+      ],
+    }),
+    signal: AbortSignal.timeout(180000),
+  });
+  if (!res.ok) {
+    let detail = '';
+    try {
+      const raw = await res.json();
+      detail = String((raw && (raw.error || raw.message)) || '').slice(0, 300);
+    } catch (_) {}
+    throw new Error(
+      `Gateway ${res.status}${detail ? ': ' + detail : ''}`.slice(0, 320));
+  }
+  const reader = res.body && res.body.getReader ? res.body.getReader() : null;
+  if (!reader) throw new Error('Gateway tidak mengembalikan stream.');
+  const decoder = new TextDecoder();
+  let buffer = '';
+  let text = '';
+  let finishReason = null;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      let index;
+      while ((index = buffer.indexOf('\n')) >= 0) {
+        const line = buffer.slice(0, index).trim();
+        buffer = buffer.slice(index + 1);
+        if (!line.startsWith('data:')) continue;
+        const payload = line.slice(5).trim();
+        if (!payload || payload === '[DONE]') continue;
+        let parsed;
+        try { parsed = JSON.parse(payload); } catch { continue; }
+        if (parsed && parsed.piercingblow_usage) continue;
+        const choice = parsed && parsed.choices && parsed.choices[0];
+        if (choice && choice.finish_reason != null) {
+          finishReason = String(choice.finish_reason);
+        }
+        const delta = choice && choice.delta;
+        const piece = delta && typeof delta.content === 'string'
+          ? delta.content : '';
+        if (!piece) continue;
+        text += piece;
+        await onChunk(text);
+      }
+    }
+  } finally {
+    try { await reader.cancel(); } catch (_) {}
+  }
+  return { text, finishReason };
+}
+
 /// Dipakai gateway bot (mention / reply pesan) lewat worker.
 async function handleBotMessage(request, env) {
   const bot = effectiveDiscordBot(await getConfig(env), env);
@@ -9850,14 +9946,19 @@ async function discordNotifyBan(env, bot, discordId, record) {
   }
 }
 
-async function discordPostMessage(channelId, token, text, image) {
+async function discordPostMessage(channelId, token, text, image, referenceId) {
   const content = (String(text || '').trim() ||
     'Maaf, belum ada jawaban — coba ulangi.').slice(0, 1900);
+  const reference = String(referenceId || '')
+    ? { message_reference: {
+        message_id: String(referenceId), fail_if_not_exists: false,
+      } }
+    : {};
   if (image) {
     try {
       const bytes = Uint8Array.from(atob(image), (c) => c.charCodeAt(0));
       const form = new FormData();
-      form.append('payload_json', JSON.stringify({ content }));
+      form.append('payload_json', JSON.stringify({ content, ...reference }));
       form.append('files[0]', new Blob([bytes], { type: 'image/png' }),
         'image.png');
       const res = await fetch(
@@ -9885,7 +9986,7 @@ async function discordPostMessage(channelId, token, text, image) {
       Authorization: `Bot ${token}`,
       'Content-Type': 'application/json',
     },
-    body: JSON.stringify({ content }),
+    body: JSON.stringify({ content, ...reference }),
     signal: AbortSignal.timeout(10000),
   });
   try {
@@ -9917,6 +10018,143 @@ async function discordEditMessage(channelId, messageId, token, text) {
       },
     );
   } catch (_) {}
+}
+
+/// ── Antrean PER SERVER ───────────────────────────────────────────────
+/// Tiap server Discord punya antrean sendiri. User ke-2, ke-3, … langsung
+/// diberi pesan "menunggu antrian #N", dan diproses bergiliran setelah
+/// request sebelumnya selesai. Server berbeda tetap jalan paralel.
+async function botQueueRead(env, guildId) {
+  const list = await getJson(pbStore(env), `discord_queue:${guildId}`, []);
+  return Array.isArray(list) ? list : [];
+}
+
+async function botQueueWrite(env, guildId, list) {
+  await pbStore(env).put(
+    `discord_queue:${guildId}`, JSON.stringify(list.slice(0, 50)),
+    { expirationTtl: 3600 });
+}
+
+async function botQueueEnqueue(env, guildId, job) {
+  const list = await botQueueRead(env, guildId);
+  list.push(job);
+  await botQueueWrite(env, guildId, list);
+  return list.length;
+}
+
+async function botQueueDequeue(env, guildId, jobId) {
+  const list = (await botQueueRead(env, guildId))
+    .filter((j) => String(j && j.id) !== String(jobId));
+  await botQueueWrite(env, guildId, list);
+}
+
+async function botQueueLock(env, guildId, jobId) {
+  const key = `discord_active:${guildId}`;
+  const active = await pbStore(env).get(key);
+  if (active && active !== String(jobId)) return false;
+  await pbStore(env).put(key, String(jobId), { expirationTtl: 600 });
+  return true;
+}
+
+async function botQueueUnlock(env, guildId) {
+  await pbStore(env).delete(`discord_active:${guildId}`);
+}
+
+/// Proses satu antrean server: job pertama sampai selesai, lalu lanjut job
+/// berikutnya. Server lain diproses paralel oleh pemanggil.
+async function botProcessGuildQueue(env, bot, request, token, guildId) {
+  const first = (await botQueueRead(env, guildId))[0];
+  if (!first) return;
+  if (!(await botQueueLock(env, guildId, first.id))) return;
+  try {
+    while (true) {
+      const job = (await botQueueRead(env, guildId))[0];
+      if (!job) break;
+      await botQueueLock(env, guildId, job.id); // perpanjang lock
+      try {
+        await botProcessDiscordJob(env, bot, request, token, job);
+      } catch (error) {
+        console.log('[discord] job error',
+          String(error && error.message || error).slice(0, 300));
+      }
+      await botQueueDequeue(env, guildId, job.id);
+    }
+  } finally {
+    await botQueueUnlock(env, guildId);
+  }
+}
+
+async function botProcessDiscordJob(env, bot, request, token, job) {
+  const blocked = await botGuard(env, bot, {
+    discordId: job.discordId,
+    guildId: job.guildId === '__dm__' ? '' : job.guildId,
+    channelId: job.channelId,
+  });
+  if (blocked) {
+    await discordPostMessage(
+      job.channelId, token, blocked, '', job.messageId);
+    return;
+  }
+  const allowed = Array.isArray(bot.allowedModels) ? bot.allowedModels : [];
+  let model = String(bot.defaultModel || '');
+  if (allowed.length && !allowed.includes(model)) model = allowed[0];
+  if (!model) {
+    await discordPostMessage(job.channelId, token,
+      'Admin belum memilih model untuk bot.', '', job.messageId);
+    return;
+  }
+  const estimate = Math.max(3, Math.min(25, Number(job.estimate) || 8));
+  const pendingId = await discordPostMessage(
+    job.channelId, token,
+    `⏳ Memproses… estimasi ~${estimate} detik.`, '', job.messageId);
+  try {
+    await discordTyping(job.channelId, token);
+    let lastEdit = 0;
+    let lastLen = 0;
+    const onChunk = async (full) => {
+      if (!String(full || '').trim()) return;
+      const now = Date.now();
+      if (now - lastEdit < 900 && full.length - lastLen < 400) return;
+      lastEdit = now;
+      lastLen = full.length;
+      await discordEditMessage(
+        job.channelId, pendingId, token,
+        botCleanAnswer(full).text + ' ▌');
+    };
+    let out;
+    try {
+      out = await botCallModelStream(
+        request, env, bot, job.discordId, job.content, model,
+        job.images, onChunk);
+    } catch (error) {
+      const fallbacks = allowed.filter((m) => m && m !== model).slice(0, 2);
+      if (!fallbacks.length) throw error;
+      let lastError = error;
+      for (const fallback of fallbacks) {
+        try {
+          out = await botCallModelStream(
+            request, env, bot, job.discordId, job.content, fallback,
+            job.images, onChunk);
+          break;
+        } catch (err) {
+          lastError = err;
+        }
+      }
+      if (!out) throw lastError;
+    }
+    const clean = botCleanAnswer(out.text);
+    await discordEditMessage(job.channelId, pendingId, token, clean.text);
+    if (clean.image && bot.image !== false) {
+      await discordPostMessage(
+        job.channelId, token, 'Berikut gambar:', clean.image);
+    }
+  } catch (error) {
+    const detail = String(error && error.message || error)
+      .replace(/sk-[A-Za-z0-9_-]+/g, '[key]').slice(0, 220);
+    await discordEditMessage(job.channelId, pendingId, token,
+      '⚠️ Gagal menjawab: ' + detail +
+      '\nModel utama & cadangan sedang bermasalah. Coba lagi sebentar.');
+  }
 }
 
 async function pollDiscordMentions(env) {
@@ -9955,6 +10193,7 @@ async function pollDiscordMentions(env) {
     messages: await discordRest(
       `/channels/${id}/messages?limit=20`, token) || [],
   })));
+  const guildsToProcess = new Set();
   for (const { id: channelId, messages } of lists) {
     for (const msg of messages.slice().reverse()) {
       const id = String(msg.id || '');
@@ -9990,48 +10229,43 @@ async function pollDiscordMentions(env) {
       if (!content && images.length) content = 'Jelaskan isi gambar ini.';
       updated[channelId] = id;
       if (!content && !images.length) continue;
-      const blocked = await botGuard(env, bot, {
-        discordId: String(msg.author.id || ''),
-        guildId: String(msg.guild_id || ''),
-        channelId,
-      });
-      if (blocked) {
-        await discordPostMessage(channelId, token, blocked, '');
-        continue;
-      }
-      const allowed = Array.isArray(bot.allowedModels) ? bot.allowedModels : [];
-      let model = String(bot.defaultModel || '');
-      if (allowed.length && !allowed.includes(model)) model = allowed[0];
-      if (!model) {
-        await discordPostMessage(channelId, token,
-          'Admin belum memilih model untuk bot.', '');
-        continue;
-      }
-      // Estimasi dikirim lebih dulu agar user tahu request sedang diproses.
+      // Antrean PER SERVER: pesan ke-2, ke-3, … langsung diberi nomor antrian.
+      const guildId = String(msg.guild_id || '') || '__dm__';
       const estimate = Math.max(3, Math.min(25,
         Math.ceil(content.length / 50) + 4 + (images.length ? 4 : 0)));
-      const pendingId = await discordPostMessage(channelId, token,
-        `⏳ Memproses… estimasi ~${estimate} detik.`, '');
-      try {
-        await discordTyping(channelId, token);
-        const out = await botCallModelWithFallback(
-          fakeRequest, env, bot, String(msg.author.id || ''), content, model,
-          images);
-        await discordEditMessage(channelId, pendingId, token, out.text);
-        if (out.image) {
-          await discordPostMessage(channelId, token, 'Berikut gambar:', out.image);
-        }
-      } catch (error) {
-        const detail = String(error && error.message || error)
-          .replace(/sk-[A-Za-z0-9_-]+/g, '[key]').slice(0, 220);
-        await discordEditMessage(channelId, pendingId, token,
-          '⚠️ Gagal menjawab: ' + detail +
-          '\nModel utama & cadangan sedang bermasalah. Coba lagi sebentar, ' +
-          'atau ganti model bot di dashboard admin.');
+      const job = {
+        id: `q_${Date.now().toString(36)}_${id}`,
+        channelId,
+        messageId: id, // pesan yang di-tag → jawaban jadi reply ke pesan ini
+        guildId,
+        discordId: String(msg.author.id || ''),
+        content,
+        images,
+        estimate,
+        createdAt: Date.now(),
+      };
+      const position = await botQueueEnqueue(env, guildId, job);
+      if (position > 1) {
+        await discordPostMessage(
+          channelId, token,
+          `⏳ Menunggu antrian #${position} di server ini. ` +
+          'Jawaban menyusul setelah request sebelumnya selesai.',
+          '', id);
+        continue;
       }
+      guildsToProcess.add(guildId);
     }
   }
 
+  // Juga drain antrean lama yang belum selesai (mis. cron sebelumnya terputus).
+  const pendingQueues = await pbStore(env).list({ prefix: 'discord_queue:' });
+  for (const entry of pendingQueues.keys || []) {
+    const gid = String(entry.name).slice('discord_queue:'.length);
+    if ((await botQueueRead(env, gid)).length) guildsToProcess.add(gid);
+  }
+  // Satu proses per server, antar server paralel.
+  await Promise.all([...guildsToProcess].map((guildId) =>
+    botProcessGuildQueue(env, bot, fakeRequest, token, guildId)));
   await pbStore(env).put('bot_last_messages', JSON.stringify(updated));
 }
 
