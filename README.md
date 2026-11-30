@@ -12,8 +12,14 @@ _Generated on pixel 6 with 20 step_
 
 ---
 
+> **Pindah ke laptop baru / setup ulang?** Baca
+> [PANDUAN-PINDAH-LAPTOP.md](PANDUAN-PINDAH-LAPTOP.md) — berisi arsitektur
+> terkini (Turso, Durable Object Discord), daftar perubahan, secrets, build,
+> deploy worker/web, migrasi data, dan troubleshooting.
+
 ## Daftar Isi
 
+0. [Panduan pindah laptop / setup ulang](PANDUAN-PINDAH-LAPTOP.md)
 1. [Fitur AI Server Manager (baru)](#fitur-ai-server-manager-baru)
 2. [Alur dari nol: VPS → dashboard → aplikasi](#alur-dari-nol-vps--dashboard--aplikasi)
 3. [Cara pakai dashboard admin](#cara-pakai-dashboard-admin)
