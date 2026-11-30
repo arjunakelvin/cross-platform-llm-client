@@ -819,11 +819,10 @@ function makeSqlStore(exec, fallback) {
         'SELECT key FROM kv_store WHERE key LIKE ? ' +
         'AND (expiresAt IS NULL OR expiresAt > ?) ORDER BY key LIMIT ?',
         [prefix + '%', Date.now(), limit]);
-      const oldListing = await fallback.list(opts).catch(() => ({ keys: [] }));
-      const names = [...new Set([
-        ...(result.rows || []).map((r) => String(r[0])),
-        ...(oldListing.keys || []).map((r) => r.name),
-      ])].sort().slice(0, limit);
+      // Semua key sudah dimigrasi — jangan lagi memanggil KV list.
+      const names = [...new Set(
+        (result.rows || []).map((r) => String(r[0]))
+      )].sort().slice(0, limit);
       return {
         keys: names.map((name) => ({ name })),
         list_complete: true,
