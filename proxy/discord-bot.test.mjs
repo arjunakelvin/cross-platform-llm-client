@@ -290,12 +290,16 @@ test('cron membalas mention tanpa VPS & payload tidak kosong', async () => {
   const posts = [];
   const edits = [];
   const calls = [];
+  let sentPrompt = null;
   const original = globalThis.fetch;
   globalThis.fetch = async (url, init = {}) => {
     const u = String(url);
     calls.push(u);
     if (u.endsWith('/users/@me')) {
       return jsonResponseLike({ id: 'bot1' });
+    }
+    if (u.endsWith('/users/u1')) {
+      return jsonResponseLike({ id: 'u1', username: 'kimkimyok' });
     }
     if (u.includes('/users/@me/guilds')) return jsonResponseLike([{ id: 'g1' }]);
     if (u.includes('/guilds/g1/channels')) {
@@ -314,6 +318,7 @@ test('cron membalas mention tanpa VPS & payload tidak kosong', async () => {
       }]);
     }
     if (u.includes('/chat/completions')) {
+      sentPrompt = JSON.parse(init.body);
       // Gateway mengirim SSE seperti chat web.
       return new Response(
         'data: ' + JSON.stringify({
@@ -344,7 +349,9 @@ test('cron membalas mention tanpa VPS & payload tidak kosong', async () => {
     assert.equal(posts[0].message_reference.message_id, 'm1',
       'jawaban direply ke pesan yang di-tag');
     assert.ok(edits.length >= 1);
-    assert.equal(edits[edits.length - 1].content, 'Halo user!');
+    assert.equal(edits[edits.length - 1].content, '<@u1> Halo user!');
+    assert.match(sentPrompt.messages[0].content, /@kimkimyok/,
+      'model diberi tahu username penanya');
   } finally {
     globalThis.fetch = original;
   }

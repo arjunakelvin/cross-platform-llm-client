@@ -5818,11 +5818,16 @@ async function runDiscordBotReply(request, env, bot, data, webhookUrl) {
   try {
     await discordTyping(String(data.channel_id || ''),
       String(bot.botToken || ''));
-    const out = await botCallModelWithFallback(request, env, bot, discordId, prompt, model);
+    const asker = await discordUserInfo(env, bot, discordId).catch(() => null);
+    const mention = botMention(discordId, asker);
+    const out = await botCallModelWithFallback(
+      request, env, bot, discordId, prompt, model, [], asker);
+    const text = mention && !String(out.text || '').startsWith(mention)
+      ? mention + ' ' + out.text : out.text;
     if (out.image && bot.image !== false) {
-      await discordSendImage(webhookUrl, out.text, out.image);
+      await discordSendImage(webhookUrl, text, out.image);
     } else {
-      await discordEdit(webhookUrl, { content: out.text });
+      await discordEdit(webhookUrl, { content: text });
     }
   } catch (error) {
     await discordEdit(webhookUrl, {
@@ -6005,6 +6010,23 @@ async function botGuard(env, bot, ids) {
   return '';
 }
 
+/// Instruksi tambahan supaya model menyapa user pakai username Discord,
+/// bukan ID numerik yang tampil sebagai karakter aneh di Discord.
+function botAskerInstruction(asker) {
+  const name = String((asker && (asker.username || asker.name)) || '').trim();
+  if (!name) return '';
+  return '\n\nOrang yang bertanya adalah @' + name +
+    '. Sapalah dia dengan @' + name + ' atau namanya. ' +
+    'Jangan pernah menampilkan ID numerik Discord.';
+}
+
+function botMention(discordId, asker) {
+  const id = String(discordId || '').trim();
+  if (!id) return '';
+  // <@id> dirender Discord sebagai @username yang bisa diklik.
+  return '<@' + id + '>';
+}
+
 function botPersonaInstruction(bot) {
   const parts = ['Kamu adalah asisten AI PiercingBlow di Discord.'];
   if (String(bot.creatorName || '').trim()) {
@@ -6029,7 +6051,7 @@ function botPersonaInstruction(bot) {
 }
 
 async function botCallModel(request, env, bot, discordId, prompt, model,
-  images = []) {
+  images = [], asker = null) {
   const res = await fetch(new URL('/api/gateway/chat/completions', request.url), {
     method: 'POST',
     headers: {
@@ -6042,7 +6064,8 @@ async function botCallModel(request, env, bot, discordId, prompt, model,
       model,
       stream: false,
       messages: [
-        { role: 'system', content: botPersonaInstruction(bot) },
+        { role: 'system', content: botPersonaInstruction(bot) +
+          botAskerInstruction(asker) },
         {
           role: 'user',
           content: images.length
@@ -6091,7 +6114,7 @@ async function botCallModel(request, env, bot, discordId, prompt, model,
 /// Coba model utama, lalu model cadangan dari daftar allowedModels admin.
 /// Provider eksternal sering 502/timeout — satu retry + fallback menutupnya.
 async function botCallModelWithFallback(
-  request, env, bot, discordId, prompt, model, images = []) {
+  request, env, bot, discordId, prompt, model, images = [], asker = null) {
   const candidates = [model];
   for (const m of (Array.isArray(bot.allowedModels) ? bot.allowedModels : [])) {
     if (m && m !== model && !candidates.includes(m)) candidates.push(m);
@@ -6104,7 +6127,7 @@ async function botCallModelWithFallback(
   for (let i = 0; i < candidates.length; i++) {
     try {
       const out = await botCallModel(
-        request, env, bot, discordId, prompt, candidates[i], images);
+        request, env, bot, discordId, prompt, candidates[i], images, asker);
       if (i > 0 && candidates[i] !== candidates[0]) {
         out.text = `[model: ${candidates[i]}]\n${out.text}`;
       }
@@ -6137,7 +6160,7 @@ function botCleanAnswer(raw) {
 /// Sama seperti chat web: konsumsi SSE gateway sampai [DONE]. onChunk dipanggil
 /// tiap potongan teks supaya pesan Discord bisa diedit bertahap (streaming).
 async function botCallModelStream(request, env, bot, discordId, prompt, model,
-  images = [], onChunk = async () => {}) {
+  images = [], onChunk = async () => {}, asker = null) {
   const res = await fetch(new URL('/api/gateway/chat/completions', request.url), {
     method: 'POST',
     headers: {
@@ -6151,7 +6174,8 @@ async function botCallModelStream(request, env, bot, discordId, prompt, model,
       model,
       stream: true,
       messages: [
-        { role: 'system', content: botPersonaInstruction(bot) },
+        { role: 'system', content: botPersonaInstruction(bot) +
+          botAskerInstruction(asker) },
         {
           role: 'user',
           content: images.length
@@ -10246,7 +10270,8 @@ async function migrateStrayReqKeys(env, token) {
 }
 
 /// Perintah `/limit` — dibalas tanpa memanggil model & tanpa memotong jatah.
-async function discordLimitReply(env, bot, token, channelId, guildId, messageId) {
+async function discordLimitReply(env, bot, token, channelId, guildId, messageId,
+  discordId = '') {
   const access = await botAccessRead(env);
   const registry = await getDiscordServerRegistry(env);
   const s = registry[guildId] || {};
@@ -10258,7 +10283,11 @@ async function discordLimitReply(env, bot, token, channelId, guildId, messageId)
   // counter lama yang dulu tersesat di key channel).
   const used = Math.max(0, total - remaining);
   const pct = total > 0 ? Math.min(100, Math.round((used / total) * 100)) : 0;
-  const text = `📊 **${name}**\n` +
+  const asker = discordId
+    ? await discordUserInfo(env, bot, discordId).catch(() => null) : null;
+  const mention = botMention(discordId, asker);
+  const text = (mention ? mention + ' ' : '') +
+    `📊 **${name}**\n` +
     `• Server ID: \`${guildId}\`\n` +
     `• Jatah server: ${total} request\n` +
     `• Terpakai: ${used} request\n` +
@@ -10310,10 +10339,16 @@ async function botProcessDiscordJob(env, bot, request, token, job) {
       'Admin belum memilih model untuk bot.', '', job.messageId);
     return;
   }
+  const asker = await discordUserInfo(env, bot, job.discordId).catch(() => null);
+  const mention = botMention(job.discordId, asker);
+  const decorate = (text) => {
+    const t = String(text || '').trim();
+    return mention && !t.startsWith(mention) ? `${mention} ${t}` : t;
+  };
   const estimate = Math.max(3, Math.min(25, Number(job.estimate) || 8));
   const pendingId = await discordPostMessage(
     job.channelId, token,
-    `⏳ Memproses… estimasi ~${estimate} detik.`, '', job.messageId);
+    decorate(`⏳ Memproses… estimasi ~${estimate} detik.`), '', job.messageId);
   try {
     await discordTyping(job.channelId, token);
     let lastEdit = 0;
@@ -10326,13 +10361,13 @@ async function botProcessDiscordJob(env, bot, request, token, job) {
       lastLen = full.length;
       await discordEditMessage(
         job.channelId, pendingId, token,
-        botCleanAnswer(full).text + ' ▌');
+        decorate(botCleanAnswer(full).text) + ' ▌');
     };
     let out;
     try {
       out = await botCallModelStream(
         request, env, bot, job.discordId, job.content, model,
-        job.images, onChunk);
+        job.images, onChunk, asker);
     } catch (error) {
       const fallbacks = allowed.filter((m) => m && m !== model).slice(0, 2);
       if (!fallbacks.length) throw error;
@@ -10341,7 +10376,7 @@ async function botProcessDiscordJob(env, bot, request, token, job) {
         try {
           out = await botCallModelStream(
             request, env, bot, job.discordId, job.content, fallback,
-            job.images, onChunk);
+            job.images, onChunk, asker);
           break;
         } catch (err) {
           lastError = err;
@@ -10350,7 +10385,8 @@ async function botProcessDiscordJob(env, bot, request, token, job) {
       if (!out) throw lastError;
     }
     const clean = botCleanAnswer(out.text);
-    await discordEditMessage(job.channelId, pendingId, token, clean.text);
+    await discordEditMessage(job.channelId, pendingId, token,
+      decorate(clean.text));
     if (clean.image && bot.image !== false) {
       await discordPostMessage(
         job.channelId, token, 'Berikut gambar:', clean.image);
@@ -10464,7 +10500,8 @@ async function pollDiscordMentions(env) {
         String(msg.guild_id || '') || '__dm__';
       // Perintah dibaca dari teks setelah tag — bukan slash command Discord.
       if (/^\/?limit\b/i.test(content)) {
-        await discordLimitReply(env, bot, token, channelId, guildId, id);
+        await discordLimitReply(env, bot, token, channelId, guildId, id,
+          String(msg.author.id || ''));
         continue;
       }
       const estimate = Math.max(3, Math.min(25,
@@ -10774,7 +10811,8 @@ export class DiscordGateway {
     const guildId = String(msg.guild_id || '') || '__dm__';
     const messageId = String(msg.id || '');
     if (/^\/?limit\b/i.test(content)) {
-      await discordLimitReply(this.env, bot, token, channelId, guildId, messageId);
+      await discordLimitReply(this.env, bot, token, channelId, guildId,
+        messageId, String(author.id || ''));
       return;
     }
     const job = {
