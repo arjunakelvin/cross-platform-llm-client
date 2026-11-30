@@ -58,7 +58,18 @@ binding = "PB_D1"
 database_name = "pb-store"
 database_id = "da618831-6dd7-435a-990d-e0e323b3277e"
 
-# Bot Discord: cek mention/balas pesan tiap menit (tanpa VPS).
+# Gateway Discord real-time: Durable Object (SQLite) — tersedia di Workers
+# Free. Satu koneksi gateway aktif 24 jam ≈ 10.800 GB-s < 13.000 GB-s/hari.
+[durable_objects]
+bindings = [
+  { name = "DISCORD_GATEWAY", class_name = "DiscordGateway" },
+]
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["DiscordGateway"]
+
+# Bot Discord: cron tetap jadi fallback kalau gateway putus + sinkron server.
 # [triggers] harus di paling bawah supaya kv_namespaces/routes tidak ikut
 # terserap ke tabel ini.
 [triggers]

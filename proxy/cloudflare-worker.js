@@ -10141,6 +10141,50 @@ async function discordEditMessage(channelId, messageId, token, text) {
   } catch (_) {}
 }
 
+/// Daftarkan slash command otomatis (sekali per 12 jam). Discord akan
+/// mengirim interaction webhook LANGSUNG ke Worker — ini jalur balasan
+/// instan tanpa Cron 1 menit, tanpa biaya tambahan.
+async function registerDiscordCommands(env, bot) {
+  const appId = String(bot.applicationId || '').trim();
+  const token = String(bot.botToken || '').trim();
+  if (!appId || !token) return { ok: false, skipped: true };
+  const commands = [
+    {
+      name: 'pbai',
+      description: 'Tanya AI PiercingBlow (balasan instan)',
+      options: [{
+        name: 'prompt', type: 3, required: true,
+        description: 'Pertanyaan kamu',
+      }],
+    },
+    { name: 'pbping', description: 'Cek status bot PiercingBlow' },
+  ];
+  try {
+    const res = await fetch(
+      `https://discord.com/api/v10/applications/${appId}/commands`, {
+        method: 'PUT',
+        headers: {
+          Authorization: `Bot ${token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(commands),
+        signal: AbortSignal.timeout(10000),
+      });
+    return { ok: res.ok, status: res.status };
+  } catch (error) {
+    return { ok: false, error: String(error && error.message || error) };
+  }
+}
+
+async function ensureDiscordCommands(env, bot) {
+  if (await pbStore(env).get('discord_cmds_synced')) return;
+  const result = await registerDiscordCommands(env, bot);
+  if (result.ok || result.skipped) {
+    await pbStore(env).put('discord_cmds_synced', '1',
+      { expirationTtl: 43200 });
+  }
+}
+
 /// ── Antrean PER SERVER ───────────────────────────────────────────────
 /// Tiap server Discord punya antrean sendiri. User ke-2, ke-3, … langsung
 /// diberi pesan "menunggu antrian #N", dan diproses bergiliran setelah
@@ -10323,6 +10367,20 @@ async function botProcessDiscordJob(env, bot, request, token, job) {
 async function pollDiscordMentions(env) {
   const bot = effectiveDiscordBot(await getConfig(env), env);
   const token = String(bot.botToken || '').trim();
+  // Jalur instan: /pbai lewat interaction webhook (tanpa menunggu cron).
+  await ensureDiscordCommands(env, bot);
+  // Pastikan Durable Object Gateway hidup. Satu DO aktif ≈ 10.800 GB-s/hari,
+  // masih di dalam kuota gratis Workers (13.000 GB-s/hari).
+  if (env.DISCORD_GATEWAY) {
+    try {
+      const stub = env.DISCORD_GATEWAY.get(
+        env.DISCORD_GATEWAY.idFromName('discord-main'));
+      await stub.fetch(new Request('https://gateway/start'));
+    } catch (error) {
+      console.log('[gateway] start failed',
+        String(error && error.message || error).slice(0, 200));
+    }
+  }
   if (!bot.enabled || !token || bot.chat === false) return;
   const me = await discordRest('/users/@me', token);
   const botId = me && String(me.id || '');
@@ -10352,6 +10410,9 @@ async function pollDiscordMentions(env) {
       if (channels.length >= 50) break;
     }
   }
+  // Kalau Gateway real-time aktif, jangan proses mention lewat polling —
+  // nanti dibalas dua kali. Tetap lanjut kalau koneksi gateway putus.
+  if (await pbStore(env).get('discord_gateway_active')) return;
   const last = await getJson(pbStore(env), 'bot_last_messages', {});
   const updated = { ...last };
   const fakeRequest = new Request('https://piercingblow.ai.id/');
@@ -10557,6 +10618,192 @@ export default {
     ctx.waitUntil(purgeOldProofs(env, 3));
   },
 };
+
+// ── Discord Gateway real-time (Durable Object, kuota Workers Free) ─────
+// Mendengar MESSAGE_CREATE langsung dari Discord — tidak menunggu Cron 1
+// menit. Satu DO aktif 24 jam ≈ 10.800 GB-s < 13.000 GB-s/hari gratis.
+export class DiscordGateway {
+  constructor(state, env) {
+    this.state = state;
+    this.env = env;
+    this.ws = null;
+    this.heartbeat = null;
+    this.sequence = null;
+    this.sessionId = '';
+    this.botId = '';
+    this.ready = false;
+    this.retry = null;
+  }
+
+  async fetch(request) {
+    if (!this.ws || this.ws.readyState > 1) await this.connect();
+    return jsonResponse(request, 200, { ok: true, ready: this.ready });
+  }
+
+  async connect() {
+    if (this.ws && this.ws.readyState <= 1) return;
+    const bot = effectiveDiscordBot(await getConfig(this.env), this.env);
+    const token = String(bot.botToken || '').trim();
+    if (!bot.enabled || !token) return;
+    try {
+      const saved = await this.state.storage.get({
+        sessionId: '', sequence: null,
+      });
+      this.sessionId = String(saved.sessionId || '');
+      this.sequence = saved.sequence == null ? null : Number(saved.sequence);
+    } catch (_) {}
+    const ws = new WebSocket('wss://gateway.discord.gg/?v=10&encoding=json');
+    this.ws = ws;
+    ws.addEventListener('message', (event) => this.onMessage(event, bot, token));
+    ws.addEventListener('close', () => this.onClose());
+    ws.addEventListener('error', () => {
+      try { ws.close(); } catch (_) {}
+    });
+  }
+
+  onClose() {
+    this.ready = false;
+    if (this.heartbeat) {
+      clearInterval(this.heartbeat);
+      this.heartbeat = null;
+    }
+    pbStore(this.env).delete('discord_gateway_active').catch(() => {});
+    if (this.retry) clearTimeout(this.retry);
+    // Cron kembali mengambil alih kalau gateway mati > 3 menit.
+    this.retry = setTimeout(() => this.connect().catch(() => {}), 5000);
+  }
+
+  send(payload) {
+    if (!this.ws || this.ws.readyState !== 1) return;
+    try { this.ws.send(JSON.stringify(payload)); } catch (_) {}
+  }
+
+  onMessage(event, bot, token) {
+    let data;
+    try { data = JSON.parse(event.data); } catch { return; }
+    if (data.s != null) this.sequence = Number(data.s);
+    const op = Number(data.op);
+    if (op === 10) {
+      const interval = Math.max(1000,
+        (Number(data.d && data.d.heartbeat_interval) || 41250) - 1000);
+      if (this.heartbeat) clearInterval(this.heartbeat);
+      this.heartbeat = setInterval(() => {
+        this.send({ op: 1, d: this.sequence });
+        // Jaga flag tetap hidup supaya cron tidak mengambil alih (duplicate).
+        this.markActive();
+      }, interval);
+      if (this.sessionId && this.sequence != null) {
+        this.send({ op: 6, d: {
+          token, session_id: this.sessionId, seq: this.sequence,
+        } });
+      } else {
+        // GUILDS | GUILD_MESSAGES | MESSAGE_CONTENT
+        this.send({ op: 2, d: {
+          token,
+          intents: 33281,
+          properties: {
+            os: 'linux', browser: 'piercingblow', device: 'piercingblow',
+          },
+        } });
+      }
+      return;
+    }
+    if (op === 11) return;
+    if (op === 7 || op === 9) {
+      if (op === 9) { this.sessionId = ''; this.sequence = null; }
+      try { if (this.ws) this.ws.close(); } catch (_) {}
+      return;
+    }
+    if (op !== 0) return;
+    if (data.t === 'READY') {
+      this.botId = String((data.d && data.d.user && data.d.user.id) || '');
+      this.sessionId = String((data.d && data.d.session_id) || '');
+      this.ready = true;
+      this.state.storage.put({
+        sessionId: this.sessionId, sequence: this.sequence,
+      }).catch(() => {});
+      this.markActive();
+      return;
+    }
+    if (data.t === 'RESUMED') {
+      this.ready = true;
+      this.markActive();
+      return;
+    }
+    if (data.t === 'MESSAGE_CREATE') {
+      this.markActive();
+      this.handleMessage(data.d || {}, bot, token).catch((error) =>
+        console.log('[gateway] message error',
+          String(error && error.message || error).slice(0, 300)));
+    }
+  }
+
+  markActive() {
+    pbStore(this.env).put('discord_gateway_active', String(Date.now()),
+      { expirationTtl: 180 }).catch(() => {});
+  }
+
+  async handleMessage(msg, bot, token) {
+    const botId = this.botId;
+    const author = msg.author || {};
+    if (author.bot || String(author.id || '') === botId) return;
+    const mentioned = (Array.isArray(msg.mentions) ? msg.mentions : [])
+      .some((m) => String((m && m.id) || '') === botId);
+    const replyToBot = String(
+      (msg.referenced_message && msg.referenced_message.author &&
+        msg.referenced_message.author.id) || '') === botId;
+    if (!mentioned && !replyToBot) return;
+    let content = String(msg.content || '')
+      .replace(new RegExp(`<@!?${botId}>`, 'g'), '')
+      .replace(/<#[0-9]+>/g, '').trim();
+    if (!content && replyToBot) {
+      content = String(
+        (msg.referenced_message && msg.referenced_message.content) || '')
+        .replace(new RegExp(`<@!?${botId}>`, 'g'), '').trim();
+    }
+    const attachments = [
+      ...(Array.isArray(msg.attachments) ? msg.attachments : []),
+      ...(replyToBot && Array.isArray(msg.referenced_message.attachments)
+        ? msg.referenced_message.attachments : []),
+    ];
+    const images = (await Promise.all(attachments.slice(0, 2)
+      .map((a) => discordImageDataUrl(a, token)))).filter(Boolean);
+    if (!content && images.length) content = 'Jelaskan isi gambar ini.';
+    if (!content && !images.length) return;
+    const channelId = String(msg.channel_id || '');
+    const guildId = String(msg.guild_id || '') || '__dm__';
+    const messageId = String(msg.id || '');
+    if (/^\/?limit\b/i.test(content)) {
+      await discordLimitReply(this.env, bot, token, channelId, guildId, messageId);
+      return;
+    }
+    const job = {
+      id: messageId,
+      channelId,
+      messageId,
+      guildId,
+      discordId: String(author.id || ''),
+      content,
+      images,
+      estimate: Math.max(3, Math.min(25,
+        Math.ceil(content.length / 50) + 4 + (images.length ? 4 : 0))),
+      createdAt: Date.now(),
+    };
+    const position = await botQueueEnqueue(this.env, guildId, job);
+    // Tandai sudah diproses supaya cron (fallback) tidak mengulang pesan ini.
+    const last = await getJson(pbStore(this.env), 'bot_last_messages', {});
+    last[channelId] = messageId;
+    await pbStore(this.env).put('bot_last_messages', JSON.stringify(last));
+    if (position > 1) {
+      await discordPostMessage(channelId, token,
+        `⏳ Menunggu antrian #${position} di server ini.`, '', messageId);
+      return;
+    }
+    await botProcessGuildQueue(
+      this.env, bot, new Request('https://piercingblow.ai.id/'),
+      token, guildId);
+  }
+}
 
 // Dipakai test untuk memetakan id asli → alias publik.
 export { publicModelAlias };

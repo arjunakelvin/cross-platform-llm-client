@@ -592,6 +592,38 @@ test('cron mengirim attachment gambar ke model', async () => {
   }
 });
 
+test('cron mendaftarkan slash command /pbai untuk balasan instan', async () => {
+  const { store, env } = makeEnv();
+  store.set('config', JSON.stringify({
+    discordBot: {
+      enabled: true, chat: true, botToken: 'bot-secret',
+      applicationId: 'app1',
+    },
+  }));
+  let commandBody = null;
+  const original = globalThis.fetch;
+  globalThis.fetch = async (url, init = {}) => {
+    const u = String(url);
+    if (u.includes('/applications/app1/commands') && init.method === 'PUT') {
+      commandBody = JSON.parse(init.body);
+      return new Response('[]', { status: 200 });
+    }
+    if (u.endsWith('/users/@me')) return jsonResponseLike({ id: 'bot1' });
+    if (u.includes('/users/@me/guilds')) return jsonResponseLike([]);
+    return new Response('{}', { status: 200 });
+  };
+  try {
+    const pending = [];
+    await worker.scheduled({}, env, { waitUntil(p) { pending.push(p); } });
+    await Promise.all(pending);
+    assert.ok(commandBody, 'command terdaftar otomatis');
+    assert.equal(commandBody[0].name, 'pbai');
+    assert.equal(commandBody[0].options[0].name, 'prompt');
+  } finally {
+    globalThis.fetch = original;
+  }
+});
+
 test('cron mendaftarkan server tempat bot dipasang walau belum ditag', async () => {
   const { store, env } = makeEnv();
   store.set('config', JSON.stringify({
