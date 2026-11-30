@@ -10769,7 +10769,13 @@ export class DiscordGateway {
     }
     if (data.t === 'MESSAGE_CREATE') {
       this.markActive();
-      this.handleMessage(data.d || {}, bot, token).catch((error) =>
+      // Config bot (persona, empati, identitas, model) bisa diubah admin
+      // kapan saja — baca ulang tiap pesan, jangan pakai config saat connect.
+      (async () => {
+        const fresh = effectiveDiscordBot(await getConfig(this.env), this.env);
+        const freshToken = String(fresh.botToken || '').trim() || token;
+        await this.handleMessage(data.d || {}, fresh, freshToken);
+      })().catch((error) =>
         console.log('[gateway] message error',
           String(error && error.message || error).slice(0, 300)));
     }
