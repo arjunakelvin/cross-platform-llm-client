@@ -763,12 +763,13 @@ function d1Executor(db) {
   return {
     async execute(sql, args = []) {
       const stmt = db.prepare(sql);
-      if (args.length) stmt.bind(...args);
+      // D1 bind() bersifat immutable — harus pakai statement yang dikembalikan.
+      const bound = args.length ? stmt.bind(...args) : stmt;
       if (/^\s*SELECT/i.test(sql)) {
-        const r = await stmt.all();
+        const r = await bound.all();
         return { rows: (r.results || []).map((row) => Object.values(row)) };
       }
-      const r = await stmt.run();
+      const r = await bound.run();
       return { rows: [], changes: Number(r.changes) || 0 };
     },
   };
