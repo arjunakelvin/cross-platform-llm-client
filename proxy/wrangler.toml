@@ -46,9 +46,13 @@ routes = [
   { pattern = "piercingblow.ai.id/api/", zone_name = "piercingblow.ai.id" }
 ]
 
-# State aplikasi (akun, sesi, telemetry, req server, dll) disimpan di D1.
-# D1 gratis: 100.000 row write/hari & 5 juta row read/hari — jauh lebih lega
-# daripada KV (1.000 write/hari). PB_KV tetap ada sebagai fallback & migrasi.
+# State aplikasi (akun, sesi, telemetry, req server, dll) disimpan di Turso.
+# Kredensial WAJIB lewat wrangler secret, JANGAN ditaruh di file ini/source:
+#   wrangler secret put TURSO_URL
+#   wrangler secret put TURSO_AUTH_TOKEN
+# Worker memakai HTTP pipeline Turso (/v2/pipeline). Tanpa secret ini, adapter
+# jatuh ke D1 lalu PB_KV (kompatibel untuk test & rollback).
+# D1/KV tetap dipertahankan sebagai fallback & sumber migrasi sekali jalan.
 [[d1_databases]]
 binding = "PB_D1"
 database_name = "pb-store"

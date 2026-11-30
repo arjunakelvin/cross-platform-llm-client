@@ -683,75 +683,146 @@ function textResponse(request, status, message) {
   });
 }
 
-// ── Penyimpanan state: D1 (utama) dengan fallback KV ──────────────────
-// D1 gratis punya kuota ~100.000 row write/hari vs KV 1.000 write/hari, dan
-// konsisten (tidak eventual) — penting untuk saldo & req per server.
-// Semua pemanggil memakai `pbStore(env)` yang API-nya identik dengan KV.
+// ── Penyimpanan state: Turso (utama) → D1 → KV ─────────────────────────
+// Turso (libSQL) dipakai lewat HTTP pipeline — tanpa dependency npm — supaya
+// sesi chat & proses model tidak dibatasi kuota write KV Cloudflare.
+// Semua pemanggil tetap memakai `pbStore(env)` yang API-nya identik dengan KV.
 const storeCache = new WeakMap();
-function pbStore(env) {
-  if (storeCache.has(env)) return storeCache.get(env);
-  const db = env.PB_D1;
-  if (!db) {
-    // Belum ada binding D1 (test / deploy lama) → pakai KV seperti biasa.
-    storeCache.set(env, env.PB_KV);
-    return env.PB_KV;
+
+function keyDefaultTtl(key) {
+  return /^session:/.test(key) ? 2592000
+    : /^desktop_login:/.test(key) ? 300
+    : /^rpm:/.test(key) ? 60
+    : /^bot_|^models_cache:|^config_models_cache/.test(key) ? 3600
+    : 0;
+}
+
+function sqlArg(value) {
+  if (value === null || value === undefined) return { type: 'null' };
+  if (typeof value === 'number') {
+    return Number.isInteger(value)
+      ? { type: 'integer', value: String(value) }
+      : { type: 'float', value: String(value) };
   }
+  if (typeof value === 'boolean') {
+    return { type: 'integer', value: value ? '1' : '0' };
+  }
+  return { type: 'text', value: String(value) };
+}
+
+function parseSqlValue(v) {
+  if (!v || v.type === 'null') return null;
+  if (v.type === 'integer' || v.type === 'float') return Number(v.value);
+  return v.value == null ? null : String(v.value);
+}
+
+/// Executor Turso lewat /v2/pipeline (kompatibel dengan Workers fetch).
+function tursoExecutor(env) {
+  const rawUrl = String(env.TURSO_URL || '').trim();
+  const token = String(env.TURSO_AUTH_TOKEN || '').trim();
+  if (!rawUrl || !token) return null;
+  const endpoint = (rawUrl.startsWith('libsql://')
+    ? 'https://' + rawUrl.slice('libsql://'.length)
+    : rawUrl).replace(/\/$/, '') + '/v2/pipeline';
+  return {
+    async execute(sql, args = []) {
+      const res = await fetch(endpoint, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          requests: [
+            { type: 'execute', stmt: { sql, args: args.map(sqlArg) } },
+            { type: 'close' },
+          ],
+        }),
+        signal: AbortSignal.timeout(10000),
+      });
+      const raw = await res.text();
+      if (!res.ok) throw new Error(`Turso ${res.status}: ${raw.slice(0, 200)}`);
+      const data = JSON.parse(raw);
+      const first = data.results && data.results[0];
+      if (first && first.type === 'error') {
+        throw new Error(
+          String((first.error && first.error.message) || first.error ||
+            'Turso query error').slice(0, 300));
+      }
+      const result = first && first.response && first.response.result;
+      return {
+        rows: result ? (result.rows || []).map((row) =>
+          (row || []).map(parseSqlValue)) : [],
+        changes: result ? Number(result.affected_row_count) || 0 : 0,
+      };
+    },
+  };
+}
+
+function d1Executor(db) {
+  return {
+    async execute(sql, args = []) {
+      const stmt = db.prepare(sql);
+      if (args.length) stmt.bind(...args);
+      if (/^\s*SELECT/i.test(sql)) {
+        const r = await stmt.all();
+        return { rows: (r.results || []).map((row) => Object.values(row)) };
+      }
+      const r = await stmt.run();
+      return { rows: [], changes: Number(r.changes) || 0 };
+    },
+  };
+}
+
+/// Store KV-like di atas executor SQL, dengan fallback baca sekali + tulis.
+function makeSqlStore(exec, fallback) {
   const store = {
     async get(key) {
       const k = String(key);
-      const row = await db.prepare(
-        'SELECT value, expiresAt FROM kv_store WHERE key = ?')
-        .bind(k).first();
+      const result = await exec.execute(
+        'SELECT value, expiresAt FROM kv_store WHERE key = ?', [k]);
+      const row = result.rows[0];
       if (!row) {
-        // Auto-migrasi: key lama belum ada di D1 → ambil dari KV sekali,
-        // lalu tulis ke D1 supaya request berikutnya langsung dari sana.
-        const raw = await env.PB_KV.get(k);
+        // Auto-migrasi: ambil dari penyimpanan lama sekali, lalu simpan di sini.
+        const raw = await fallback.get(k);
         if (raw != null) {
-          // KV tidak memberi tahu sisa TTL saat migrasi, pakai TTL default
-          // per pola key supaya sesi/cache lama tidak awet selamanya.
-          const ttl = /^session:/.test(k) ? 2592000
-            : /^desktop_login:/.test(k) ? 300
-            : /^rpm:/.test(k) ? 60
-            : /^bot_|^models_cache:|^config_models_cache/.test(k) ? 3600
-            : 0;
+          const ttl = keyDefaultTtl(k);
           await store.put(k, raw, ttl ? { expirationTtl: ttl } : undefined)
             .catch(() => {});
         }
         return raw == null ? null : String(raw);
       }
-      if (row.expiresAt && Number(row.expiresAt) <= Date.now()) {
-        await db.prepare('DELETE FROM kv_store WHERE key = ?')
-          .bind(k).run().catch(() => {});
+      if (row[1] && Number(row[1]) <= Date.now()) {
+        await exec.execute('DELETE FROM kv_store WHERE key = ?', [k])
+          .catch(() => {});
         return null;
       }
-      return row.value == null ? null : String(row.value);
+      return row[0] == null ? null : String(row[0]);
     },
     async put(key, value, options) {
       const ttl = Number(options && options.expirationTtl) || 0;
       const expiresAt = ttl > 0 ? Date.now() + ttl * 1000 : null;
-      await db.prepare(
+      await exec.execute(
         'INSERT INTO kv_store (key, value, expiresAt) VALUES (?, ?, ?) ' +
         'ON CONFLICT(key) DO UPDATE SET value = excluded.value, ' +
-        'expiresAt = excluded.expiresAt')
-        .bind(String(key), String(value), expiresAt).run();
+        'expiresAt = excluded.expiresAt',
+        [String(key), String(value), expiresAt]);
     },
     async delete(key) {
-      await db.prepare('DELETE FROM kv_store WHERE key = ?')
-        .bind(String(key)).run();
-      await env.PB_KV.delete(String(key)).catch(() => {});
+      await exec.execute('DELETE FROM kv_store WHERE key = ?', [String(key)]);
+      await fallback.delete(String(key)).catch(() => {});
     },
     async list(opts = {}) {
       const prefix = String(opts.prefix || '');
       const limit = Math.min(10000, Math.max(1, Number(opts.limit) || 10000));
-      const rows = await db.prepare(
+      const result = await exec.execute(
         'SELECT key FROM kv_store WHERE key LIKE ? ' +
-        'AND (expiresAt IS NULL OR expiresAt > ?) ORDER BY key LIMIT ?')
-        .bind(prefix + '%', Date.now(), limit).all();
-      // Gabungkan key KV yang belum termigrasi (auto-migrasi saat dibaca).
-      const kvListing = await env.PB_KV.list(opts).catch(() => ({ keys: [] }));
+        'AND (expiresAt IS NULL OR expiresAt > ?) ORDER BY key LIMIT ?',
+        [prefix + '%', Date.now(), limit]);
+      const oldListing = await fallback.list(opts).catch(() => ({ keys: [] }));
       const names = [...new Set([
-        ...(rows.results || []).map((r) => r.key),
-        ...(kvListing.keys || []).map((r) => r.name),
+        ...(result.rows || []).map((r) => String(r[0])),
+        ...(oldListing.keys || []).map((r) => r.name),
       ])].sort().slice(0, limit);
       return {
         keys: names.map((name) => ({ name })),
@@ -760,6 +831,16 @@ function pbStore(env) {
       };
     },
   };
+  return store;
+}
+
+function pbStore(env) {
+  if (storeCache.has(env)) return storeCache.get(env);
+  const d1Store = env.PB_D1
+    ? makeSqlStore(d1Executor(env.PB_D1), env.PB_KV)
+    : env.PB_KV;
+  const turso = tursoExecutor(env);
+  const store = turso ? makeSqlStore(turso, d1Store) : d1Store;
   storeCache.set(env, store);
   return store;
 }

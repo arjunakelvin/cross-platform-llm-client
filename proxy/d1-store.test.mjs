@@ -28,7 +28,9 @@ function makeD1() {
           .filter(([k, r]) => k.startsWith(prefix) &&
             (r.expiresAt == null || r.expiresAt > now))
           .sort((a, b) => a[0].localeCompare(b[0]))
-          .map(([k]) => ({ key: k }));
+          .map(([k, r]) => /SELECT\s+value/i.test(sql)
+            ? { value: r.value, expiresAt: r.expiresAt }
+            : { key: k });
         return { results };
       },
       async run() {
