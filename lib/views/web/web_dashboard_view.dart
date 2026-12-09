@@ -225,17 +225,13 @@ class _WebDashboardViewState extends State<WebDashboardView> {
                       Divider(height: 1, color: t.border),
                       const SizedBox(height: 10),
                       _StatusRow(
-                        label: 'Request quota',
-                        value: '${compactNumber(ds?.serverGuestTokenBalance.value ?? 0)} guest',
+                        label: isGuest ? 'Guest tokens' : 'Token used',
+                        value: isGuest
+                            ? '${compactNumber(ds?.serverGuestTokenBalance.value ?? 0)} guest'
+                            : '${compactNumber(settings.tokenUsed.value)} / ${compactNumber(settings.maxTokenBalance)}',
                         color: t.text,
                       ),
                       const SizedBox(height: 14),
-                      Text(
-                        settings.gatewayBaseUrl,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: t.mono.copyWith(fontSize: 11.5, color: t.textFaint),
-                      ),
                     ],
                   ),
                 ),
