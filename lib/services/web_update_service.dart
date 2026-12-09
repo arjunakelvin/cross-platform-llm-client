@@ -11,13 +11,16 @@ import 'web_update_stub.dart'
 ///
 /// Browser menahan bundle Flutter di cache, jadi setelah deploy baru user
 /// bisa masih menjalankan bundle lama (dan mengalami error yang sebenarnya
-/// sudah diperbaiki). Service ini membandingkan ukuran bundle yang sedang
-/// dijalankan dengan bundle yang ada di server; kalau berbeda, halaman
-/// dimuat ulang otomatis.
+/// sudah diperbaiki) — ini pernah membuat layar hanya menampilkan
+/// "widget gagal ditampilkan" walau server sudah menyajikan build baru.
 ///
-/// Biayanya kecil: satu request HEAD per menit.
+/// Deteksi versi memakai header `ETag`: Vercel mengirim bundle dengan
+/// `transfer-encoding: chunked` sehingga `content-length` tidak ada, dan
+/// pengecekan lama yang berbasis ukuran diam-diam tidak pernah berjalan.
+/// `ETag` berubah setiap build dan jauh lebih murah daripada mengunduh ulang
+/// seluruh bundle.
 class WebUpdateService extends GetxService {
-  static const String _lengthKey = 'pb_bundle_length';
+  static const String _versionKey = 'pb_bundle_etag';
   static const Duration _interval = Duration(minutes: 1);
 
   Timer? _timer;
@@ -25,29 +28,36 @@ class WebUpdateService extends GetxService {
   /// Dipanggil sekali saat aplikasi start.
   Future<void> start() async {
     if (!kIsWeb) return;
-    await checkNow();
+    // Cek pertama ditunda; jangan reload di tengah pengguna mulai mengetik.
     _timer = Timer.periodic(_interval, (_) => checkNow());
   }
 
   Future<void> checkNow() async {
     try {
       final stamp = DateTime.now().millisecondsSinceEpoch;
-      final res = await http
-          .head(
-            Uri.base.resolve('main.dart.js?ts=$stamp'),
-            headers: {'Cache-Control': 'no-cache'},
-          )
-          .timeout(const Duration(seconds: 15));
-      final length = res.headers['content-length'];
-      if (length == null || length.isEmpty) return;
+      final res = await http.head(
+        Uri.base.resolve('main.dart.js?ts=$stamp'),
+        headers: {'Cache-Control': 'no-cache'},
+      ).timeout(const Duration(seconds: 15));
+      if (res.statusCode != 200) return;
 
-      final stored = readLocalValue(_lengthKey);
+      var version = res.headers['etag'] ?? '';
+      if (version.isEmpty) {
+        // Fallback: sebagian host tidak mengirim ETag. Pakai
+        // last-modified + panjang kalau tersedia.
+        version = '${res.headers['last-modified'] ?? ''}'
+            '|${res.headers['content-length'] ?? ''}';
+      }
+      version = version.trim();
+      if (version.isEmpty || version == '|') return;
+
+      final stored = readLocalValue(_versionKey);
       if (stored.isEmpty) {
-        writeLocalValue(_lengthKey, length);
+        writeLocalValue(_versionKey, version);
         return;
       }
-      if (stored != length) {
-        writeLocalValue(_lengthKey, length);
+      if (stored != version) {
+        writeLocalValue(_versionKey, version);
         reloadApp();
       }
     } catch (_) {

@@ -13,4 +13,10 @@ void writeLocalValue(String key, String value) {
 }
 
 /// Muat ulang halaman supaya bundle terbaru langsung dipakai.
-void reloadApp() => html.window.location.reload();
+///
+/// Query unik dipasang supaya browser tidak memakai `index.html`/bundle dari
+/// cache HTTP (Vercel dulu meng-cache `main.dart.js` 4 jam).
+void reloadApp() {
+  final stamp = DateTime.now().millisecondsSinceEpoch;
+  html.window.location.replace('${html.window.location.pathname}?v=$stamp');
+}
