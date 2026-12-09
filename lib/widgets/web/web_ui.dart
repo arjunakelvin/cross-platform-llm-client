@@ -66,6 +66,34 @@ class WebPage extends StatelessWidget {
   }
 }
 
+/// Small product mark used in page headers so branding is visible to every
+/// user (including guests) on every web page.
+class WebBrandMark extends StatelessWidget {
+  const WebBrandMark({super.key, this.size = 28});
+
+  final double size;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = WebTokens.of(context);
+    return Container(
+      width: size,
+      height: size,
+      alignment: Alignment.center,
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          colors: [t.accent, t.violet],
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+        ),
+        borderRadius: BorderRadius.circular(size * 0.3),
+      ),
+      child: Icon(Icons.bolt_rounded,
+          size: size * 0.58, color: const Color(0xFF04121A)),
+    );
+  }
+}
+
 class WebPageHeader extends StatelessWidget {
   const WebPageHeader({
     super.key,
@@ -89,10 +117,16 @@ class WebPageHeader extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         if (eyebrow != null && eyebrow!.isNotEmpty) ...[
-          Text(
-            eyebrow!.toUpperCase(),
-            style: t.tiny.copyWith(
-                color: t.accentText, fontWeight: FontWeight.w700, letterSpacing: 1.1),
+          Row(
+            children: [
+              WebBrandMark(size: 18),
+              const SizedBox(width: 7),
+              Text(
+                eyebrow!.toUpperCase(),
+                style: t.tiny.copyWith(
+                    color: t.accentText, fontWeight: FontWeight.w700, letterSpacing: 1.1),
+              ),
+            ],
           ),
           const SizedBox(height: 6),
         ],

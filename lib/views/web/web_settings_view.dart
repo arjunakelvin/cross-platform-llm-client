@@ -2,10 +2,12 @@ import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:google_fonts/google_fonts.dart';
 
-import '../../controllers/home_controller.dart';
 import '../../controllers/settings_controller.dart';
+import '../../core/routes.dart';
 import '../../core/web_style.dart';
 import '../../services/discord_service.dart';
+import '../../views/web/web_nav_intent.dart';
+import '../../views/web/web_stats_widgets.dart' show compactNumber;
 import '../../widgets/web/web_ui.dart';
 
 // Tab **Settings** — General, Appearance, Account, Security, Billing.
@@ -108,7 +110,7 @@ class _WebSettingsViewState extends State<WebSettingsView> {
                       label: 'Open API',
                       icon: Icons.vpn_key_outlined,
                       kind: WebButtonKind.secondary,
-                      onPressed: () => Get.find<HomeController>().changeTab(3),
+                      onPressed: () => WebNavIntent.go(3),
                     ),
                   ),
                 ],
@@ -134,8 +136,58 @@ class _WebSettingsViewState extends State<WebSettingsView> {
                       label: 'Open Pricing',
                       icon: Icons.sell_rounded,
                       kind: WebButtonKind.secondary,
-                      onPressed: () => Get.find<HomeController>().changeTab(HomeController.plansTab),
+                      onPressed: () => WebNavIntent.go(5),
                     ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: WebSpace.section),
+          WebSection(
+            title: 'About',
+            subtitle: 'Product information and built-in pages.',
+            child: WebCard(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  WebKeyValue(
+                    label: 'Application',
+                    value: 'PiercingBlow AI Platform',
+                  ),
+                  WebKeyValue(
+                    label: 'Version',
+                    value: s.appVersion.value.isEmpty
+                        ? '—'
+                        : 'v${s.appVersion.value}',
+                  ),
+                  const SizedBox(height: WebSpace.md),
+                  Wrap(
+                    spacing: WebSpace.sm,
+                    runSpacing: WebSpace.sm,
+                    children: [
+                      WebButton(
+                        label: 'Portfolio',
+                        icon: Icons.person_outline_rounded,
+                        kind: WebButtonKind.secondary,
+                        compact: true,
+                        onPressed: () => Get.toNamed(AppRoutes.portfolio),
+                      ),
+                      WebButton(
+                        label: 'Logs',
+                        icon: Icons.article_outlined,
+                        kind: WebButtonKind.secondary,
+                        compact: true,
+                        onPressed: () => Get.toNamed(AppRoutes.log),
+                      ),
+                      WebButton(
+                        label: 'Cluster',
+                        icon: Icons.hub_outlined,
+                        kind: WebButtonKind.secondary,
+                        compact: true,
+                        onPressed: () => Get.toNamed(AppRoutes.cluster),
+                      ),
+                    ],
                   ),
                 ],
               ),
@@ -328,7 +380,10 @@ class WebAccountCard extends StatelessWidget {
         children: [
           _AccountRow(label: 'Username', value: user?.username ?? '—'),
           _AccountRow(label: 'Tier', value: tier.toUpperCase()),
-          _AccountRow(label: 'Token used', value: '$usedTokens / $maxTokens'),
+          _AccountRow(
+            label: 'Token used',
+            value: '${compactNumber(usedTokens)} / ${compactNumber(maxTokens)}',
+          ),
           _AccountRow(label: 'AI credit', value: '\$${credit.toStringAsFixed(2)}'),
           if (account?.status != null)
             _AccountRow(label: 'Status', value: account!.status),

@@ -1,16 +1,18 @@
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
-import '../../controllers/home_controller.dart';
 import '../../controllers/settings_controller.dart';
 import '../../core/web_style.dart';
+import '../../models/usage_stats.dart';
 import '../../services/dashboard_config_service.dart';
 import '../../services/discord_service.dart';
+import '../../views/web/web_nav_intent.dart';
 import '../../views/web/web_stats_widgets.dart';
 import '../../widgets/web/web_ui.dart';
 
 /// Web dashboard: account summary, quota, credit, usage overview, service
-/// status and recent activity. All numbers come from real services.
+/// status and recent activity. Guests get a usable dashboard with a sign-in
+/// CTA and working shortcuts — nothing is dead/unclickable.
 class WebDashboardView extends StatefulWidget {
   const WebDashboardView({super.key});
 
@@ -28,7 +30,9 @@ class _WebDashboardViewState extends State<WebDashboardView> {
         Get.find<DashboardConfigService>().ensureLoaded();
       }
       if (Get.isRegistered<SettingsController>()) {
-        Get.find<SettingsController>().loadUsageStats();
+        final s = Get.find<SettingsController>();
+        s.ensureApiKeyStatusLoaded();
+        s.loadUsageStats();
       }
     });
   }
@@ -36,55 +40,46 @@ class _WebDashboardViewState extends State<WebDashboardView> {
   @override
   Widget build(BuildContext context) {
     final settings = Get.find<SettingsController>();
-    final ds = Get.isRegistered<DiscordService>()
-        ? Get.find<DiscordService>()
-        : null;
+    final ds = Get.isRegistered<DiscordService>() ? Get.find<DiscordService>() : null;
     final config = Get.isRegistered<DashboardConfigService>()
         ? Get.find<DashboardConfigService>()
         : null;
     final usage = settings.usageStats.value;
+    final t = WebTokens.of(context);
 
     return WebPage(
       eyebrow: 'Overview',
       title: 'Dashboard',
-      subtitle:
-          'Your account, quota, credit and platform activity at a glance.',
+      subtitle: 'Your account, quota, credit and platform activity at a glance.',
       actions: [
         WebButton(
           label: 'New chat',
           icon: Icons.add_comment_outlined,
-          onPressed: () =>
-              Get.find<HomeController>().changeTab(HomeController.chatTab),
+          onPressed: () => WebNavIntent.go(1),
         ),
       ],
       child: Obx(() {
         final user = ds?.sessionUser.value;
         final account = ds?.sessionAccount.value;
+        final isGuest = user == null;
         final tier = (ds?.sessionTier.value.isNotEmpty == true
                 ? ds!.sessionTier.value
                 : (account?.tier ?? 'free'))
             .toLowerCase();
-        final planName = tier == 'vip'
-            ? 'VIP'
-            : (tier == 'pro' ? 'PRO' : 'FREE');
+        final planName = isGuest ? 'GUEST' : (tier == 'vip' ? 'VIP' : tier == 'pro' ? 'PRO' : 'FREE');
         final maxTokens = settings.maxTokenBalance;
         final usedTokens = settings.tokenUsed.value;
-        final quotaLeft =
-            (maxTokens - usedTokens).clamp(0, maxTokens).toInt();
-        final creditTotal =
-            settings.creditBalance.value + settings.creditUsed.value;
+        final quotaLeft = (maxTokens - usedTokens).clamp(0, maxTokens).toInt();
+        final creditTotal = settings.creditBalance.value + settings.creditUsed.value;
         final models = config?.models ?? const <AdminModelInfo>[];
-        final online = models
-            .where((m) => m.healthStatus.toLowerCase() == 'online')
-            .length;
+        final online = models.where((m) => m.healthStatus.toLowerCase() == 'online').length;
         final expiry = account?.plan?.expiresAt ?? 0;
 
-        final t = WebTokens.of(context);
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            if (user == null) ...[
-              _SignInBanner(onPressed: () => ds?.beginLogin()),
+            if (isGuest) ...[
+              _GuestBanner(onSignIn: () => ds?.beginLogin()),
               const SizedBox(height: WebSpace.xxl),
             ],
             _StatCards(
@@ -92,51 +87,51 @@ class _WebDashboardViewState extends State<WebDashboardView> {
                 WebStatCard(
                   label: 'Current plan',
                   value: planName,
-                  hint: expiry > 0
-                      ? 'Active until ${_dateLabel(DateTime.fromMillisecondsSinceEpoch(expiry))}'
-                      : 'No active membership',
+                  hint: isGuest
+                      ? 'Guest access · sign in to unlock more'
+                      : (expiry > 0
+                          ? 'Active until ${_dateLabel(DateTime.fromMillisecondsSinceEpoch(expiry))}'
+                          : 'No active membership'),
                   icon: Icons.workspace_premium_outlined,
-                  color: tier == 'free' ? null : t.violet,
-                  trailing: tier == 'free'
-                      ? WebButton(
-                          label: 'Upgrade',
-                          compact: true,
-                          kind: WebButtonKind.secondary,
-                          onPressed: () =>
-                              Get.find<HomeController>().changeTab(
-                                  HomeController.plansTab),
-                        )
-                      : WebBadge(
-                          label: planName,
-                          color: t.violet,
-                          dense: true,
-                        ),
+                  color: isGuest ? t.textMuted : (tier == 'free' ? null : t.violet),
+                  onTap: () => WebNavIntent.go(5),
+                  trailing: tier == 'free' || isGuest
+                      ? WebBadge(label: 'Upgrade', color: t.amber, dense: true)
+                      : WebBadge(label: planName, color: t.violet, dense: true),
                 ),
                 WebStatCard(
                   label: 'Token quota',
-                  value: '$quotaLeft',
-                  hint: '$usedTokens of $maxTokens used',
+                  value: compactNumber(quotaLeft),
+                  hint: isGuest
+                      ? '${compactNumber(ds?.serverGuestTokenBalance.value ?? 0)} guest tokens available'
+                      : '${compactNumber(usedTokens)} of ${compactNumber(maxTokens)} used',
                   icon: Icons.data_usage_rounded,
                   progress: maxTokens == 0 ? null : quotaLeft / maxTokens,
                   color: quotaLeft == 0 ? t.red : null,
+                  onTap: () => WebNavIntent.go(1),
                 ),
                 WebStatCard(
                   label: 'AI credit',
                   value: '\$${settings.creditBalance.value.toStringAsFixed(2)}',
-                  hint: '\$${settings.creditUsed.value.toStringAsFixed(2)} used'
-                      '${creditTotal > 0 ? ' of \$${creditTotal.toStringAsFixed(2)}' : ''}',
+                  hint: isGuest
+                      ? 'Sign in to view your credit'
+                      : '\$${settings.creditUsed.value.toStringAsFixed(2)} used'
+                          '${creditTotal > 0 ? ' of \$${creditTotal.toStringAsFixed(2)}' : ''}',
                   icon: Icons.account_balance_wallet_outlined,
-                  color: t.green,
+                  color: isGuest ? t.textMuted : t.green,
+                  onTap: () => WebNavIntent.go(5),
                 ),
                 WebStatCard(
                   label: 'Requests',
                   value: compactNumber(usage?.totals.requests ?? 0),
-                  hint: usage == null
-                      ? 'Sign in to load usage'
-                      : '${compactNumber(usage.totals.tokens)} tokens · '
-                          '${usage.totals.errors} errors',
+                  hint: isGuest
+                      ? 'Sign in to load usage history'
+                      : (usage == null
+                          ? 'Loading…'
+                          : '${compactNumber(usage.totals.tokens)} tokens · ${usage.totals.errors} errors'),
                   icon: Icons.bolt_outlined,
-                  color: t.amber,
+                  color: isGuest ? t.textMuted : t.amber,
+                  onTap: () => WebNavIntent.go(4),
                 ),
               ],
             ),
@@ -149,17 +144,31 @@ class _WebDashboardViewState extends State<WebDashboardView> {
                   label: 'Details',
                   kind: WebButtonKind.ghost,
                   compact: true,
-                  onPressed: () =>
-                      Get.find<HomeController>().changeTab(
-                          HomeController.settingsTab),
+                  onPressed: () => WebNavIntent.go(4),
                 ),
                 child: WebCard(
-                  child: usage == null
-                      ? const SizedBox(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      if (isGuest)
+                        _GuestHint(
+                          'Sign in to see your requests, tokens and credit.',
+                          onSignIn: () => ds?.beginLogin(),
+                        )
+                      else if (usage == null)
+                        const SizedBox(
                           height: 150,
                           child: Center(child: Text('Loading usage…')),
                         )
-                      : UsageBars(days: usage.days),
+                      else ...[
+                        UsageBars(days: usage.days),
+                        const SizedBox(height: WebSpace.md),
+                        Divider(height: 1, color: t.border),
+                        const SizedBox(height: WebSpace.md),
+                        _OverviewTotals(totals: usage.totals),
+                      ],
+                    ],
+                  ),
                 ),
               ),
               right: WebSection(
@@ -169,11 +178,7 @@ class _WebDashboardViewState extends State<WebDashboardView> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      _StatusRow(
-                        label: 'Gateway',
-                        value: 'Operational',
-                        color: t.green,
-                      ),
+                      _StatusRow(label: 'Gateway', value: 'Operational', color: t.green),
                       const SizedBox(height: 10),
                       Divider(height: 1, color: t.border),
                       const SizedBox(height: 10),
@@ -182,16 +187,14 @@ class _WebDashboardViewState extends State<WebDashboardView> {
                         value: models.isEmpty ? '—' : '$online / ${models.length}',
                         color: models.isEmpty
                             ? t.textMuted
-                            : (online == models.length
-                                ? t.green
-                                : t.amber),
+                            : (online == models.length ? t.green : t.amber),
                       ),
                       const SizedBox(height: 10),
                       Divider(height: 1, color: t.border),
                       const SizedBox(height: 10),
                       _StatusRow(
                         label: 'Request quota',
-                        value: 'See Settings → Account',
+                        value: '${compactNumber(ds?.serverGuestTokenBalance.value ?? 0)} guest',
                         color: t.text,
                       ),
                       const SizedBox(height: 14),
@@ -199,8 +202,7 @@ class _WebDashboardViewState extends State<WebDashboardView> {
                         settings.gatewayBaseUrl,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: t.mono.copyWith(
-                            fontSize: 11.5, color: t.textFaint),
+                        style: t.mono.copyWith(fontSize: 11.5, color: t.textFaint),
                       ),
                     ],
                   ),
@@ -216,11 +218,11 @@ class _WebDashboardViewState extends State<WebDashboardView> {
                   label: 'Catalog',
                   kind: WebButtonKind.ghost,
                   compact: true,
-                  onPressed: () =>
-                      Get.find<HomeController>().changeTab(
-                          HomeController.modelsTab),
+                  onPressed: () => WebNavIntent.go(2),
                 ),
-                child: TopModels(models: usage?.models ?? const []),
+                child: isGuest
+                    ? _GuestHint('Browse the model catalog as a guest.', onOpenCatalog: () => WebNavIntent.go(2))
+                    : TopModels(models: usage?.models ?? const []),
               ),
               right: WebSection(
                 title: 'Recent activity',
@@ -229,25 +231,15 @@ class _WebDashboardViewState extends State<WebDashboardView> {
                   label: 'Usage log',
                   kind: WebButtonKind.ghost,
                   compact: true,
-                  onPressed: () =>
-                      Get.find<HomeController>().changeTab(
-                          HomeController.settingsTab),
+                  onPressed: () => WebNavIntent.go(4),
                 ),
-                child: RecentActivity(events: usage?.events ?? const []),
+                child: isGuest
+                    ? _GuestHint('Sign in to see recent requests.', onSignIn: () => ds?.beginLogin())
+                    : RecentActivity(events: usage?.events ?? const []),
               ),
             ),
             const SizedBox(height: WebSpace.section),
-            _QuickActions(
-              onChat: () =>
-                  Get.find<HomeController>().changeTab(HomeController.chatTab),
-              onModels: () =>
-                  Get.find<HomeController>().changeTab(HomeController.modelsTab),
-              onApi: () =>
-                  Get.find<HomeController>().changeTab(HomeController.chatTab),
-              onUpgrade: () =>
-                  Get.find<HomeController>().changeTab(
-                      HomeController.plansTab),
-            ),
+            _QuickActions(),
           ],
         );
       }),
@@ -255,100 +247,44 @@ class _WebDashboardViewState extends State<WebDashboardView> {
   }
 }
 
-class _StatCards extends StatelessWidget {
-  const _StatCards({required this.children});
+class _OverviewTotals extends StatelessWidget {
+  const _OverviewTotals({required this.totals});
 
-  final List<Widget> children;
-
-  @override
-  Widget build(BuildContext context) {
-    return LayoutBuilder(builder: (context, constraints) {
-      final w = constraints.maxWidth;
-      final cols = w >= 1120 ? 4 : (w >= 620 ? 2 : 1);
-      const gap = WebSpace.lg;
-      final width = (w - gap * (cols - 1)) / cols;
-      return Wrap(
-        spacing: gap,
-        runSpacing: gap,
-        children: [
-          for (final child in children) SizedBox(width: width, child: child),
-        ],
-      );
-    });
-  }
-}
-
-class _TwoColumn extends StatelessWidget {
-  const _TwoColumn({
-    required this.left,
-    required this.right,
-  });
-
-  final Widget left;
-  final Widget right;
-
-  @override
-  Widget build(BuildContext context) {
-    return LayoutBuilder(builder: (context, constraints) {
-      if (constraints.maxWidth < 860) {
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            left,
-            const SizedBox(height: WebSpace.section),
-            right,
-          ],
-        );
-      }
-      return Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Expanded(flex: 5, child: left),
-          const SizedBox(width: WebSpace.xxl),
-          Expanded(flex: 4, child: right),
-        ],
-      );
-    });
-  }
-}
-
-class _StatusRow extends StatelessWidget {
-  const _StatusRow({
-    required this.label,
-    required this.value,
-    required this.color,
-  });
-
-  final String label;
-  final String value;
-  final Color color;
+  final UsageTotals totals;
 
   @override
   Widget build(BuildContext context) {
     final t = WebTokens.of(context);
-    return Row(
+    final items = [
+      ('Requests', compactNumber(totals.requests)),
+      ('Prompt', compactNumber(totals.promptTokens)),
+      ('Output', compactNumber(totals.completionTokens)),
+      ('Credit', '\$${totals.credits.toStringAsFixed(2)}'),
+      ('Errors', '${totals.errors}'),
+    ];
+    return Wrap(
+      spacing: WebSpace.md,
+      runSpacing: WebSpace.sm,
       children: [
-        Container(
-          width: 7,
-          height: 7,
-          decoration: BoxDecoration(color: color, shape: BoxShape.circle),
-        ),
-        const SizedBox(width: 8),
-        Expanded(child: Text(label, style: t.small)),
-        Text(
-          value,
-          style: t.body.copyWith(
-              fontSize: 12.5, fontWeight: FontWeight.w600, color: color),
-        ),
+        for (final item in items)
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(item.$1, style: t.tiny),
+              const SizedBox(height: 2),
+              Text(item.$2,
+                  style: t.title.copyWith(fontSize: 13, color: t.text)),
+            ],
+          ),
       ],
     );
   }
 }
 
-class _SignInBanner extends StatelessWidget {
-  const _SignInBanner({required this.onPressed});
+class _GuestBanner extends StatelessWidget {
+  const _GuestBanner({required this.onSignIn});
 
-  final VoidCallback onPressed;
+  final VoidCallback onSignIn;
 
   @override
   Widget build(BuildContext context) {
@@ -371,55 +307,139 @@ class _SignInBanner extends StatelessWidget {
         children: [
           Icon(Icons.auto_awesome_rounded, color: t.accent, size: 22),
           ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 640),
+            constraints: const BoxConstraints(maxWidth: 620),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  'Sign in to unlock your account',
-                  style: t.h2.copyWith(fontSize: 15),
-                ),
+                Text('You are browsing as a guest', style: t.h2.copyWith(fontSize: 15)),
                 const SizedBox(height: 3),
                 Text(
-                  'Quota, AI credit, API keys and usage history are tied to '
-                  'your Discord account.',
-                  style: t.small,
+                  'You can still chat and browse models. Sign in with Discord '
+                  'to save history, use API keys and see your credit.'
+                  , style: t.small,
                 ),
               ],
             ),
           ),
-          WebButton(
-            label: 'Continue with Discord',
-            icon: Icons.login_rounded,
-            onPressed: onPressed,
-          ),
+          WebButton(label: 'Continue with Discord', icon: Icons.login_rounded, onPressed: onSignIn),
         ],
       ),
     );
   }
 }
 
-class _QuickActions extends StatelessWidget {
-  const _QuickActions({
-    required this.onChat,
-    required this.onModels,
-    required this.onApi,
-    required this.onUpgrade,
-  });
+class _GuestHint extends StatelessWidget {
+  const _GuestHint(this.message, {this.onSignIn, this.onOpenCatalog});
 
-  final VoidCallback onChat;
-  final VoidCallback onModels;
-  final VoidCallback onApi;
-  final VoidCallback onUpgrade;
+  final String message;
+  final VoidCallback? onSignIn;
+  final VoidCallback? onOpenCatalog;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = WebTokens.of(context);
+    return SizedBox(
+      height: 150,
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          Text(message, textAlign: TextAlign.center, style: t.bodyMuted),
+          const SizedBox(height: WebSpace.md),
+          if (onSignIn != null)
+            WebButton(label: 'Sign in', compact: true, onPressed: onSignIn)
+          else if (onOpenCatalog != null)
+            WebButton(
+              label: 'Open catalog',
+              compact: true,
+              kind: WebButtonKind.secondary,
+              onPressed: onOpenCatalog,
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class _StatCards extends StatelessWidget {
+  const _StatCards({required this.children});
+
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(builder: (context, constraints) {
+      final w = constraints.maxWidth;
+      final cols = w >= 1120 ? 4 : (w >= 620 ? 2 : 1);
+      const gap = WebSpace.lg;
+      final width = (w - gap * (cols - 1)) / cols;
+      return Wrap(
+        spacing: gap,
+        runSpacing: gap,
+        children: [for (final child in children) SizedBox(width: width, child: child)],
+      );
+    });
+  }
+}
+
+class _TwoColumn extends StatelessWidget {
+  const _TwoColumn({required this.left, required this.right});
+
+  final Widget left;
+  final Widget right;
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(builder: (context, constraints) {
+      if (constraints.maxWidth < 860) {
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [left, const SizedBox(height: WebSpace.section), right],
+        );
+      }
+      return Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Expanded(flex: 5, child: left),
+          const SizedBox(width: WebSpace.xxl),
+          Expanded(flex: 4, child: right),
+        ],
+      );
+    });
+  }
+}
+
+class _StatusRow extends StatelessWidget {
+  const _StatusRow({required this.label, required this.value, required this.color});
+
+  final String label;
+  final String value;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = WebTokens.of(context);
+    return Row(
+      children: [
+        Container(width: 7, height: 7, decoration: BoxDecoration(color: color, shape: BoxShape.circle)),
+        const SizedBox(width: 8),
+        Expanded(child: Text(label, style: t.small)),
+        Text(value, style: t.body.copyWith(fontSize: 12.5, fontWeight: FontWeight.w600, color: color)),
+      ],
+    );
+  }
+}
+
+class _QuickActions extends StatelessWidget {
+  const _QuickActions();
 
   @override
   Widget build(BuildContext context) {
     final t = WebTokens.of(context);
     final actions = [
-      (Icons.forum_outlined, 'Start a chat', 'Ask any available model', onChat),
-      (Icons.grid_view_outlined, 'Browse models', 'Filter by vendor and tier', onModels),
-      (Icons.terminal_outlined, 'API access', 'Keys, endpoint and docs', onApi),
-      (Icons.workspace_premium_outlined, 'Upgrade plan', 'Compare PRO and VIP', onUpgrade),
+      (Icons.forum_outlined, 'Start a chat', 'Ask any available model', 1),
+      (Icons.grid_view_outlined, 'Browse models', 'Filter by vendor and tier', 2),
+      (Icons.terminal_outlined, 'API access', 'Keys, endpoint and docs', 3),
+      (Icons.workspace_premium_outlined, 'Upgrade plan', 'Compare PRO and VIP', 5),
     ];
     return LayoutBuilder(builder: (context, constraints) {
       final w = constraints.maxWidth;
@@ -434,7 +454,7 @@ class _QuickActions extends StatelessWidget {
             SizedBox(
               width: width,
               child: WebCard(
-                onTap: a.$4,
+                onTap: () => WebNavIntent.go(a.$4),
                 padding: const EdgeInsets.all(WebSpace.lg),
                 child: Row(
                   children: [
@@ -442,10 +462,7 @@ class _QuickActions extends StatelessWidget {
                       width: 34,
                       height: 34,
                       alignment: Alignment.center,
-                      decoration: BoxDecoration(
-                        color: t.surfaceAlt,
-                        borderRadius: BorderRadius.circular(10),
-                      ),
+                      decoration: BoxDecoration(color: t.surfaceAlt, borderRadius: BorderRadius.circular(10)),
                       child: Icon(a.$1, size: 17, color: t.textMuted),
                     ),
                     const SizedBox(width: 12),
@@ -453,20 +470,13 @@ class _QuickActions extends StatelessWidget {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text(a.$2,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: t.title.copyWith(fontSize: 13)),
+                          Text(a.$2, maxLines: 1, overflow: TextOverflow.ellipsis, style: t.title.copyWith(fontSize: 13)),
                           const SizedBox(height: 2),
-                          Text(a.$3,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: t.tiny),
+                          Text(a.$3, maxLines: 1, overflow: TextOverflow.ellipsis, style: t.tiny),
                         ],
                       ),
                     ),
-                    Icon(Icons.arrow_forward_rounded,
-                        size: 15, color: t.textFaint),
+                    Icon(Icons.arrow_forward_rounded, size: 15, color: t.textFaint),
                   ],
                 ),
               ),

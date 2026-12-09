@@ -2,20 +2,48 @@ import 'package:get/get.dart';
 
 import '../../controllers/home_controller.dart';
 
-/// Cross-page navigation intent for the web shell.
-///
-/// A locked model card can request "show me the PRO plan" before switching to
-/// the pricing tab. The pricing page reads (and clears) this value so the
-/// upgrade path is one click instead of a dead end.
+/// Pusat navigasi web. Semua halaman web harus memakai [go] supaya tab yang
+/// aktif benar-benar berubah (dulu mereka memanggil HomeController.changeTab
+/// yang tidak didengar oleh shell).
 class WebNavIntent {
   WebNavIntent._();
 
+  /// 0 Dashboard, 1 Chat, 2 Models, 3 API, 4 Usage, 5 Pricing, 6 Settings.
+  static final RxInt activeTab = 0.obs;
+
+  /// Tujuan upgrade dari model terkunci (dibaca halaman Pricing).
   static final RxString pricingTier = ''.obs;
+
+  static const Map<int, int> _toOld = {
+    1: 0, // Chat
+    2: 1, // Models
+    5: 2, // Pricing
+    6: 3, // Settings
+  };
+
+  static const Map<int, int> _fromOld = {
+    0: 1,
+    1: 2,
+    2: 5,
+    3: 6,
+  };
+
+  static int? oldTabFor(int shellTab) => _toOld[shellTab];
+
+  static int? shellTabForOld(int oldTab) => _fromOld[oldTab];
+
+  static void go(int index) {
+    if (index < 0 || index > 6) return;
+    activeTab.value = index;
+    final old = _toOld[index];
+    if (old != null && Get.isRegistered<HomeController>()) {
+      final home = Get.find<HomeController>();
+      if (home.currentTab.value != old) home.changeTab(old);
+    }
+  }
 
   static void openPricing({String? tier}) {
     pricingTier.value = (tier ?? '').trim().toLowerCase();
-    if (Get.isRegistered<HomeController>()) {
-      Get.find<HomeController>().changeTab(HomeController.plansTab);
-    }
+    go(5);
   }
 }

@@ -1,9 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
+import 'package:http/http.dart' as http;
 
-import '../../controllers/home_controller.dart';
 import '../../controllers/settings_controller.dart';
 import '../../core/web_style.dart';
+import '../../views/web/web_nav_intent.dart';
 import '../../widgets/web/web_ui.dart';
 
 /// Web API page: real gateway base URL, API key management and docs for the
@@ -17,6 +18,8 @@ class WebApiView extends StatefulWidget {
 
 class _WebApiViewState extends State<WebApiView> {
   bool _showKey = false;
+  String? _connectionStatus;
+  bool _checking = false;
 
   @override
   void initState() {
@@ -61,9 +64,7 @@ class _WebApiViewState extends State<WebApiView> {
                 action: WebButton(
                   label: 'Manage account',
                   kind: WebButtonKind.secondary,
-                  onPressed: () =>
-                      Get.find<HomeController>()
-                          .changeTab(HomeController.settingsTab),
+                  onPressed: () => WebNavIntent.go(6),
                 ),
               ),
             const SizedBox(height: WebSpace.xxl),
@@ -75,25 +76,62 @@ class _WebApiViewState extends State<WebApiView> {
                     title: 'Base URL',
                     subtitle: 'Use this origin for every request.',
                     child: WebCard(
-                      child: Row(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
-                          Icon(Icons.link_rounded,
-                              size: 15, color: WebTokens.of(context).textMuted),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: SelectableText(
-                              s.gatewayBaseUrl,
-                              maxLines: 1,
-                              style: WebTokens.of(context).mono.copyWith(
-                                  fontSize: 12, color: WebTokens.of(context).textMuted),
-                            ),
+                          Row(
+                            children: [
+                              Icon(Icons.link_rounded,
+                                  size: 15, color: WebTokens.of(context).textMuted),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: SelectableText(
+                                  s.gatewayBaseUrl,
+                                  maxLines: 1,
+                                  style: WebTokens.of(context).mono.copyWith(
+                                      fontSize: 12, color: WebTokens.of(context).textMuted),
+                                ),
+                              ),
+                              WebIconButton(
+                                icon: Icons.copy_rounded,
+                                tooltip: 'Copy base URL',
+                                tiny: true,
+                                onPressed: () =>
+                                    webCopy(context, s.gatewayBaseUrl, 'Base URL'),
+                              ),
+                            ],
                           ),
-                          WebIconButton(
-                            icon: Icons.copy_rounded,
-                            tooltip: 'Copy base URL',
-                            tiny: true,
-                            onPressed: () =>
-                                webCopy(context, s.gatewayBaseUrl, 'Base URL'),
+                          const SizedBox(height: WebSpace.md),
+                          Row(
+                            children: [
+                              Icon(
+                                _connectionStatus == null
+                                    ? Icons.help_outline_rounded
+                                    : (_connectionStatus!.contains('reachable')
+                                        ? Icons.check_circle_outline_rounded
+                                        : Icons.error_outline_rounded),
+                                size: 15,
+                                color: _connectionStatus == null
+                                    ? WebTokens.of(context).textMuted
+                                    : (_connectionStatus!.contains('reachable')
+                                        ? WebTokens.of(context).green
+                                        : WebTokens.of(context).red),
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Text(
+                                  _connectionStatus ?? 'Gateway status not checked yet.',
+                                  style: WebTokens.of(context).small,
+                                ),
+                              ),
+                              WebButton(
+                                label: 'Check',
+                                compact: true,
+                                kind: WebButtonKind.secondary,
+                                busy: _checking,
+                                onPressed: () => _checkConnection(s.gatewayBaseUrl),
+                              ),
+                            ],
                           ),
                         ],
                       ),
@@ -273,6 +311,36 @@ class _WebApiViewState extends State<WebApiView> {
         );
       }),
     );
+  }
+
+  /// Cek nyata ke gateway. 401/403 berarti server hidup (butuh key/akses),
+  /// sedangkan 503 berarti gateway/upstream bermasalah.
+  Future<void> _checkConnection(String base) async {
+    if (_checking) return;
+    setState(() {
+      _checking = true;
+      _connectionStatus = 'Checking…';
+    });
+    try {
+      final res = await http
+          .get(Uri.parse('$base/models'))
+          .timeout(const Duration(seconds: 15));
+      if (!mounted) return;
+      final code = res.statusCode;
+      final reachable = code != 503 && code != 502 && code != 504;
+      setState(() {
+        _connectionStatus = reachable
+            ? 'Reachable (HTTP $code — auth required for data)'
+            : 'Gateway error (HTTP $code). Upstream / server sedang bermasalah.';
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _connectionStatus = 'Cannot reach gateway: $e';
+      });
+    } finally {
+      if (mounted) setState(() => _checking = false);
+    }
   }
 
   Future<void> _createKey(BuildContext context) async {

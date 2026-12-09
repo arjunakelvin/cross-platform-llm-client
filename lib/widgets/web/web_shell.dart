@@ -1,14 +1,20 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:google_fonts/google_fonts.dart';
 
 import '../../controllers/home_controller.dart';
+import '../../controllers/settings_controller.dart';
+import '../../core/routes.dart';
 import '../../core/web_style.dart';
 import '../../services/discord_service.dart';
+import '../../services/plans_service.dart';
 import '../../views/chat_view.dart';
 import '../../views/web/web_api_view.dart';
 import '../../views/web/web_dashboard_view.dart';
 import '../../views/web/web_models_view.dart';
+import '../../views/web/web_nav_intent.dart';
 import '../../views/web/web_pricing_view.dart';
 import '../../views/web/web_settings_view.dart';
 import '../../views/web/web_usage_view.dart';
@@ -16,11 +22,8 @@ import '../chat_drawer.dart';
 import '../web/web_ui.dart';
 
 /// Responsif web shell: sidebar di desktop, icon rail di tablet, bottom bar
-/// di mobile. Tujuh tab: Dashboard, Chat, Models, API, Usage, Pricing,
-/// Settings.
-///
-/// Index tab di sini: 0 Dashboard, 1 Chat, 2 Models, 3 API, 4 Usage,
-/// 5 Pricing, 6 Settings.
+/// di mobile. Tujuh tab utama + akses ke halaman bawaan (Portfolio, Log,
+/// Cluster) lewat menu More.
 class WebShell extends StatefulWidget {
   const WebShell({super.key});
 
@@ -29,9 +32,7 @@ class WebShell extends StatefulWidget {
 }
 
 class _WebShellState extends State<WebShell> {
-  int _tab = 0;
-
-  static const List<String> _tabLabels = [
+  static const List<String> labels = [
     'Dashboard',
     'Chat',
     'Models',
@@ -40,18 +41,16 @@ class _WebShellState extends State<WebShell> {
     'Pricing',
     'Settings',
   ];
-
-  static const List<IconData> _tabIcons = [
+  static const List<IconData> icons = [
     Icons.space_dashboard_outlined,
     Icons.chat_bubble_outline_rounded,
     Icons.layers_outlined,
     Icons.terminal_outlined,
     Icons.insights_outlined,
-    Icons.sell_rounded,
+    Icons.sell_outlined,
     Icons.settings_outlined,
   ];
-
-  static const List<IconData> _tabActiveIcons = [
+  static const List<IconData> activeIcons = [
     Icons.space_dashboard_rounded,
     Icons.chat_bubble_rounded,
     Icons.layers_rounded,
@@ -60,39 +59,59 @@ class _WebShellState extends State<WebShell> {
     Icons.sell_rounded,
     Icons.settings_rounded,
   ];
+  static const List<String> groups = ['Workspace', 'Platform', ''];
 
-  /// Index tab lama (HomeController) untuk sinkronisasi dengan kode lain
-  /// yang memanggil `HomeController.changeTab`.
-  static int? _oldTabIndex(int tab) {
-    switch (tab) {
-      case 1: // Chat
-        return HomeController.chatTab;
-      case 2: // Models
-        return HomeController.modelsTab;
-      case 5: // Pricing
-        return HomeController.plansTab;
-      case 6: // Settings
-        return HomeController.settingsTab;
-      default:
-        return null;
+  StreamSubscription<int>? _tabSub;
+  StreamSubscription<int>? _oldTabSub;
+  int _current = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _current = WebNavIntent.activeTab.value;
+    _tabSub = WebNavIntent.activeTab.listen((tab) {
+      if (mounted && tab != _current) setState(() => _current = tab);
+    });
+    // drawer riwayat chat memanggil HomeController.changeTab — sinkronkan
+    // supaya shell ikut berpindah.
+    if (Get.isRegistered<HomeController>()) {
+      _oldTabSub = Get.find<HomeController>().currentTab.listen((old) {
+        final shellTab = WebNavIntent.shellTabForOld(old);
+        if (shellTab != null && WebNavIntent.activeTab.value != shellTab) {
+          WebNavIntent.go(shellTab);
+        }
+      });
     }
   }
 
-  void _select(int index) {
-    setState(() {
-      _tab = index;
+  @override
+  void dispose() {
+    _tabSub?.cancel();
+    _oldTabSub?.cancel();
+    super.dispose();
+  }
+
+  void _openHistory() {
+    if (_current != 1) WebNavIntent.go(1);
+    final home = Get.find<HomeController>();
+    // Beri frame untuk berpindah tab dulu, lalu buka drawer.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      home.openSidebar();
     });
-    final old = _oldTabIndex(index);
-    if (old != null) {
-      Get.find<HomeController>().changeTab(old);
-    }
+  }
+
+  void _openLegacy(String route) {
+    if (Get.isRegistered<HomeController>()) Get.find<HomeController>().closeSidebar();
+    Get.toNamed(route);
   }
 
   @override
   Widget build(BuildContext context) {
     final t = WebTokens.of(context);
+    final tab = _current;
+    final home = Get.find<HomeController>();
     final content = IndexedStack(
-      index: _tab,
+      index: tab,
       children: const [
         WebDashboardView(),
         ChatView(),
@@ -104,10 +123,11 @@ class _WebShellState extends State<WebShell> {
       ],
     );
     return Scaffold(
+      key: home.scaffoldKey, // riwayat chat (drawer) jalan lagi
       backgroundColor: t.bg,
       drawer: const ChatDrawer(),
       drawerScrimColor: t.bg.withValues(alpha: t.isDark ? 0.7 : 0.35),
-      drawerEnableOpenDragGesture: _tab == 1,
+      drawerEnableOpenDragGesture: tab == 1,
       drawerEdgeDragWidth: 24,
       body: LayoutBuilder(builder: (context, constraints) {
         final width = constraints.maxWidth;
@@ -115,7 +135,11 @@ class _WebShellState extends State<WebShell> {
           return Row(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              _SideNav(current: _tab, selected: _select),
+              _SideNav(
+                current: tab,
+                onHistory: _openHistory,
+                onLegacy: _openLegacy,
+              ),
               VerticalDivider(width: 1, thickness: 1, color: t.border),
               Expanded(child: content),
             ],
@@ -125,7 +149,12 @@ class _WebShellState extends State<WebShell> {
           return Row(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              _SideNav(current: _tab, selected: _select, rail: true),
+              _SideNav(
+                current: tab,
+                rail: true,
+                onHistory: _openHistory,
+                onLegacy: _openLegacy,
+              ),
               VerticalDivider(width: 1, thickness: 1, color: t.border),
               Expanded(child: content),
             ],
@@ -134,7 +163,11 @@ class _WebShellState extends State<WebShell> {
         return Column(
           children: [
             Expanded(child: content),
-            _BottomNav(current: _tab, selected: _select),
+            _BottomNav(
+              current: tab,
+              onHistory: _openHistory,
+              onLegacy: _openLegacy,
+            ),
           ],
         );
       }),
@@ -145,33 +178,41 @@ class _WebShellState extends State<WebShell> {
 class _SideNav extends StatelessWidget {
   const _SideNav({
     required this.current,
-    required this.selected,
+    required this.onHistory,
+    required this.onLegacy,
     this.rail = false,
   });
 
   final int current;
-  final void Function(int) selected;
+  final VoidCallback onHistory;
+  final void Function(String) onLegacy;
   final bool rail;
-
-  static const List<String> _groupLabels = ['Workspace', 'Platform', ''];
 
   @override
   Widget build(BuildContext context) {
     final t = WebTokens.of(context);
     return Container(
-      width: rail ? 78 : 236,
+      width: rail ? 78 : 240,
       color: t.bgElevated,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Padding(
             padding: EdgeInsets.fromLTRB(
-                rail ? 0 : WebSpace.lg,
-                rail ? 0 : WebSpace.xl,
-                rail ? 0 : WebSpace.lg,
-                WebSpace.lg),
+                rail ? 0 : WebSpace.lg, WebSpace.xl, rail ? 0 : WebSpace.lg, WebSpace.lg),
             child: rail
-                ? const Center(child: _LogoMark(size: 34))
+                ? Column(
+                    children: [
+                      const Center(child: _LogoMark(size: 34)),
+                      const SizedBox(height: WebSpace.md),
+                      WebIconButton(
+                        icon: Icons.history_rounded,
+                        tooltip: 'Chat history',
+                        tiny: true,
+                        onPressed: onHistory,
+                      ),
+                    ],
+                  )
                 : Row(
                     children: [
                       const _LogoMark(size: 34),
@@ -195,6 +236,12 @@ class _SideNav extends StatelessWidget {
                           ],
                         ),
                       ),
+                      WebIconButton(
+                        icon: Icons.history_rounded,
+                        tooltip: 'Chat history',
+                        tiny: true,
+                        onPressed: onHistory,
+                      ),
                     ],
                   ),
           ),
@@ -202,22 +249,50 @@ class _SideNav extends StatelessWidget {
             child: ListView(
               padding: EdgeInsets.symmetric(horizontal: rail ? 10 : 12),
               children: [
-                for (var i = 0; i < _WebShellState._tabLabels.length; i++) ...[
-                  if (!rail &&
-                      i > 0 &&
-                      _groupLabels[i] != _groupLabels[i - 1] &&
-                      _groupLabels[i].isNotEmpty)
+                for (var i = 0; i < _WebShellState.labels.length; i++) ...[
+                  if (!rail && i > 0 && _WebShellState.groups[i] != _WebShellState.groups[i - 1] && _WebShellState.groups[i].isNotEmpty)
                     Padding(
                       padding: const EdgeInsets.fromLTRB(10, 14, 10, 8),
-                      child: Text(_groupLabels[i].toUpperCase(), style: t.tiny),
+                      child: Text(_WebShellState.groups[i].toUpperCase(), style: t.tiny),
                     ),
                   _NavButton(
-                    label: _WebShellState._tabLabels[i],
-                    icon: _WebShellState._tabIcons[i],
-                    activeIcon: _WebShellState._tabActiveIcons[i],
+                    label: _WebShellState.labels[i],
+                    icon: _WebShellState.icons[i],
+                    activeIcon: _WebShellState.activeIcons[i],
                     selected: current == i,
-                    onTap: () => selected(i),
+                    onTap: () => WebNavIntent.go(i),
                     rail: rail,
+                    showSale: i == 5,
+                  ),
+                ],
+                if (!rail) ...[
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(10, 18, 10, 8),
+                    child: Text('BUILT-IN', style: t.tiny),
+                  ),
+                  _NavButton(
+                    label: 'Portfolio',
+                    icon: Icons.person_outline_rounded,
+                    activeIcon: Icons.person_rounded,
+                    selected: false,
+                    onTap: () => onLegacy(AppRoutes.portfolio),
+                    rail: false,
+                  ),
+                  _NavButton(
+                    label: 'Logs',
+                    icon: Icons.article_outlined,
+                    activeIcon: Icons.article_rounded,
+                    selected: false,
+                    onTap: () => onLegacy(AppRoutes.log),
+                    rail: false,
+                  ),
+                  _NavButton(
+                    label: 'Cluster',
+                    icon: Icons.hub_outlined,
+                    activeIcon: Icons.hub,
+                    selected: false,
+                    onTap: () => onLegacy(AppRoutes.cluster),
+                    rail: false,
                   ),
                 ],
               ],
@@ -245,6 +320,7 @@ class _NavButton extends StatelessWidget {
     required this.selected,
     required this.onTap,
     this.rail = false,
+    this.showSale = false,
   });
 
   final String label;
@@ -253,6 +329,7 @@ class _NavButton extends StatelessWidget {
   final bool selected;
   final VoidCallback onTap;
   final bool rail;
+  final bool showSale;
 
   @override
   Widget build(BuildContext context) {
@@ -288,6 +365,12 @@ class _NavButton extends StatelessWidget {
               ),
             ),
           ),
+          if (showSale)
+            Obx(() {
+              final svc = Get.find<PlansService>();
+              if (!svc.anySaleActive.value) return const SizedBox.shrink();
+              return WebBadge(label: 'SALE', color: t.amber, dense: true);
+            }),
         ],
       );
     }
@@ -344,6 +427,9 @@ class _AccountCard extends StatelessWidget {
     final t = WebTokens.of(context);
     if (!Get.isRegistered<DiscordService>()) return const SizedBox.shrink();
     final ds = Get.find<DiscordService>();
+    final settings = Get.isRegistered<SettingsController>()
+        ? Get.find<SettingsController>()
+        : null;
     return Obx(() {
       final user = ds.sessionUser.value;
       final account = ds.sessionAccount.value;
@@ -352,66 +438,69 @@ class _AccountCard extends StatelessWidget {
               : (account?.tier ?? 'free'))
           .toUpperCase();
       return Container(
-        padding: const EdgeInsets.all(10),
+        padding: const EdgeInsets.fromLTRB(10, 10, 10, 8),
         decoration: BoxDecoration(
           color: t.surface,
           borderRadius: WebRadius.card,
           border: Border.all(color: t.border),
         ),
-        child: Row(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Container(
-              width: 32,
-              height: 32,
-              alignment: Alignment.center,
-              decoration: BoxDecoration(
-                color: t.accentSoft,
-                borderRadius: BorderRadius.circular(9),
-              ),
-              child: Text(
-                (user?.username.isNotEmpty == true
-                        ? user!.username.substring(0, 1)
-                        : 'G')
-                    .toUpperCase(),
-                style: GoogleFonts.inter(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w700,
-                    color: t.accentText),
-              ),
-            ),
-            const SizedBox(width: 9),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    user?.username ?? 'Guest',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: t.title.copyWith(fontSize: 12.5),
+            Row(
+              children: [
+                Container(
+                  width: 32,
+                  height: 32,
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color: t.accentSoft,
+                    borderRadius: BorderRadius.circular(9),
                   ),
-                  const SizedBox(height: 1),
-                  Text(user == null ? 'Not signed in' : tier,
-                      maxLines: 1, overflow: TextOverflow.ellipsis,
-                      style: t.tiny),
-                ],
-              ),
+                  child: Text(
+                    (user?.username.isNotEmpty == true ? user!.username.substring(0, 1) : 'G')
+                        .toUpperCase(),
+                    style: GoogleFonts.inter(
+                        fontSize: 13, fontWeight: FontWeight.w700, color: t.accentText),
+                  ),
+                ),
+                const SizedBox(width: 9),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        user?.username ?? 'Guest',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: t.title.copyWith(fontSize: 12.5),
+                      ),
+                      const SizedBox(height: 1),
+                      Text(user == null ? 'Not signed in' : tier,
+                          maxLines: 1, overflow: TextOverflow.ellipsis, style: t.tiny),
+                    ],
+                  ),
+                ),
+                if (user == null)
+                  WebIconButton(
+                    icon: Icons.login_rounded,
+                    tooltip: 'Sign in with Discord',
+                    tiny: true,
+                    onPressed: () => ds.beginLogin(),
+                  )
+                else
+                  WebIconButton(
+                    icon: Icons.tune_rounded,
+                    tooltip: 'Account settings',
+                    tiny: true,
+                    onPressed: () => WebNavIntent.go(6),
+                  ),
+              ],
             ),
-            if (user == null)
-              WebIconButton(
-                icon: Icons.login_rounded,
-                tooltip: 'Sign in with Discord',
-                tiny: true,
-                onPressed: () => ds.beginLogin(),
-              )
-            else
-              WebIconButton(
-                icon: Icons.tune_rounded,
-                tooltip: 'Account settings',
-                tiny: true,
-                onPressed: () =>
-                    Get.find<HomeController>().changeTab(HomeController.settingsTab),
-              ),
+            if (settings != null && settings.appVersion.value.isNotEmpty) ...[
+              const SizedBox(height: 6),
+              Text('v${settings.appVersion.value}', style: t.tiny),
+            ],
           ],
         ),
       );
@@ -422,29 +511,28 @@ class _AccountCard extends StatelessWidget {
 class _BottomNav extends StatelessWidget {
   const _BottomNav({
     required this.current,
-    required this.selected,
+    required this.onHistory,
+    required this.onLegacy,
   });
 
   final int current;
-  final void Function(int) selected;
+  final VoidCallback onHistory;
+  final void Function(String) onLegacy;
 
-  static const List<String> _primaryLabels = ['Dashboard', 'Chat', 'Models', 'Pricing'];
-
-  static const List<IconData> _primaryIcons = [
+  static const List<String> primaryLabels = ['Dashboard', 'Chat', 'Models', 'Pricing'];
+  static const List<IconData> primaryIcons = [
     Icons.space_dashboard_outlined,
     Icons.chat_bubble_outline_rounded,
     Icons.layers_outlined,
-    Icons.sell_rounded,
+    Icons.sell_outlined,
   ];
-
-  static const List<IconData> _primaryActiveIcons = [
+  static const List<IconData> primaryActive = [
     Icons.space_dashboard_rounded,
     Icons.chat_bubble_rounded,
     Icons.layers_rounded,
     Icons.sell_rounded,
   ];
-
-  static const List<int> _primaryIndices = [0, 1, 2, 5];
+  static const List<int> primaryTabs = [0, 1, 2, 5];
 
   @override
   Widget build(BuildContext context) {
@@ -460,14 +548,14 @@ class _BottomNav extends StatelessWidget {
           height: 58,
           child: Row(
             children: [
-              for (var i = 0; i < _primaryIndices.length; i++)
+              for (var i = 0; i < primaryTabs.length; i++)
                 Expanded(
                   child: _BottomItem(
-                    label: _primaryLabels[i],
-                    icon: _primaryIcons[i],
-                    activeIcon: _primaryActiveIcons[i],
-                    selected: current == _primaryIndices[i],
-                    onTap: () => selected(_primaryIndices[i]),
+                    label: primaryLabels[i],
+                    icon: primaryIcons[i],
+                    activeIcon: primaryActive[i],
+                    selected: current == primaryTabs[i],
+                    onTap: () => WebNavIntent.go(primaryTabs[i]),
                   ),
                 ),
               const SizedBox(width: 2),
@@ -477,13 +565,107 @@ class _BottomNav extends StatelessWidget {
                   icon: Icons.more_horiz_rounded,
                   activeIcon: Icons.more_horiz_rounded,
                   selected: current == 3 || current == 4 || current == 6,
-                  onTap: () => selected(3),
+                  onTap: () => _openMore(context),
                 ),
               ),
             ],
           ),
         ),
       ),
+    );
+  }
+
+  void _openMore(BuildContext context) {
+    final t = WebTokens.of(context);
+    final settings = Get.isRegistered<SettingsController>()
+        ? Get.find<SettingsController>()
+        : null;
+
+    Widget tabRow(BuildContext ctx, int index) => _MoreRow(
+          icon: _WebShellState.icons[index],
+          label: _WebShellState.labels[index],
+          onTap: () {
+            Navigator.pop(ctx);
+            WebNavIntent.go(index);
+          },
+        );
+
+    Widget legacyRow(BuildContext ctx, IconData icon, String label, String route) =>
+        _MoreRow(
+          icon: icon,
+          label: label,
+          onTap: () {
+            Navigator.pop(ctx);
+            onLegacy(route);
+          },
+        );
+
+    showWebModal<void>(
+      context: context,
+      title: 'More',
+      subtitle: 'Every web destination in one place.',
+      maxWidth: 440,
+      builder: (ctx) => Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.only(bottom: 6),
+            child: Text('WORKSPACE', style: t.tiny),
+          ),
+          for (final i in [0, 1, 2, 3, 4, 5, 6]) tabRow(ctx, i),
+          Divider(height: 1, color: t.border),
+          Padding(
+            padding: const EdgeInsets.only(top: 8, bottom: 6),
+            child: Text('BUILT-IN', style: t.tiny),
+          ),
+          _MoreRow(
+            icon: Icons.history_rounded,
+            label: 'Chat history',
+            onTap: () {
+              Navigator.pop(ctx);
+              onHistory();
+            },
+          ),
+          legacyRow(ctx, Icons.person_outline_rounded, 'Portfolio', AppRoutes.portfolio),
+          legacyRow(ctx, Icons.article_outlined, 'Logs', AppRoutes.log),
+          legacyRow(ctx, Icons.hub_outlined, 'Cluster', AppRoutes.cluster),
+          legacyRow(ctx, Icons.sell_outlined, 'Subscribe (classic)', AppRoutes.plans),
+          Divider(height: 1, color: t.border),
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: Text(
+              'PiercingBlow AI Platform'
+              '${settings != null && settings.appVersion.value.isNotEmpty ? ' · v${settings.appVersion.value}' : ''}',
+              style: t.tiny,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _MoreRow extends StatelessWidget {
+  const _MoreRow({
+    required this.icon,
+    required this.label,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final String label;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = WebTokens.of(context);
+    return ListTile(
+      contentPadding: EdgeInsets.zero,
+      leading: Icon(icon, color: t.textMuted, size: 20),
+      title: Text(label, style: t.body),
+      trailing: Icon(Icons.chevron_right_rounded, size: 18, color: t.textFaint),
+      onTap: onTap,
     );
   }
 }

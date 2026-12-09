@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
@@ -10,6 +11,7 @@ import '../../core/format.dart' show formatMoney;
 import '../../core/ui.dart'
     show AppGroup, AppRow, AppTokens, IconBadge, showAppSheet, showToast, ToastTone;
 import '../../core/web_style.dart';
+import '../../services/discord_service.dart';
 import '../../services/file_safety.dart' show isSafeMediaBytes;
 import '../../services/plans_service.dart';
 import '../../views/web/web_nav_intent.dart';
@@ -102,9 +104,13 @@ class _WebPricingViewState extends State<WebPricingView> {
               }),
               const SizedBox(height: WebSpace.md),
               if (plans == null)
-                const SizedBox(
-                  height: 120,
-                  child: Center(child: CircularProgressIndicator(strokeWidth: 2)),
+                _PlansUnavailable(
+                  onSignIn: () {
+                    if (Get.isRegistered<DiscordService>()) {
+                      Get.find<DiscordService>().beginLogin();
+                    }
+                  },
+                  onRetry: () => setState(_reload),
                 )
               else if (plans.isEmpty)
                 WebEmpty(
@@ -113,6 +119,12 @@ class _WebPricingViewState extends State<WebPricingView> {
                   message:
                       'The admin has not published any plan yet. Plans will '
                       'appear here automatically.',
+                  action: WebButton(
+                    label: 'Refresh',
+                    icon: Icons.refresh_rounded,
+                    kind: WebButtonKind.secondary,
+                    onPressed: () => setState(_reload),
+                  ),
                 )
               else ...[
                 for (final plan in plans) ...[
@@ -171,14 +183,86 @@ String _saleLabel(PlanInfo plan) {
   return '';
 }
 
-class _SaleBanner extends StatelessWidget {
+class _PlansUnavailable extends StatelessWidget {
+  const _PlansUnavailable({
+    required this.onSignIn,
+    required this.onRetry,
+  });
+
+  final VoidCallback onSignIn;
+  final VoidCallback onRetry;
+
+  @override
+  Widget build(BuildContext context) {
+    final ds = Get.isRegistered<DiscordService>() ? Get.find<DiscordService>() : null;
+    final guest = ds == null || ds.sessionUser.value == null;
+    return WebEmpty(
+      icon: guest ? Icons.login_rounded : Icons.cloud_off_outlined,
+      title: guest ? 'Sign in to view plans' : 'Plans could not be loaded',
+      message: guest
+          ? 'Limited sale and special offers are tied to your account. '
+              'Sign in with Discord to see current prices and promotions.'
+          : 'The gateway did not return plans. Check your connection or try again.',
+      action: Wrap(
+        spacing: WebSpace.sm,
+        children: [
+          if (guest)
+            WebButton(label: 'Sign in', icon: Icons.login_rounded, onPressed: onSignIn),
+          WebButton(
+            label: 'Retry',
+            icon: Icons.refresh_rounded,
+            kind: WebButtonKind.secondary,
+            onPressed: onRetry,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _SaleBanner extends StatefulWidget {
   const _SaleBanner(this.plan);
 
   final PlanInfo plan;
 
   @override
+  State<_SaleBanner> createState() => _SaleBannerState();
+}
+
+class _SaleBannerState extends State<_SaleBanner> {
+  Timer? _timer;
+  Duration _left = Duration.zero;
+
+  @override
+  void initState() {
+    super.initState();
+    _tick();
+    _timer = Timer.periodic(const Duration(seconds: 1), (_) => _tick());
+  }
+
+  void _tick() {
+    final until = widget.plan.saleUntil;
+    if (until <= 0) return;
+    final end = DateTime.fromMillisecondsSinceEpoch(until);
+    final diff = end.difference(DateTime.now());
+    if (mounted) setState(() => _left = diff.isNegative ? Duration.zero : diff);
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
     final t = WebTokens.of(context);
+    final plan = widget.plan;
+    final countdown = _left == Duration.zero
+        ? ''
+        : ' ends in ${_left.inHours.toString().padLeft(2, '0')}:'
+            '${(_left.inMinutes % 60).toString().padLeft(2, '0')}:'
+            '${(_left.inSeconds % 60).toString().padLeft(2, '0')}';
     return Container(
       padding: const EdgeInsets.all(WebSpace.lg),
       decoration: BoxDecoration(
@@ -194,13 +278,24 @@ class _SaleBanner extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(plan.name, style: t.title.copyWith(color: t.violet)),
+                Text(
+                  plan.saleEvent.isNotEmpty
+                      ? '${plan.saleEvent} · ${plan.name}'
+                      : plan.name,
+                  style: t.title.copyWith(color: t.violet),
+                ),
                 const SizedBox(height: 2),
-                Text(_saleLabel(plan), style: t.small),
+                Text('${_saleLabel(plan)}$countdown', style: t.small),
               ],
             ),
           ),
-          WebBadge(label: 'Discount ${plan.discountPercent}%', color: t.amber, dense: true),
+          WebBadge(
+            label: plan.discountPercent > 0
+                ? 'Discount ${plan.discountPercent}%'
+                : _fmtIdrGrouped(plan.payablePriceIdr),
+            color: t.amber,
+            dense: true,
+          ),
         ],
       ),
     );
