@@ -101,6 +101,7 @@ Isi **Gateway ID Cloudflare** kalau memakai gateway tertentu; untuk model
 | **Harga per model** | Harga input/output bisa `/1M token` atau `/req`, diatur per model supaya tidak rugi. |
 | **On/off per model** | Model bisa disembunyikan tanpa dihapus; request ke id-nya ditolak gateway. |
 | **RPM per model per akun** | Jatah RPM (request per model) dari konfigurasi tier di tab **Tier & kuota token** (default FREE 15, VIP 30, PRO 45, Guest 5). Jatah per user sama untuk semua model — pemakaian dihitung per model, jadi pakai satu model tidak memotong jatah model lain. Reset periode bisa di-set admin: **Harian** (default) atau **7 hari** sekali. RPM habis dibalas **429** `{limit, used, resetAt, resetDays}`. |
+| **Batas burst per akun & IP** | Selain RPM, gateway punya backstop anti-abuse per menit. User login dibatasi **per akun** (FREE 120, VIP 240, PRO 300 req/menit), tamu **per IP** (20). Batas per IP hanya backstop dengan default tinggi (600, diatur di **Privasi & anti-abuse**), jadi banyak user di satu WiFi/NAT tidak saling memblokir. Kelebihan batas dibalas **429** `code: ip_rate_limit` + `Retry-After`. |
 | **Normalisasi respons** | Respons Cloudflare `{result:{response}}`, REST universal `{result:{choices}}`, dan Anthropic `{content:[{text}],usage:{input_tokens,...}}` diubah Worker ke format OpenAI (non-stream & SSE), jadi aplikasi tidak perlu diubah. |
 
 > **Context penuh tidak bisa di-reset.** Kalau percakapan mencapai batas

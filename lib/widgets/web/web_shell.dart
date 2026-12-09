@@ -22,8 +22,8 @@ import '../chat_drawer.dart';
 import '../web/web_ui.dart';
 
 /// Responsif web shell: sidebar di desktop, icon rail di tablet, bottom bar
-/// di mobile. Tujuh tab utama + akses ke halaman bawaan (Portfolio, Log,
-/// Cluster) lewat menu More.
+/// di mobile. Tujuh tab utama + akses ke halaman bawaan (Portfolio, Log)
+/// lewat menu More.
 class WebShell extends StatefulWidget {
   const WebShell({super.key});
 
@@ -59,7 +59,19 @@ class _WebShellState extends State<WebShell> {
     Icons.sell_rounded,
     Icons.settings_rounded,
   ];
-  static const List<String> groups = ['Workspace', 'Platform', ''];
+  /// Judul grup per tab (indeks sama dengan [labels]). String kosong berarti
+  /// tab tersebut tidak memulai grup baru. Panjangnya WAJIB sama dengan
+  /// [labels] — dulu hanya 3 entri sementara loop memakai indeks 0..6,
+  /// sehingga sidebar desktop crash dan semua tombol navigasi hilang.
+  static const List<String> groups = [
+    'Workspace', // Dashboard
+    'Workspace', // Chat
+    'Platform', // Models
+    'Platform', // API
+    'Platform', // Usage
+    'Platform', // Pricing
+    'Platform', // Settings
+  ];
 
   StreamSubscription<int>? _tabSub;
   StreamSubscription<int>? _oldTabSub;
@@ -284,14 +296,6 @@ class _SideNav extends StatelessWidget {
                     activeIcon: Icons.article_rounded,
                     selected: false,
                     onTap: () => onLegacy(AppRoutes.log),
-                    rail: false,
-                  ),
-                  _NavButton(
-                    label: 'Phone cluster',
-                    icon: Icons.hub_outlined,
-                    activeIcon: Icons.hub,
-                    selected: false,
-                    onTap: () => onLegacy(AppRoutes.cluster),
                     rail: false,
                   ),
                 ],

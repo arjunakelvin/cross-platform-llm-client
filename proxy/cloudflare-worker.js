@@ -82,31 +82,78 @@ function tierRank(value) {
   return Number.isInteger(rank) ? rank : -1;
 }
 
-/// Rate limiter per IP (anti-abuse/DDoS), terpisah dari RPM per akun.
-/// Menggunakan KV dengan TTL 2 menit, jadi tidak perlu Redis/Durable Object.
+/// Rate limiter anti-abuse (burst) untuk gateway, terpisah dari RPM per akun.
+///
+/// PENTING: dulu limiter ini memakai **IP** untuk semua request, termasuk
+/// request user yang sudah login dengan API key. Akibatnya banyak user yang
+/// keluar lewat satu IP publik (kantor, kampus, warnet, CGNAT operator seluler)
+/// berbagi satu jatah — mis. default tier free 30 req/menit untuk SELURUH IP —
+/// lalu semuanya kena 429 "Terlalu banyak request dari alamat ini" padahal
+/// masing-masing masih jauh di bawah jatah RPM-nya. Sekarang:
+///
+///   - request terautentikasi (API key / sesi) dibatasi **per akun** dengan
+///     jatah longgar (bukan per IP), karena kuota resmi sudah dijaga RPM;
+///   - IP hanya dipakai sebagai backstop anti-abuse dengan batas tinggi,
+///     supaya satu IP NAT besar tidak memblokir user lain;
+///   - guest tetap dibatasi per IP lebih ketat (belum login, tanpa akun).
+///
+/// KV tetap dipakai (tanpa Redis/Durable Object) dengan TTL per menit.
+const GATEWAY_BURST_LIMITS = {
+  // Per akun login: jauh di atas RPM tier supaya tidak pernah memotong
+  // pemakaian normal. RPM tetap jadi pembatas utama.
+  free: 120, vip: 240, pro: 300, guest: 20,
+};
+
+function gatewayIpBurstLimit(config) {
+  // Backstop per IP: default tinggi; admin bisa menaikkan/menurunkan lewat
+  // "Batas request per IP per menit" di dashboard (0 = pakai default ini).
+  const configured = Math.floor(Number(config && config.ipRpm) || 0);
+  return configured > 0 ? Math.min(600, configured) : 600;
+}
+
 async function ipRateLimitAllowed(env, request, account, config) {
   // Retry otomatis aplikasi (stream putus) memakai header ini. Jangan biarkan
-  // retry gugur karena limiter IP — akun sudah terautentikasi & RPM tetap jalan.
+  // retry gugur karena limiter burst — akun sudah terautentikasi & RPM tetap
+  // jalan.
   if (String(request.headers.get('x-pb-retry') || '').toLowerCase() === '1') {
     return true;
   }
   const forwarded = request.headers.get('x-forwarded-for') || '';
   const rawIp = request.headers.get('cf-connecting-ip') ||
     forwarded.split(',')[0]?.trim() || '';
-  // Tanpa header IP asli (mis. harness test / proxy internal) limiter dilewati.
-  if (!rawIp) return true;
   const ip = rawIp.slice(0, 64);
-  const minute = Math.floor(Date.now() / 60000);
-  const key = `ip_rl:${ip}:${minute}`;
   const tier = normalizeTier((account && account.tier) || 'free');
-  const limits = { free: 30, vip: 90, pro: 120, guest: 10 };
-  const limit = Math.max(1, Number(config && config.ipRpm) || 0) ||
-    (limits[tier] || limits.free);
-  const used = Number(await pbStore(env).get(key)) || 0;
-  if (used >= limit) return false;
-  // Key sudah dipotong per menit → TTL 60 detik. TTL 2 menit membuat key
-  // menit lama bertumpang tindih dengan bucket baru saat KV masih konsisten.
-  await pbStore(env).put(key, String(used + 1), { expirationTtl: 60 });
+  const minute = Math.floor(Date.now() / 60000);
+  const store = pbStore(env);
+
+  // Tanpa header IP asli (harness test / proxy internal) tetap bisa dibatasi
+  // per akun / per guest-fallback di bawah.
+  //
+  // 1) Bucket utama: akun login dibatasi per akun (bukan per IP). Tamu
+  //    (tier guest) dibatasi per IP karena tidak punya identitas akun.
+  if (account && account.id && tier !== 'guest') {
+    const key = `acct_rl:${account.id}:${minute}`;
+    const limit = GATEWAY_BURST_LIMITS[tier] || GATEWAY_BURST_LIMITS.free;
+    const used = Number(await store.get(key)) || 0;
+    if (used >= limit) return false;
+    await store.put(key, String(used + 1), { expirationTtl: 60 });
+  } else if (ip) {
+    const key = `ip_rl:${ip}:${minute}`;
+    const limit = GATEWAY_BURST_LIMITS.guest;
+    const used = Number(await store.get(key)) || 0;
+    if (used >= limit) return false;
+    await store.put(key, String(used + 1), { expirationTtl: 60 });
+  }
+
+  // 3) Backstop per IP untuk request terautentikasi: batas tinggi, hanya
+  // memutus banjir request (mis. skrip yang menyalahgunakan satu IP).
+  if (ip) {
+    const key = `ip_burst:${ip}:${minute}`;
+    const limit = gatewayIpBurstLimit(config);
+    const used = Number(await store.get(key)) || 0;
+    if (used >= limit) return false;
+    await store.put(key, String(used + 1), { expirationTtl: 60 });
+  }
   return true;
 }
 

@@ -1318,7 +1318,13 @@ class CloudService extends GetxService {
     } else if (statusCode == 404 || lower.contains('model_not_found')) {
       hint = ' Check that the model ID exists on this provider.';
     } else if (statusCode == 429) {
-      hint = ' Rate limited — wait a moment and try again.';
+      // Limiter burst gateway (bukan kuota RPM) memakai pesan "Terlalu banyak
+      // request dari alamat ini" — beri tahu bahwa ini batas sementara
+      // jaringan, bukan jatah model yang habis.
+      hint = lower.contains('alamat ini')
+          ? ' Batas sementara per jaringan (bukan kuota model) — tunggu '
+              'beberapa detik lalu kirim lagi.'
+          : ' Rate limited — wait a moment and try again.';
     } else if (statusCode == 431) {
       // 431 = Request Header Fields Too Large. Biasanya berasal dari
       // gateway/proxy di depan provider. Beri petunjuk concret supaya user

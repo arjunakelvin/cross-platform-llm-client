@@ -1284,8 +1284,13 @@ async with aiohttp.ClientSession() as session:<br>
         <input type="checkbox" id="cfgZdr" checked>
         <span>Mode ZDR — log hanya metadata, isi prompt tidak disimpan</span>
       </label>
-      <label for="cfgIpRpm">Batas request per IP per menit (0 = otomatis per tier)</label>
+      <label for="cfgIpRpm">Batas burst per IP per menit (0 = default 600)</label>
       <input type="number" id="cfgIpRpm" min="0" max="600" value="0">
+      <div class="hint">
+        Hanya backstop anti-abuse: user yang sudah login dibatasi per akun
+        (bukan per IP), jadi banyak user di satu jaringan/WiFi tidak saling
+        memblokir. Kuota normal tetap dari RPM per tier.
+      </div>
       <div style="margin-top:10px">
         <button class="primary" id="savePrivacyConfig">Simpan pengaturan</button>
       </div>
