@@ -181,7 +181,7 @@ class _WebSettingsViewState extends State<WebSettingsView> {
                         onPressed: () => Get.toNamed(AppRoutes.log),
                       ),
                       WebButton(
-                        label: 'Cluster',
+                        label: 'Phone cluster',
                         icon: Icons.hub_outlined,
                         kind: WebButtonKind.secondary,
                         compact: true,

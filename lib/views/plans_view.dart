@@ -10,8 +10,10 @@
 // Daftar paket **selalu** dibaca dari server (`/api/gateway/plans`) — admin
 // bisa menambah/mengubah/mengaktifkan kapan pun tanpa update aplikasi.
 
+import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:get/get.dart';
@@ -47,15 +49,22 @@ class _PlansViewState extends State<PlansView> {
   late Future<List<PlanOrder>> _ordersFuture;
   final ScrollController _creditScroll = ScrollController();
   final ScrollController _ordersScroll = ScrollController();
+  StreamSubscription<int>? _changeSub;
 
   @override
   void initState() {
     super.initState();
     _reload();
+    if (Get.isRegistered<PlansService>()) {
+      _changeSub = Get.find<PlansService>().changeRevision.listen((_) {
+        if (mounted) setState(_reload);
+      });
+    }
   }
 
   @override
   void dispose() {
+    _changeSub?.cancel();
     _creditScroll.dispose();
     _ordersScroll.dispose();
     super.dispose();
@@ -77,7 +86,7 @@ class _PlansViewState extends State<PlansView> {
     final t = AppTokens.of(context);
     return Scaffold(
       backgroundColor: t.bg,
-      appBar: appScreenBar(context, title: 'Subscribe'),
+      appBar: appScreenBar(context, title: 'Subscribe', showBack: kIsWeb),
       // Halaman tidak boleh makin panjang ke bawah: daftar paket dan daftar
       // pesanan masing-masing dibikin area scroll sendiri.
       body: Column(

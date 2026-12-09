@@ -287,7 +287,7 @@ class _SideNav extends StatelessWidget {
                     rail: false,
                   ),
                   _NavButton(
-                    label: 'Cluster',
+                    label: 'Phone cluster',
                     icon: Icons.hub_outlined,
                     activeIcon: Icons.hub,
                     selected: false,
@@ -629,8 +629,17 @@ class _BottomNav extends StatelessWidget {
           ),
           legacyRow(ctx, Icons.person_outline_rounded, 'Portfolio', AppRoutes.portfolio),
           legacyRow(ctx, Icons.article_outlined, 'Logs', AppRoutes.log),
-          legacyRow(ctx, Icons.hub_outlined, 'Cluster', AppRoutes.cluster),
-          legacyRow(ctx, Icons.sell_outlined, 'Subscribe (classic)', AppRoutes.plans),
+          legacyRow(ctx, Icons.hub_outlined, 'Phone cluster (Android)', AppRoutes.cluster),
+          // Subscribe: langsung ke tab Pricing (view ter-sync) — route
+          // legacy PlansView tidak dibuka di web.
+          _MoreRow(
+            icon: Icons.sell_outlined,
+            label: 'Subscribe',
+            onTap: () {
+              Navigator.pop(ctx);
+              WebNavIntent.go(5);
+            },
+          ),
           Divider(height: 1, color: t.border),
           Padding(
             padding: const EdgeInsets.only(top: 8),

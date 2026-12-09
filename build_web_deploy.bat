@@ -32,7 +32,7 @@ call "%FLUTTER_BIN%\flutter.bat" pub get || goto :gagal
 
 echo.
 echo [2/3] flutter build web --release ...
-call "%FLUTTER_BIN%\flutter.bat" build web --release --base-href / || goto :gagal
+call "%FLUTTER_BIN%\flutter.bat" build web --release --base-href / --no-wasm-dry-run --no-tree-shake-icons || goto :gagal
 
 echo.
 echo [3/3] menyalin file web\ ke build\web\ ...

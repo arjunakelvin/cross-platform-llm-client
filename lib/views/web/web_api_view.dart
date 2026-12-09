@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:http/http.dart' as http;
@@ -107,13 +109,15 @@ class _WebApiViewState extends State<WebApiView> {
                               Icon(
                                 _connectionStatus == null
                                     ? Icons.help_outline_rounded
-                                    : (_connectionStatus!.contains('reachable')
+                                    : ((_connectionStatus!.contains('Connected') ||
+                                            _connectionStatus!.contains('Reachable'))
                                         ? Icons.check_circle_outline_rounded
                                         : Icons.error_outline_rounded),
                                 size: 15,
                                 color: _connectionStatus == null
                                     ? WebTokens.of(context).textMuted
-                                    : (_connectionStatus!.contains('reachable')
+                                    : ((_connectionStatus!.contains('Connected') ||
+                                            _connectionStatus!.contains('Reachable'))
                                         ? WebTokens.of(context).green
                                         : WebTokens.of(context).red),
                               ),
@@ -322,17 +326,37 @@ class _WebApiViewState extends State<WebApiView> {
       _connectionStatus = 'Checking…';
     });
     try {
+      final key = Get.isRegistered<SettingsController>()
+          ? Get.find<SettingsController>().userApiKey.value.trim()
+          : '';
       final res = await http
-          .get(Uri.parse('$base/models'))
+          .get(
+            Uri.parse('$base/models'),
+            headers: key.isEmpty ? {} : {'Authorization': 'Bearer $key'},
+          )
           .timeout(const Duration(seconds: 15));
       if (!mounted) return;
       final code = res.statusCode;
-      final reachable = code != 503 && code != 502 && code != 504;
-      setState(() {
-        _connectionStatus = reachable
-            ? 'Reachable (HTTP $code — auth required for data)'
-            : 'Gateway error (HTTP $code). Upstream / server sedang bermasalah.';
-      });
+      String serverError = '';
+      try {
+        final decoded = jsonDecode(res.body);
+        if (decoded is Map) serverError = (decoded['error'] ?? '').toString();
+      } catch (_) {}
+      String status;
+      if (code == 403 && serverError.toLowerCase().contains('pending deletion')) {
+        status = 'API key sedang dalam masa penghapusan. Buat API key baru.';
+      } else if (code == 401) {
+        status = key.isEmpty
+            ? 'Reachable (HTTP 401 — auth required for data)'
+            : 'API key tidak valid (HTTP 401).';
+      } else if (code == 503 || code == 502 || code == 504) {
+        status = 'Gateway error (HTTP $code). Upstream sedang bermasalah.';
+      } else if (code == 200) {
+        status = 'Connected (HTTP 200). API key berhasil dipakai.';
+      } else {
+        status = 'Reachable (HTTP $code)${serverError.isNotEmpty ? ' — $serverError' : ''}';
+      }
+      setState(() => _connectionStatus = status);
     } catch (e) {
       if (!mounted) return;
       setState(() {

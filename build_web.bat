@@ -65,7 +65,7 @@ rem ---------- 2. Build web release ----------
 echo [2/3] flutter build web --release ...
 echo       (bisa 3-5 menit, jangan tutup jendela ini)
 echo.
-call flutter build web --release --base-href / --no-wasm-dry-run
+call flutter build web --release --base-href / --no-wasm-dry-run --no-tree-shake-icons
 if errorlevel 1 (
     echo.
     echo [GAGAL] Build web error. Periksa pesan di atas.

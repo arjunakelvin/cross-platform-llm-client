@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:llama_flutter_android/llama_flutter_android.dart';
@@ -52,29 +53,44 @@ class _ClusterViewState extends State<ClusterView> {
           padding: kPagePadding,
           children: [
             const SizedBox(height: 8),
-            AppSegmented<ClusterRole>(
-              items: [
-                (ClusterRole.off, 'Off'),
-                if (ClusterService.canBeMaster) (ClusterRole.master, 'Master'),
-                (ClusterRole.worker, 'Worker'),
-              ],
-              selected: role,
-              onChanged: cluster.setRole,
-            ),
-            const SizedBox(height: 16),
-            if (role != ClusterRole.off && cluster.wifiAddress.value == null) ...[
+            if (kIsWeb)
               AppNotice(
-                'Turn on Wi-Fi. All phones in the cluster must be on the same Wi-Fi network.',
-                icon: Icons.wifi_off_rounded,
-                color: t.orange,
+                'Phone cluster menggabungkan beberapa HP Android pada Wi-Fi '
+                'yang sama supaya model AI besar bisa dijalankan bersama '
+                '(satu HP sebagai Master, sisanya Worker). Fitur ini hanya '
+                'berjalan di aplikasi Android — di web hanya penjelasan ini '
+                'yang ditampilkan.',
+                icon: Icons.hub_outlined,
+                color: t.accent,
+              ),
+            if (kIsWeb) const SizedBox(height: 16),
+            // Kontrol cluster Android hanya untuk aplikasi Android/iOS.
+            // Di web hanya penjelasan di atas yang ditampilkan.
+            if (!kIsWeb) ...[
+              AppSegmented<ClusterRole>(
+                items: [
+                  (ClusterRole.off, 'Off'),
+                  if (ClusterService.canBeMaster) (ClusterRole.master, 'Master'),
+                  (ClusterRole.worker, 'Worker'),
+                ],
+                selected: role,
+                onChanged: cluster.setRole,
               ),
               const SizedBox(height: 16),
+              if (role != ClusterRole.off && cluster.wifiAddress.value == null) ...[
+                AppNotice(
+                  'Turn on Wi-Fi. All phones in the cluster must be on the same Wi-Fi network.',
+                  icon: Icons.wifi_off_rounded,
+                  color: t.orange,
+                ),
+                const SizedBox(height: 16),
+              ],
+              ...switch (role) {
+                ClusterRole.off => _offSection(),
+                ClusterRole.master => _masterSection(context),
+                ClusterRole.worker => _workerSection(context),
+              },
             ],
-            ...switch (role) {
-              ClusterRole.off => _offSection(),
-              ClusterRole.master => _masterSection(context),
-              ClusterRole.worker => _workerSection(context),
-            },
           ],
         );
       }),

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
@@ -21,6 +23,8 @@ class WebDashboardView extends StatefulWidget {
 }
 
 class _WebDashboardViewState extends State<WebDashboardView> {
+  Timer? _usageTimer;
+
   @override
   void initState() {
     super.initState();
@@ -33,8 +37,23 @@ class _WebDashboardViewState extends State<WebDashboardView> {
         final s = Get.find<SettingsController>();
         s.ensureApiKeyStatusLoaded();
         s.loadUsageStats();
+        _usageTimer = Timer.periodic(const Duration(seconds: 15), (_) {
+          if (!mounted) return;
+          if (Get.isRegistered<SettingsController>()) {
+            Get.find<SettingsController>().loadUsageStats(force: true);
+          }
+          if (Get.isRegistered<DashboardConfigService>()) {
+            Get.find<DashboardConfigService>().refreshCacheStats();
+          }
+        });
       }
     });
+  }
+
+  @override
+  void dispose() {
+    _usageTimer?.cancel();
+    super.dispose();
   }
 
   @override
@@ -140,11 +159,24 @@ class _WebDashboardViewState extends State<WebDashboardView> {
               left: WebSection(
                 title: 'Usage overview',
                 subtitle: 'Requests over the last 14 recorded days',
-                trailing: WebButton(
-                  label: 'Details',
-                  kind: WebButtonKind.ghost,
-                  compact: true,
-                  onPressed: () => WebNavIntent.go(4),
+                trailing: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    WebIconButton(
+                      icon: Icons.refresh_rounded,
+                      tooltip: 'Refresh usage now',
+                      tiny: true,
+                      onPressed: () =>
+                          Get.find<SettingsController>().loadUsageStats(force: true),
+                    ),
+                    const SizedBox(width: WebSpace.sm),
+                    WebButton(
+                      label: 'Details',
+                      kind: WebButtonKind.secondary,
+                      compact: true,
+                      onPressed: () => WebNavIntent.go(4),
+                    ),
+                  ],
                 ),
                 child: WebCard(
                   child: Column(
@@ -216,7 +248,7 @@ class _WebDashboardViewState extends State<WebDashboardView> {
                 subtitle: 'Most used by this account',
                 trailing: WebButton(
                   label: 'Catalog',
-                  kind: WebButtonKind.ghost,
+                  kind: WebButtonKind.secondary,
                   compact: true,
                   onPressed: () => WebNavIntent.go(2),
                 ),
@@ -229,7 +261,7 @@ class _WebDashboardViewState extends State<WebDashboardView> {
                 subtitle: 'Latest gateway requests',
                 trailing: WebButton(
                   label: 'Usage log',
-                  kind: WebButtonKind.ghost,
+                  kind: WebButtonKind.secondary,
                   compact: true,
                   onPressed: () => WebNavIntent.go(4),
                 ),
@@ -462,8 +494,8 @@ class _QuickActions extends StatelessWidget {
                       width: 34,
                       height: 34,
                       alignment: Alignment.center,
-                      decoration: BoxDecoration(color: t.surfaceAlt, borderRadius: BorderRadius.circular(10)),
-                      child: Icon(a.$1, size: 17, color: t.textMuted),
+                      decoration: BoxDecoration(color: t.accentSoft, borderRadius: BorderRadius.circular(10)),
+                      child: Icon(a.$1, size: 17, color: t.accentText),
                     ),
                     const SizedBox(width: 12),
                     Expanded(

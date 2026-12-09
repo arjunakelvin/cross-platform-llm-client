@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
@@ -15,6 +17,8 @@ class WebUsageView extends StatefulWidget {
 }
 
 class _WebUsageViewState extends State<WebUsageView> {
+  Timer? _usageTimer;
+
   @override
   void initState() {
     super.initState();
@@ -24,6 +28,18 @@ class _WebUsageViewState extends State<WebUsageView> {
         Get.find<SettingsController>().loadUsageStats();
       }
     });
+    _usageTimer = Timer.periodic(const Duration(seconds: 15), (_) {
+      if (!mounted) return;
+      if (Get.isRegistered<SettingsController>()) {
+        Get.find<SettingsController>().loadUsageStats(force: true);
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    _usageTimer?.cancel();
+    super.dispose();
   }
 
   @override
@@ -35,6 +51,14 @@ class _WebUsageViewState extends State<WebUsageView> {
       title: 'Usage',
       subtitle:
           'Requests, tokens, credit and errors for your account (from the gateway).',
+      actions: [
+        WebIconButton(
+          icon: Icons.refresh_rounded,
+          tooltip: 'Refresh usage now',
+          onPressed: () =>
+              Get.find<SettingsController>().loadUsageStats(force: true),
+        ),
+      ],
       child: Obx(() {
         final totals = usage?.totals;
         return Column(

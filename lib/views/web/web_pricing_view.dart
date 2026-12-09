@@ -43,11 +43,23 @@ class WebPricingView extends StatefulWidget {
 class _WebPricingViewState extends State<WebPricingView> {
   late Future<List<PlanInfo>?> _plansFuture;
   late Future<List<PlanOrder>> _ordersFuture;
+  StreamSubscription<int>? _changeSub;
 
   @override
   void initState() {
     super.initState();
     _reload();
+    if (Get.isRegistered<PlansService>()) {
+      _changeSub = Get.find<PlansService>().changeRevision.listen((_) {
+        if (mounted) setState(_reload);
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    _changeSub?.cancel();
+    super.dispose();
   }
 
   void _reload() {
@@ -67,6 +79,13 @@ class _WebPricingViewState extends State<WebPricingView> {
           title: 'Pricing',
           subtitle:
               'Plans, limited sale and your orders — all from the gateway.',
+          actions: [
+            WebIconButton(
+              icon: Icons.arrow_back_rounded,
+              tooltip: 'Back to dashboard',
+              onPressed: () => WebNavIntent.go(0),
+            ),
+          ],
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [

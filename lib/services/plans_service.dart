@@ -13,6 +13,7 @@ import 'package:http/http.dart' as http;
 import '../core/constants.dart';
 import '../core/api_origin.dart';
 import 'hive_service.dart';
+import 'secure_key_store.dart';
 
 class PlanInfo {
   const PlanInfo({
@@ -230,6 +231,13 @@ class PlansService extends GetxService {
   /// Badge baru muncul kalau sale sedang aktif; kalau tidak, tetap bersih.
   final RxBool anySaleActive = false.obs;
 
+  /// Naik setiap kali paket/pesanan berubah (order dibuat, bukti diunggah,
+  /// admin approve). Dipakai semua tampilan Subscribe supaya tidak ada view
+  /// yang menampilkan data lama.
+  final RxInt changeRevision = 0.obs;
+
+  void notifyChanged() => changeRevision.value++;
+
   /// Daftar paket yang tersedia (hanya yang aktif).
   Future<List<PlanInfo>?> fetchPlans() async {
     final data = await _getJson('/api/gateway/plans');
@@ -270,7 +278,7 @@ class PlansService extends GetxService {
     String? discordServerName,
   }) async {
     try {
-      final token = _sessionToken;
+      final token = _authToken;
       final res = await http
           .post(
             Uri.parse('$_origin/api/gateway/plans/order'),
@@ -293,6 +301,7 @@ class PlansService extends GetxService {
           final rawOrder = decoded['order'];
           final rawWallets = decoded['wallets'];
           if (rawOrder is Map) {
+            notifyChanged();
             return PlanOrderResponse(
               result: PlanOrderResult(
                 order: PlanOrder.fromMap(Map<String, dynamic>.from(rawOrder)),
@@ -330,7 +339,9 @@ class PlansService extends GetxService {
       'orderId': orderId,
       'dataUrl': dataUrl,
     });
-    return res != null && res['ok'] == true;
+    final ok = res != null && res['ok'] == true;
+    if (ok) notifyChanged();
+    return ok;
   }
 
   /// Riwayat pesanan milik user ini.
@@ -357,9 +368,22 @@ class PlansService extends GetxService {
           '')
       .trim();
 
+  /// Sesi Discord lebih diutamakan. Kalau tidak ada (mis. sesi kedaluwarsa),
+  /// AI API key milik akun juga diterima worker untuk endpoint `/api/gateway/*`.
+  String get _authToken {
+    final session = _sessionToken;
+    if (session.isNotEmpty) return session;
+    if (Get.isRegistered<SecureKeyStore>()) {
+      return Get.find<SecureKeyStore>()
+          .read(AppConstants.keyUserApiKey)
+          .trim();
+    }
+    return '';
+  }
+
   Future<Map<String, dynamic>?> _getJson(String path) async {
     try {
-      final token = _sessionToken;
+      final token = _authToken;
       final res = await http
           .get(
             Uri.parse('$_origin$path'),
@@ -377,7 +401,7 @@ class PlansService extends GetxService {
   Future<Map<String, dynamic>?> _post(
       String path, Map<String, dynamic> body) async {
     try {
-      final token = _sessionToken;
+      final token = _authToken;
       final res = await http
           .post(
             Uri.parse('$_origin$path'),
