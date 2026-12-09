@@ -1,0 +1,1240 @@
+Anda adalah Principal Software Engineer, Senior Flutter Web Engineer, UI/UX Architect, dan Product Engineer yang bertanggung jawab melakukan FULL REDESIGN terhadap seluruh aplikasi web PiercingBlow.
+
+Project ini sudah berjalan dan memiliki backend, API gateway, model system, authentication/account system, subscription, AI credit, usage tracking, model monitoring, Discord integration, dan API key system.
+
+JANGAN menganggap project ini sebagai project baru.
+Anda harus membaca dan memahami codebase yang sudah ada terlebih dahulu, kemudian melakukan refactor/redesign secara menyeluruh dengan mempertahankan seluruh fungsi backend yang sudah berjalan.
+
+---
+
+1. TUJUAN UTAMA
+
+Ubah seluruh tampilan PiercingBlow menjadi modern AI SaaS / AI platform web application yang terasa seperti produk profesional pada umumnya.
+
+Jangan membuatnya terasa seperti:
+
+- mobile app yang dipaksa berjalan di browser
+- kumpulan card yang terlalu padat
+- UI prototype
+- dashboard admin
+- template Flutter biasa
+
+Target akhirnya:
+
+«Modern AI SaaS platform dengan responsive web UI, clean information hierarchy, professional navigation, modern dashboard, model marketplace/catalog, pricing system, API dashboard, usage analytics, dan subscription flow yang jelas.»
+
+Pertahankan identitas visual PiercingBlow, tetapi lakukan redesign menyeluruh terhadap layout, spacing, typography, component system, navigation, responsive behavior, card design, modal, dialog, form, button, badge, loading state, empty state, error state, dan interaction.
+
+---
+
+2. WAJIB AUDIT CODEBASE TERLEBIH DAHULU
+
+Sebelum mengubah kode:
+
+1. Scan seluruh struktur project.
+2. Identifikasi:
+   - routing
+   - pages/screens
+   - widgets/components
+   - models
+   - services
+   - API client
+   - authentication
+   - account system
+   - subscription system
+   - payment flow
+   - AI credit
+   - token quota
+   - RPM
+   - model access control
+   - API key
+   - usage analytics
+   - model monitoring
+   - Discord integration
+   - state management
+   - theme system
+   - responsive utilities
+3. Cari reusable components yang sudah ada.
+4. Jangan membuat duplicate architecture jika fungsi yang sama sudah tersedia.
+5. Identifikasi bagian frontend yang aman untuk direfactor dan bagian backend/API yang tidak boleh dirusak.
+6. Pahami seluruh data model yang digunakan oleh UI.
+
+Jangan langsung menulis UI baru sebelum memahami arsitektur existing.
+
+Jika terdapat functionality existing yang sudah benar, reuse dan refactor, jangan rewrite tanpa alasan.
+
+---
+
+3. ATURAN PALING PENTING
+
+JANGAN MERUSAK FUNCTIONALITY EXISTING
+
+Redesign harus mempertahankan:
+
+- API gateway
+- Base URL
+- API key
+- Chat
+- Model list
+- model detail
+- model access control
+- token quota
+- AI credit
+- RPM
+- PRO
+- VIP
+- subscription
+- payment/order
+- admin verification
+- usage tracking
+- usage statistics
+- model uptime
+- model monitoring
+- Discord integration
+- account information
+- authentication
+- existing backend API contracts
+
+Jika backend sudah menyediakan data yang dibutuhkan, gunakan data tersebut.
+
+Jangan membuat mock data untuk menggantikan data production.
+
+Jangan mengubah endpoint/API contract kecuali benar-benar diperlukan dan setelah memahami seluruh dependency.
+
+---
+
+4. DESIGN DIRECTION
+
+Gunakan konsep:
+
+«Modern AI SaaS + Developer Platform»
+
+Visual:
+
+- dark-first
+- clean
+- modern
+- professional
+- premium
+- minimal
+- readable
+- responsive
+- subtle cyan/blue accent
+- tidak terlalu banyak glow
+- tidak terlalu banyak gradient
+- tidak terlalu banyak badge
+- tidak terlalu banyak card nesting
+
+Pertahankan karakter PiercingBlow, tetapi tingkatkan kualitas visualnya.
+
+Prioritaskan:
+
+1. typography
+2. spacing
+3. hierarchy
+4. readability
+5. navigation
+6. responsive layout
+7. accessibility
+8. interaction consistency
+
+Jangan membuat UI yang hanya terlihat bagus di screenshot.
+
+UI harus benar-benar usable.
+
+---
+
+5. RESPONSIVE WEB
+
+Ini sangat penting.
+
+Project adalah Flutter Web.
+
+Buat layout khusus untuk:
+
+Desktop
+
+Gunakan:
+
+- sidebar/navigation
+- content area
+- max-width container
+- multi-column layout jika diperlukan
+
+Tablet
+
+Gunakan:
+
+- collapsed sidebar
+- adaptive grid
+- responsive cards
+
+Mobile
+
+Gunakan:
+
+- compact navigation
+- bottom navigation atau mobile menu
+- single-column layout
+- touch-friendly buttons
+- responsive dialogs/bottom sheets
+
+Jangan hanya mengecilkan desktop UI menjadi mobile.
+
+Setiap breakpoint harus memiliki layout yang masuk akal.
+
+---
+
+6. GLOBAL NAVIGATION
+
+Buat struktur navigasi yang terasa seperti web SaaS modern.
+
+Contoh:
+
+Dashboard
+Chat
+Models
+API
+Usage
+Pricing
+Settings
+
+Account/profile berada di bagian navigation yang sesuai.
+
+Di desktop:
+
+┌──────────────┬─────────────────────────────┐
+│ PiercingBlow │                             │
+│              │         Content             │
+│ Dashboard    │                             │
+│ Chat         │                             │
+│ Models       │                             │
+│ API          │                             │
+│ Usage        │                             │
+│ Pricing      │                             │
+│              │                             │
+│ Settings     │                             │
+│ Account      │                             │
+└──────────────┴─────────────────────────────┘
+
+Mobile harus memiliki navigation yang lebih compact.
+
+---
+
+7. DASHBOARD
+
+Buat dashboard utama yang memberikan ringkasan akun.
+
+Tampilkan informasi seperti:
+
+- current plan
+- token quota
+- remaining token
+- AI credit
+- request count
+- usage
+- recent activity
+- popular/recent models
+- API status
+- subscription status
+
+Contoh hierarchy:
+
+Welcome back
+
+┌──────────────┐ ┌──────────────┐ ┌──────────────┐
+│ Plan         │ │ Token        │ │ AI Credit    │
+│ PRO          │ │ 74.3M        │ │ $144.39      │
+└──────────────┘ └──────────────┘ └──────────────┘
+
+Usage overview
+
+Recent activity
+
+Popular models
+
+Jangan overload dashboard.
+
+---
+
+8. MODEL CATALOG
+
+Ini adalah bagian penting.
+
+JANGAN menjadikan Free / PRO / VIP sebagai kategori utama model.
+
+Model harus dikelompokkan berdasarkan vendor/provider.
+
+Contoh:
+
+Models
+
+[ Search models... ]
+
+All
+Anthropic
+OpenAI
+Google
+DeepSeek
+Qwen
+Meta
+Mistral
+...
+
+Vendor harus menjadi cara utama user menemukan model.
+
+---
+
+9. MODEL ACCESS BADGE
+
+Walaupun Free/PRO/VIP bukan kategori utama, access tier tetap harus terlihat jelas pada model.
+
+Contoh:
+
+Claude Opus 5.5
+
+Anthropic
+PRO 🔒
+Credit
+200K context
+
+Model Free:
+
+Gemini Flash
+
+Google
+FREE
+Token quota
+
+Model VIP:
+
+Premium Model
+
+OpenAI
+VIP 🔒
+Credit
+
+Gunakan badge yang jelas tetapi tidak berlebihan.
+
+---
+
+10. LOCKED MODEL SYSTEM
+
+Ini merupakan bagian penting dari update.
+
+Jika user masih Free:
+
+JANGAN menyembunyikan semua model PRO/VIP.
+
+Model tetap muncul dalam catalog, tetapi locked.
+
+Contoh:
+
+🔒 Claude Opus 5.5
+Anthropic · PRO
+
+Context 200K
+Credit
+$1.00 input
+$1.50 output
+
+[ Upgrade to PRO ]
+
+Jika model membutuhkan VIP:
+
+🔒 Premium Model
+OpenAI · VIP
+
+[ Upgrade to VIP ]
+
+Jika user memiliki entitlement:
+
+✓ Available
+
+[ Use model ]
+
+Access state harus berasal dari entitlement/account data yang sebenarnya.
+
+Jangan hardcode user tier.
+
+---
+
+11. MODEL CARD
+
+Model card harus lebih bersih daripada UI lama.
+
+Informasi utama:
+
+- model name
+- vendor
+- access tier
+- billing type
+- context
+- pricing
+- capabilities
+- status
+- availability
+
+Jangan menampilkan seluruh statistik teknis sekaligus di card.
+
+Informasi seperti:
+
+- cache hit
+- latency
+- uptime
+- request count
+- detailed monitoring
+
+lebih cocok berada di Model Details.
+
+---
+
+12. MODEL DETAILS
+
+Pertahankan konsep Model Details yang sudah ada.
+
+Model detail harus memiliki:
+
+Header
+
+Claude Opus 5.5
+Anthropic
+PRO 🔒
+
+Availability
+
+Tampilkan:
+
+- uptime
+- error rate
+- response latency
+- generation speed
+- cache hit
+- monitored window
+
+24-hour timeline
+
+Pertahankan monitoring 24 jam yang sudah tersedia.
+
+Gunakan visual timeline yang clean dan mudah dipahami.
+
+Specifications
+
+Tampilkan:
+
+Vendor
+Server
+Runtime
+Context
+Input price
+Output price
+Tier
+Billing
+RPM
+Added date
+Capabilities
+
+CTA
+
+CTA harus berdasarkan access state.
+
+Free + PRO model:
+
+🔒 Upgrade to PRO
+
+PRO + VIP model:
+
+🔒 Upgrade to VIP
+
+User dengan akses:
+
+✓ Use this model
+
+---
+
+13. UPGRADE FLOW
+
+Jika user menekan model locked:
+
+Jangan langsung memaksa pembayaran.
+
+Buka informasi plan yang dibutuhkan.
+
+Contoh:
+
+Claude Opus 5.5 requires PRO
+
+PRO includes:
+✓ Access to this model
+✓ 75M token quota
+✓ API access
+✓ ...
+ 
+[ View PRO Plan ]
+
+Kemudian:
+
+View Plan
+↓
+Plan Details
+↓
+Review Order
+↓
+Payment
+
+---
+
+14. PRICING / SUBSCRIBE PAGE
+
+Redesign total halaman Subscribe.
+
+Saat ini sistem sudah memiliki:
+
+- plan
+- normal price
+- sale price
+- discount
+- token bonus
+- AI credit
+- RPM
+- duration
+- stock
+- max purchase
+- ownership status
+- order history
+
+Pertahankan seluruh functionality tersebut.
+
+Tetapi tampilkan sebagai pricing experience modern.
+
+Contoh:
+
+Choose your plan
+
+FREE
+PRO
+VIP
+
+Setiap plan harus menjelaskan:
+
+- harga
+- durasi
+- token
+- credit
+- RPM
+- model access
+- API access
+- fitur lain
+- batas pembelian
+- event discount
+- stock jika memang digunakan
+
+---
+
+15. PLAN DETAIL
+
+Ketika user memilih plan, jangan langsung masuk payment.
+
+Buat halaman/modal detail:
+
+PRO
+
+Rp99.000 / 30 days
+
+What's included?
+
+Models
+✓ PRO models
+✓ Free models
+
+Usage
+✓ 75M token quota
+✓ ...
+
+API
+✓ API access
+
+Credit
+✓ $X AI Credit
+
+Limits
+✓ ...
+
+Duration
+✓ 30 days
+
+---
+
+16. REVIEW ORDER — WAJIB
+
+Ini adalah perubahan penting.
+
+Flow harus menjadi:
+
+Plan
+↓
+Plan Details
+↓
+Review Order
+↓
+Confirm
+↓
+Payment
+↓
+Pending Verification
+↓
+Approved
+↓
+Active
+
+Review order harus menampilkan:
+
+Review your order
+
+Plan
+PRO
+
+Duration
+30 days
+
+Included
+✓ ...
+✓ ...
+✓ ...
+
+Normal price
+RpXXX
+
+Discount
+-RpXXX
+
+Total
+RpXXX
+
+Payment method
+...
+
+[ Back ]
+[ Confirm & Continue ]
+
+Jangan membuat user langsung membeli tanpa melihat detail paket.
+
+---
+
+17. PAYMENT STATUS
+
+Pertahankan sistem verifikasi admin.
+
+Gunakan status yang jelas:
+
+Pending
+Paid
+Rejected
+Expired
+Refunded
+
+Setelah user membayar:
+
+Payment pending verification
+
+Jangan menganggap plan aktif sebelum backend mengonfirmasi pembayaran.
+
+Setelah approved:
+
+Payment successful
+PRO is now active
+
+---
+
+18. ORDER HISTORY
+
+Redesign bagian:
+
+Pesanan saya
+
+Menjadi:
+
+Order History
+
+Setiap order tampilkan:
+
+- plan
+- amount
+- payment method
+- date
+- status
+
+Gunakan status badge:
+
+Paid
+Pending
+Rejected
+Expired
+Refunded
+
+---
+
+19. AI CREDIT
+
+Pertahankan sistem credit yang sudah ada.
+
+Tampilkan:
+
+AI Credit
+
+$144.39 remaining
+
+Used
+$81.1155
+
+Total
+$225.50
+
+Tambahkan akses ke transaction history jika backend sudah mendukung.
+
+Jika transaction history belum ada, jangan membuat fake history.
+
+---
+
+20. USAGE / AI USAGE
+
+Pertahankan usage dashboard.
+
+Tampilkan:
+
+- request
+- tokens
+- credit
+- errors
+- prompt tokens
+- output tokens
+- daily usage
+- model usage
+
+Gunakan chart yang modern dan mudah dibaca.
+
+Model paling banyak digunakan harus tetap tersedia.
+
+Error information juga harus tetap terlihat.
+
+---
+
+21. API PAGE
+
+Karena PiercingBlow sudah memiliki API gateway dan Base URL, buat API page yang profesional.
+
+Contoh:
+
+API
+
+Base URL
+https://...
+
+API Keys
+
+sk-************
+
+[ Create API Key ]
+
+Documentation
+
+Quick Start
+Authentication
+Models
+Chat Completions
+Errors
+Rate Limits
+
+Jangan mengubah API contract yang sudah berjalan.
+
+Jika documentation existing belum lengkap, buat UI documentation berdasarkan API yang benar-benar tersedia di project.
+
+Jangan mengarang endpoint.
+
+---
+
+22. CHAT
+
+Redesign Chat menjadi AI chat interface modern.
+
+Harus mendukung existing functionality:
+
+- model selection
+- conversation
+- streaming jika existing
+- message history
+- error handling
+- model availability
+- token/usage jika sudah tersedia
+
+Model selector harus menunjukkan:
+
+Claude Opus 5.5 🔒
+GPT ...
+Gemini ...
+
+Jika user memilih locked model:
+
+Requires PRO
+[ Upgrade ]
+
+---
+
+23. DISCORD
+
+Jangan menghapus Discord AI Assistant.
+
+Masukkan ke area:
+
+Integrations
+
+atau Account/Settings.
+
+Tampilkan:
+
+Discord
+Connected
+
+Status: Active
+
+[ Manage ]
+
+Pertahankan functionality existing.
+
+---
+
+24. SETTINGS
+
+Redesign Settings menjadi struktur web modern:
+
+Settings
+
+General
+Appearance
+Account
+Security
+API
+Notifications
+Integrations
+Billing
+
+Gunakan section yang jelas.
+
+---
+
+25. ACCOUNT
+
+Pertahankan informasi seperti:
+
+Username
+Discord
+Tier
+Membership status
+Token quota
+AI credit
+Expiration
+
+Tetapi tampilkan lebih clean.
+
+---
+
+26. EVENT / NEW YEAR SYSTEM
+
+Frontend harus siap untuk event pricing.
+
+Jangan hardcode event November/New Year di UI.
+
+Gunakan data dari backend yang sudah tersedia jika memungkinkan.
+
+Support:
+
+- event title
+- banner
+- start date
+- end date
+- countdown
+- normal price
+- sale price
+- discount
+- stock
+- max purchase
+- plan benefits
+
+Contoh:
+
+🎉 NEW YEAR SALE
+
+Limited-time pricing
+Ends in 03:21:42
+
+PRO
+Rp99.000 → Rp69.000
+
+[ Get PRO ]
+
+Countdown harus menggunakan waktu yang benar dari backend/server jika data tersedia.
+
+---
+
+27. DESIGN SYSTEM
+
+Buat/rapikan design system global.
+
+Standarisasi:
+
+- colors
+- typography
+- spacing
+- radius
+- shadows
+- buttons
+- inputs
+- cards
+- badges
+- dialogs
+- bottom sheets
+- tabs
+- navigation
+- loading indicators
+- skeleton
+- empty states
+- error states
+- success states
+
+Jangan membuat setiap page memiliki style sendiri.
+
+Semua harus terasa sebagai satu produk.
+
+---
+
+28. UX RULES
+
+Gunakan hierarchy yang jelas.
+
+Hindari:
+
+- terlalu banyak badge
+- terlalu banyak border
+- terlalu banyak nested cards
+- terlalu banyak gradient
+- teks terlalu kecil
+- tombol terlalu kecil
+- informasi penting tersembunyi
+- modal bertingkat yang membingungkan
+- layout yang hanya cocok mobile
+- horizontal overflow
+- text overflow
+- hardcoded width
+
+---
+
+29. LOADING / ERROR / EMPTY STATE
+
+Setiap halaman harus memiliki state:
+
+Loading
+Loaded
+Empty
+Error
+Unauthorized
+Unavailable
+Locked
+
+Jangan hanya menampilkan blank screen jika API gagal.
+
+Error harus informatif tetapi tidak membocorkan informasi sensitif.
+
+---
+
+30. ACCESSIBILITY
+
+Pastikan:
+
+- contrast cukup
+- text readable
+- touch target cukup besar
+- keyboard navigation jika relevan
+- semantic labels
+- focus state
+- tidak bergantung hanya pada warna untuk menunjukkan status
+
+---
+
+31. PERFORMANCE
+
+Karena Flutter Web:
+
+- hindari rebuild yang tidak perlu
+- gunakan lazy loading/list virtualization jika diperlukan
+- jangan load seluruh model detail sekaligus
+- jangan melakukan API call berulang tanpa alasan
+- cache data yang memang aman untuk dicache
+- jangan membuat animasi berat
+- jangan menambahkan dependency hanya untuk mempercantik UI jika tidak diperlukan
+
+---
+
+32. CODE QUALITY
+
+Kode harus:
+
+- production-ready
+- modular
+- maintainable
+- typed
+- tidak duplicate
+- tidak menggunakan placeholder
+- tidak menggunakan TODO sebagai pengganti implementasi
+- tidak mengarang API
+- tidak menghapus functionality existing
+- tidak memecahkan existing flow
+
+Jika ada widget yang terlalu besar, pecah menjadi reusable components.
+
+Contoh:
+
+ModelCard
+ModelBadge
+ModelStatus
+ModelPricing
+ModelMonitoring
+PlanCard
+PlanFeatureList
+OrderReview
+PaymentStatus
+UsageChart
+CreditBalance
+
+Gunakan naming yang konsisten dengan architecture project existing.
+
+---
+
+33. JANGAN MEMBUAT MOCK IMPLEMENTATION
+
+Jangan melakukan hal seperti:
+
+final models = [...]
+
+untuk menggantikan API production.
+
+Jangan:
+
+- fake subscription
+- fake payment success
+- fake credit
+- fake token balance
+- fake model status
+- fake uptime
+- fake API keys
+
+Gunakan data existing.
+
+Jika sebuah feature memang belum didukung backend, buat UI abstraction yang aman tanpa berpura-pura bahwa feature tersebut sudah bekerja.
+
+---
+
+34. MIGRATION STRATEGY
+
+Kerjakan secara bertahap:
+
+Phase 1
+
+Audit codebase dan architecture.
+
+Phase 2
+
+Design system + global theme.
+
+Phase 3
+
+Global navigation + responsive shell.
+
+Phase 4
+
+Dashboard.
+
+Phase 5
+
+Models + vendor filtering.
+
+Phase 6
+
+Model Details + monitoring.
+
+Phase 7
+
+Locked model + entitlement UX.
+
+Phase 8
+
+Pricing + plan details.
+
+Phase 9
+
+Review Order + payment flow.
+
+Phase 10
+
+Usage + AI Credit.
+
+Phase 11
+
+API dashboard.
+
+Phase 12
+
+Chat.
+
+Phase 13
+
+Settings + Account + Discord.
+
+Phase 14
+
+Event/New Year system.
+
+Phase 15
+
+Responsive QA + performance + regression testing.
+
+---
+
+35. REGRESSION CHECK
+
+Setelah implementasi selesai:
+
+Test minimal:
+
+Authentication
+
+- login
+- logout
+- session
+- account loading
+
+Models
+
+- list
+- search
+- vendor filter
+- detail
+- locked model
+- available model
+- pricing
+- monitoring
+
+Subscription
+
+- Free
+- PRO
+- VIP
+- owned plan
+- expired plan
+- sale price
+- stock
+- max purchase
+
+Payment
+
+- order creation
+- pending
+- paid
+- rejected
+- expired
+- activation
+
+Credit
+
+- balance
+- deduction
+- insufficient credit
+- usage
+
+API
+
+- API key
+- Base URL
+- model access
+- authentication
+
+Chat
+
+- model selection
+- locked model
+- available model
+- errors
+- streaming if supported
+
+Responsive
+
+- desktop
+- tablet
+- mobile
+
+---
+
+36. IMPORTANT EXECUTION RULE
+
+Jangan berhenti setelah membuat mockup atau beberapa halaman.
+
+Saya meminta full implementation terhadap existing project.
+
+Jika menemukan masalah architecture selama redesign:
+
+1. identifikasi root cause
+2. perbaiki secara modular
+3. pastikan tidak merusak feature existing
+4. lanjutkan implementation
+
+Jangan memberikan saya sekadar:
+
+«"Berikut contoh kode..."»
+
+Saya membutuhkan perubahan nyata pada project.
+
+---
+
+37. FINAL QUALITY BAR
+
+Sebelum menyatakan selesai, pastikan:
+
+- seluruh halaman menggunakan design system baru
+- navigation konsisten
+- responsive
+- tidak ada overflow
+- tidak ada broken route
+- tidak ada broken API integration
+- tidak ada fake data
+- subscription flow sudah memiliki review step
+- locked model memiliki CTA upgrade
+- model catalog menggunakan vendor sebagai kategori utama
+- PRO/VIP tetap terlihat sebagai access badge
+- model detail tetap memiliki monitoring
+- API tetap bekerja
+- credit tetap bekerja
+- token quota tetap bekerja
+- RPM tetap bekerja
+- Discord tetap bekerja
+- order history tetap bekerja
+- payment status tetap bekerja
+- existing backend contract tidak rusak
+
+Setelah implementasi, lakukan final audit terhadap seluruh project dan perbaiki error yang ditemukan.
+
+Prioritas:
+
+Functionality
+>
+Correctness
+>
+UX
+>
+Responsive
+>
+Visual polish
+
+Jangan mengorbankan functionality hanya demi visual.
+
+Target akhirnya adalah:
+
+«PiercingBlow terasa seperti produk AI SaaS/API profesional yang siap digunakan dan dijual, bukan sekadar aplikasi Flutter Web.»

@@ -11,7 +11,12 @@ rem  - Hasil build : build\web
 rem  - Butuh Flutter SDK di C:\flutter_sdk\flutter
 rem ============================================================
 
-set "FLUTTER_BIN=C:\flutter_sdk\flutter\bin"
+rem Cari Flutter: utamakan yang ada di PATH, lalu lokasi instalasi umum.
+set "FLUTTER_BIN="
+for /f "delims=" %%i in ('where flutter 2^>nul') do if not defined FLUTTER_BIN set "FLUTTER_BIN=%%~dpi"
+if not defined FLUTTER_BIN if exist "C:\src\flutter\bin\flutter.bat" set "FLUTTER_BIN=C:\src\flutter\bin\"
+if not defined FLUTTER_BIN if exist "C:\flutter\bin\flutter.bat" set "FLUTTER_BIN=C:\flutter\bin\"
+if not defined FLUTTER_BIN if exist "C:\flutter_sdk\flutter\bin\flutter.bat" set "FLUTTER_BIN=C:\flutter_sdk\flutter\bin\"
 set "PROJECT=%~dp0"
 
 echo ============================================
