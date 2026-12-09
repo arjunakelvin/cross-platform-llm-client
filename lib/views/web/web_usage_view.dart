@@ -45,7 +45,6 @@ class _WebUsageViewState extends State<WebUsageView> {
   @override
   Widget build(BuildContext context) {
     final settings = Get.find<SettingsController>();
-    final usage = settings.usageStats.value;
     return WebPage(
       eyebrow: 'Platform',
       title: 'Usage',
@@ -60,6 +59,7 @@ class _WebUsageViewState extends State<WebUsageView> {
         ),
       ],
       child: Obx(() {
+        final usage = settings.usageStats.value;
         final totals = usage?.totals;
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
