@@ -12,6 +12,7 @@ import '../../core/ui.dart'
 import '../../core/web_style.dart';
 import '../../services/file_safety.dart' show isSafeMediaBytes;
 import '../../services/plans_service.dart';
+import '../../views/web/web_nav_intent.dart';
 import '../../widgets/web/web_ui.dart';
 
 // Tab **Pricing** — daftar paket + pesanan + alur beli.
@@ -67,6 +68,39 @@ class _WebPricingViewState extends State<WebPricingView> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
+              Obx(() {
+                final tier = WebNavIntent.pricingTier.value;
+                if (tier.isEmpty) return const SizedBox.shrink();
+                final label = tier.toUpperCase();
+                final t = WebTokens.of(context);
+                return Container(
+                  padding: const EdgeInsets.all(WebSpace.lg),
+                  decoration: BoxDecoration(
+                    color: t.accentSoft,
+                    borderRadius: WebRadius.card,
+                    border: Border.all(color: t.accent.withValues(alpha: 0.35)),
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(Icons.lock_open_rounded, size: 18, color: t.accent),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Text(
+                          'A model requires $label. Compare plans below to unlock it.',
+                          style: t.body,
+                        ),
+                      ),
+                      WebIconButton(
+                        icon: Icons.close_rounded,
+                        tooltip: 'Dismiss',
+                        tiny: true,
+                        onPressed: () => WebNavIntent.pricingTier.value = '',
+                      ),
+                    ],
+                  ),
+                );
+              }),
+              const SizedBox(height: WebSpace.md),
               if (plans == null)
                 const SizedBox(
                   height: 120,

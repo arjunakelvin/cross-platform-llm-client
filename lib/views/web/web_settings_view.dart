@@ -36,7 +36,7 @@ class _WebSettingsViewState extends State<WebSettingsView> {
       eyebrow: 'Preferences',
       title: 'Settings',
       subtitle: 'General, appearance, account and security.',
-      child: Column(
+      child: Obx(() => Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           WebSection(
@@ -142,7 +142,7 @@ class _WebSettingsViewState extends State<WebSettingsView> {
             ),
           ),
         ],
-      ),
+      )),
     );
   }
 }

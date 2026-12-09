@@ -36,14 +36,14 @@ class _WebApiViewState extends State<WebApiView> {
       subtitle:
           'OpenAI-compatible access to the same models that power the app.',
       actions: [
-        WebButton(
+        Obx(() => WebButton(
           label: s.hasUserApiKey ? 'Create another key' : 'Create API key',
           icon: Icons.vpn_key_outlined,
           busy: s.apiKeyBusy.value,
           onPressed: s.isLoggedInForApiKey
               ? () => _createKey(context)
               : null,
-        ),
+        )),
       ],
       child: Obx(() {
         final loggedIn = s.isLoggedInForApiKey;
