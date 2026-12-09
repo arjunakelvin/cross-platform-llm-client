@@ -14,6 +14,7 @@ import '../core/response_variants.dart';
 import '../controllers/home_controller.dart';
 import '../controllers/workspace_controller.dart';
 import '../services/cluster_service.dart';
+import '../services/context_window.dart';
 import '../services/inference_service.dart';
 import '../services/local_image_service.dart';
 import '../ffi/sd_ffi_bindings.dart'
@@ -285,25 +286,48 @@ class ChatView extends GetView<ChatController> {
             );
           }),
         Obx(() {
-          if (controller.messages.isEmpty) return const SizedBox.shrink();
           final usage = _contextUsage();
           if (usage == null) return const SizedBox.shrink();
-          final warn = usage.pct >= 0.75;
-          return IconButton(
-            tooltip: 'Context ${(usage.pct * 100).round()}% used',
+          final warn = usage.nearLimit;
+          final wide = MediaQuery.sizeOf(context).width >= 760;
+          return TextButton(
+            style: TextButton.styleFrom(
+              padding: EdgeInsets.symmetric(horizontal: wide ? 8 : 4),
+              minimumSize: const Size(0, 34),
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            ),
             onPressed: () => _showModelSheet(context),
-            icon: SizedBox(
-              width: 18,
-              height: 18,
-              child: CircularProgressIndicator(
-                value: usage.pct < 0.02 ? 0.02 : usage.pct,
-                strokeWidth: 2.4,
-                strokeCap: StrokeCap.round,
-                backgroundColor: _sep(context),
-                color: warn
-                    ? const Color(0xFFFF9500)
-                    : Theme.of(context).hintColor,
-              ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                SizedBox(
+                  width: 18,
+                  height: 18,
+                  child: CircularProgressIndicator(
+                    value: usage.pct < 0.02 ? 0.02 : usage.pct,
+                    strokeWidth: 2.4,
+                    strokeCap: StrokeCap.round,
+                    backgroundColor: _sep(context),
+                    color: warn
+                        ? const Color(0xFFFF9500)
+                        : Theme.of(context).hintColor,
+                  ),
+                ),
+                if (wide) ...[
+                  const SizedBox(width: 7),
+                  Text(
+                    usage.label,
+                    style: GoogleFonts.inter(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w500,
+                      color: warn
+                          ? const Color(0xFFFF9500)
+                          : Theme.of(context).hintColor,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+                  ),
+                ],
+              ],
             ),
           );
         }),
@@ -420,26 +444,8 @@ class ChatView extends GetView<ChatController> {
     );
   }
 
-  /// Local context-window usage, or null when it doesn't apply.
-  ({int used, int total, double pct})? _contextUsage() {
-    final settings = Get.find<SettingsController>();
-    final inf = Get.find<InferenceService>();
-    if (settings.inferenceMode.value != 'local' || !inf.isModelLoaded.value) {
-      return null;
-    }
-    final total = inf.contextTokensTotal.value > 0
-        ? inf.contextTokensTotal.value
-        : settings.contextSize.value;
-    final est =
-        controller.messages.fold<int>(0, (s, m) => s + m.content.length);
-    final used = (inf.contextTokensUsed.value > 0
-            ? inf.contextTokensUsed.value
-            : (est / 4).ceil())
-        .clamp(0, total)
-        .toInt();
-    final pct = total == 0 ? 0.0 : (used / total).clamp(0.0, 1.0).toDouble();
-    return (used: used, total: total, pct: pct);
-  }
+  /// Context-window usage for the active model, or null when unknown.
+  ContextUsage? _contextUsage() => controller.contextUsage;
 
   // ── Model sheet ──
   void _showModelSheet(BuildContext context) {
@@ -510,7 +516,7 @@ class ChatView extends GetView<ChatController> {
                               fontWeight: FontWeight.w600,
                               color: muted)),
                     ),
-                    Text('${_fmtK(usage.used)} / ${_fmtK(usage.total)} tokens',
+                    Text('${usage.used} / ${usage.window} tokens',
                         style: GoogleFonts.inter(
                             fontSize: 13,
                             color: warn ? const Color(0xFFFF9500) : muted,
@@ -530,10 +536,36 @@ class ChatView extends GetView<ChatController> {
                       color: warn ? const Color(0xFFFF9500) : _appleBlue(ctx),
                     ),
                   ),
-                  if (warn) ...[
+                  const SizedBox(height: 8),
+                  Text(
+                      warn
+                          ? 'Hampir penuh — pesan lama akan diringkas otomatis '
+                              'pada pesan berikutnya.'
+                          : 'Pesan lama diringkas otomatis saat context hampir '
+                              'penuh, lalu chat lanjut tanpa mulai ulang.',
+                      style: GoogleFonts.inter(fontSize: 12.5, color: muted)),
+                  if (controller.messages.length > 3) ...[
                     const SizedBox(height: 8),
-                    Text('Almost full. Start a new chat for best results.',
-                        style: GoogleFonts.inter(fontSize: 12.5, color: muted)),
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: TextButton.icon(
+                        style: TextButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(horizontal: 8),
+                          minimumSize: const Size(0, 32),
+                          foregroundColor: _appleBlue(ctx),
+                        ),
+                        onPressed: () {
+                          Navigator.pop(ctx);
+                          controller.compactContext(
+                              reason: 'kompaksi manual dari menu context');
+                        },
+                        icon: const Icon(Icons.compress_rounded, size: 16),
+                        label: Text('Ringkas sekarang',
+                            style: GoogleFonts.inter(
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w600)),
+                      ),
+                    ),
                   ],
                 ],
                 const SizedBox(height: 24),
@@ -1445,11 +1477,6 @@ class ChatView extends GetView<ChatController> {
     return false;
   }
 
-  String _fmtK(int v) => v >= 1000000
-      ? '${(v / 1000000).toStringAsFixed(1)}M'
-      : v >= 1000
-          ? '${(v / 1000).toStringAsFixed(1)}K'
-          : v.toString();
 }
 
 // ── Attach Button ──

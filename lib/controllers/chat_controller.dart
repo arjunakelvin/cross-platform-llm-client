@@ -29,6 +29,7 @@ import '../ffi/sd_ffi_bindings.dart'
 import '../services/hive_service.dart';
 import '../services/inference_service.dart';
 import '../services/cloud_service.dart';
+import '../services/context_window.dart';
 import '../services/dashboard_config_service.dart';
 import '../services/file_safety.dart';
 import '../services/local_image_service.dart';
@@ -777,10 +778,13 @@ class ChatController extends GetxController {
 
     // Context penuh tidak lagi memblokir chat: ringkas otomatis dengan penanda
     // `------------session complicat-------------`, lalu lanjutkan request.
+    // Aturan sama seperti opencode: begitu percakapan mendekati batas, isi
+    // lama diringkas dan context kembali kecil (reset ke ringkasan).
     final modelContext = _activeModelContextSize;
     if (modelContext > 0) {
       final estimated = _estimateConversationTokens(effectiveText);
-      if (contextExhausted.value || estimated >= modelContext * 0.9) {
+      if (contextExhausted.value ||
+          shouldCompactContext(estimated, modelContext)) {
         await compactContext(
           reason: contextExhausted.value
               ? 'context ditandai penuh oleh gateway'
@@ -1940,46 +1944,67 @@ class ChatController extends GetxController {
     return null;
   }
 
+  /// Ukuran context window model yang aktif (token). 0 = tidak diketahui.
+  ///
+  /// Untuk model dari dashboard admin (server/gateway) dipakai `contextSize`
+  /// yang diatur admin. Untuk model lokal native dipakai context engine-nya
+  /// sendiri. Provider API luar (OpenAI/Anthropic/Gemini/…) memakai ukuran
+  /// umum provider tersebut.
   int get _activeModelContextSize {
-    if (!Get.isRegistered<DashboardConfigService>()) return 0;
-    final config = Get.find<DashboardConfigService>();
-    if (config.models.isEmpty) return 0;
     final settings = Get.find<SettingsController>();
-    // Context hanya relevan untuk model yang lewat gateway/lokal.
-    if (settings.inferenceMode.value == 'cloud' &&
-        settings.cloudProvider.value != 'local') {
-      return 0;
-    }
     // Model native di perangkat punya context sendiri (bukan dari dashboard).
     if (settings.inferenceMode.value == 'local' &&
         !settings.localAiViaGateway &&
         Get.find<InferenceService>().isModelLoaded.value) {
-      return 0;
+      return Get.find<InferenceService>().contextTokensTotal.value > 0
+          ? Get.find<InferenceService>().contextTokensTotal.value
+          : settings.contextSize.value;
     }
+
+    final localProvider = settings.cloudProvider.value == 'local';
+
     final wanted = <String>{
       settings.localCloudModel.value.trim(),
       settings.selectedCloudModelName.trim(),
     }..removeWhere((value) => value.isEmpty);
-    if (wanted.isEmpty) return 0;
-    for (final model in config.models) {
-      if (wanted.contains(model.modelId) ||
-          wanted.contains(model.name) ||
-          (model.backendModelId.isNotEmpty &&
-              wanted.contains(model.backendModelId))) {
-        return model.contextSize;
+
+    if (Get.isRegistered<DashboardConfigService>() && wanted.isNotEmpty) {
+      final config = Get.find<DashboardConfigService>();
+      for (final model in config.models) {
+        if (wanted.contains(model.modelId) ||
+            wanted.contains(model.name) ||
+            (model.backendModelId.isNotEmpty &&
+                wanted.contains(model.backendModelId))) {
+          if (model.contextSize > 0) return model.contextSize;
+        }
       }
     }
-    return 0;
+
+    // Model gateway/local yang tidak ada di config admin → context default.
+    if (localProvider) return defaultContextForProvider('local');
+
+    // Provider API luar yang dipakai user dengan key sendiri.
+    return defaultContextForProvider(settings.cloudProvider.value);
   }
 
   /// Perkiraan token percakapan (≈4 karakter/token) termasuk pesan baru.
   int _estimateConversationTokens(String pendingText) {
-    var chars = _effectiveSystemPrompt.length + pendingText.length;
-    for (final message in messages) {
-      if (message.role != 'user' && message.role != 'assistant') continue;
-      chars += message.content.length + 8;
-    }
-    return chars <= 0 ? 0 : (chars / 4).ceil() + 8;
+    return estimateConversationTokens(
+      systemChars: _effectiveSystemPrompt.length,
+      messageChars: messages
+          .where((m) => m.role == 'user' || m.role == 'assistant')
+          .map((m) => m.content.length),
+      pendingChars: pendingText.length,
+    );
+  }
+
+  /// Pemakaian context window saat ini untuk UI (web & seluruh platform).
+  /// Null kalau ukuran context model tidak diketahui.
+  ContextUsage? get contextUsage {
+    final window = _activeModelContextSize;
+    if (window <= 0) return null;
+    final used = _estimateConversationTokens(textController.text.trim());
+    return ContextUsage(used: used, window: window);
   }
 
   /// Ringkas percakapan yang sudah kepanjangan lalu reset context.

@@ -104,10 +104,18 @@ Isi **Gateway ID Cloudflare** kalau memakai gateway tertentu; untuk model
 | **Batas burst per akun & IP** | Selain RPM, gateway punya backstop anti-abuse per menit. User login dibatasi **per akun** (FREE 120, VIP 240, PRO 300 req/menit), tamu **per IP** (20). Batas per IP hanya backstop dengan default tinggi (600, diatur di **Privasi & anti-abuse**), jadi banyak user di satu WiFi/NAT tidak saling memblokir. Kelebihan batas dibalas **429** `code: ip_rate_limit` + `Retry-After`. |
 | **Normalisasi respons** | Respons Cloudflare `{result:{response}}`, REST universal `{result:{choices}}`, dan Anthropic `{content:[{text}],usage:{input_tokens,...}}` diubah Worker ke format OpenAI (non-stream & SSE), jadi aplikasi tidak perlu diubah. |
 
-> **Context penuh tidak bisa di-reset.** Kalau percakapan mencapai batas
-> context model, kolom chat diganti panel **hitung mundur reset** (00:00 UTC)
-> dan user harus memulai **chat baru** untuk melanjutkan. RPM juga memblokir
-> kolom chat dengan hitung mundur sampai reset periode.
+**Context window ala opencode (web & semua platform).** Header chat menampilkan
+pemakaian context model aktif (mis. `6.2K / 128K`) dengan ring progres. Saat
+percakapan mendekati batas (85% dari jendela yang bisa dipakai), pesan lama
+**otomatis diringkas** menjadi penanda `------------session complicat-------------`
+berisi ringkasan, lalu context kembali kecil dan chat berlanjut tanpa perlu
+mulai dari nol. Tombol **Ringkas sekarang** tersedia di panel context untuk
+kompaksi manual. Aturan yang sama berlaku untuk model dashboard (context dari
+admin) maupun provider API luar (context default provider).
+
+> **Batas RPM tetap memblokir sementara.** Kalau jatah request per periode
+> habis, kolom chat diganti panel **hitung mundur reset** sampai periode
+> berikutnya.
 
 ---
 
