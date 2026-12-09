@@ -9,7 +9,9 @@ class WebNavIntent {
   WebNavIntent._();
 
   /// 0 Dashboard, 1 Chat, 2 Models, 3 API, 4 Usage, 5 Pricing, 6 Settings.
-  static final RxInt activeTab = 0.obs;
+  /// Default landing: **Chat** (lebih natural untuk app AI); Dashboard
+  /// dibuka manual via tab / menu More kalau diperlukan.
+  static final RxInt activeTab = 1.obs;
 
   /// Tujuan upgrade dari model terkunci (dibaca halaman Pricing).
   static final RxString pricingTier = ''.obs;
