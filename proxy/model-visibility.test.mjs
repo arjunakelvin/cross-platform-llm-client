@@ -258,3 +258,75 @@ test('PRO bisa memakai model VIP dan model PRO', async () => {
     assert.equal(list.body.models.length, 1, `tierAccess ${tiers.join(',')}`);
   }
 });
+
+// ── Status model: active / maintenance / offline ───────────────────
+// Model maintenance/offline TETAP tampil dengan badge status, tapi request
+// ke model itu ditolak 503 supaya user tahu model sedang tidak bisa dipakai.
+
+test('model maintenance tetap tampil dengan healthStatus-nya', async () => {
+  const { store, env } = makeEnv();
+  seed(store, { healthStatus: 'maintenance' });
+
+  const res = await call(env, '/api/auth/config');
+  const body = await res.json();
+  assert.equal(res.status, 200);
+  assert.equal(body.models.length, 1);
+  assert.equal(body.models[0].healthStatus, 'maintenance');
+});
+
+test('model maintenance ditolak 503 saat dipanggil', async () => {
+  const { store, env } = makeEnv();
+  seed(store, { healthStatus: 'maintenance', healthNote: 'Ganti GPU' });
+
+  const res = await chat(env);
+  const body = await res.json();
+  assert.equal(res.status, 503);
+  assert.equal(body.code, 'model_maintenance');
+  assert.match(body.error, /maintenance/i);
+  assert.match(body.error, /Ganti GPU/);
+});
+
+test('model offline ditolak 503 dengan kode model_offline', async () => {
+  const { store, env } = makeEnv();
+  seed(store, { healthStatus: 'offline' });
+
+  const res = await chat(env);
+  const body = await res.json();
+  assert.equal(res.status, 503);
+  assert.equal(body.code, 'model_offline');
+});
+
+test('admin bisa mengubah status model lewat POST server-models', async () => {
+  const { store, env } = makeEnv();
+  seed(store);
+
+  const res = await call(env, '/api/admin/server-models', {
+    method: 'POST',
+    headers: { 'X-Admin-Key': ADMIN_KEY, 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      modelId: MODEL_ID,
+      healthStatus: 'maintenance',
+      healthNote: 'Perbaikan',
+    }),
+  });
+  assert.equal(res.status, 200);
+  const saved = JSON.parse(store.get('server_models'))[0];
+  assert.equal(saved.healthStatus, 'maintenance');
+  assert.equal(saved.healthNote, 'Perbaikan');
+  // enabled tidak berubah saat hanya status yang diubah.
+  assert.notEqual(saved.enabled, false);
+
+  const config = await (await call(env, '/api/auth/config')).json();
+  assert.equal(config.models[0].healthStatus, 'maintenance');
+
+  // Kembalikan ke active → request dilayani lagi (bukan 503).
+  await call(env, '/api/admin/server-models', {
+    method: 'POST',
+    headers: { 'X-Admin-Key': ADMIN_KEY, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ modelId: MODEL_ID, healthStatus: 'active' }),
+  });
+  // Kembali active: error yang muncul bukan lagi soal status model
+  // (upstream sungguhan tidak tersedia di test, jadi cukup cek kode error).
+  const chatBody = await (await chat(env)).json();
+  assert.doesNotMatch(JSON.stringify(chatBody), /model_maintenance|model_offline/);
+});

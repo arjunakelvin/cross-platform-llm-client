@@ -102,6 +102,12 @@ class AdminModelInfo {
   /// Model reasoning/thinking butuh minimal 4096 token output.
   final bool reasoning;
 
+  /// True kalau model bisa dipakai sekarang (tidak maintenance/offline).
+  bool get isAvailable => switch (healthStatus.toLowerCase()) {
+        'maintenance' || 'offline' || 'down' => false,
+        _ => true,
+      };
+
   Color get healthColor => switch (healthStatus.toLowerCase()) {
         'busy' || 'degraded' || 'slow' => const Color(0xFFF5A524),
         'maintenance' || 'offline' || 'down' => const Color(0xFFE5484D),
@@ -110,7 +116,8 @@ class AdminModelInfo {
 
   String get healthLabel => switch (healthStatus.toLowerCase()) {
         'busy' || 'degraded' || 'slow' => 'Busy',
-        'maintenance' || 'offline' || 'down' => 'Maintenance',
+        'maintenance' => 'Maintenance',
+        'offline' || 'down' => 'Offline',
         _ => 'Online',
       };
 

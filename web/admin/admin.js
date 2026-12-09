@@ -1969,6 +1969,53 @@ function capabilityChips(model) {
     '</span>';
 }
 
+/// Status operasional model: `active` (default), `maintenance`, `offline`.
+/// Dipakai untuk badge di admin & dipropagasikan ke aplikasi user.
+function normalizeHealth(value) {
+  const raw = String(value == null ? '' : value).trim().toLowerCase();
+  if (raw === 'maintenance') return 'maintenance';
+  if (raw === 'offline' || raw === 'down') return 'offline';
+  return 'active';
+}
+
+function healthMeta(value, note) {
+  const status = normalizeHealth(value);
+  const label = status === 'maintenance' ? 'Maintenance'
+    : (status === 'offline' ? 'Offline' : 'Active');
+  const cls = status === 'maintenance' ? 'warn'
+    : (status === 'offline' ? 'off' : 'on');
+  return { status, label, cls, note: String(note || '').trim() };
+}
+
+function healthBadge(model) {
+  const meta = healthMeta(model && model.healthStatus, model && model.healthNote);
+  return '<span class="tag ' + meta.cls + '"' +
+    (meta.note ? ' title="' + escapeAttr(meta.note) + '"' : '') + '>' +
+    meta.label + '</span>';
+}
+
+/// Select status untuk baris daftar model (perubahan langsung tersimpan).
+function healthSelectRow(modelId, value) {
+  const cur = normalizeHealth(value);
+  const opts = [['active', 'Active'], ['maintenance', 'Maintenance'],
+    ['offline', 'Offline']];
+  return '<select class="health-select st-' + cur + '" data-model-health="' +
+    escapeAttr(modelId) + '" title="Status model">' +
+    opts.map(([id, text]) =>
+      '<option value="' + id + '"' + (cur === id ? ' selected' : '') + '>' +
+      text + '</option>').join('') + '</select>';
+}
+
+function healthSelect(field, value) {
+  const cur = normalizeHealth(value);
+  const opts = [['active', 'Active'], ['maintenance', 'Maintenance'],
+    ['offline', 'Offline']];
+  return '<select data-f="' + escapeAttr(field) + '" title="Status model">' +
+    opts.map(([id, text]) =>
+      '<option value="' + id + '"' + (cur === id ? ' selected' : '') + '>' +
+      text + '</option>').join('') + '</select>';
+}
+
 const VENDORS = [
   ['auto', 'Auto — deteksi dari nama model'],
   ['anthropic', 'Anthropic'],
@@ -2036,7 +2083,8 @@ function modelRowHtml(model) {
     : '';
   return '<div class="model-row">' +
     '<div><b>' + title + '</b> ' +
-    '<span class="tag">' + escapeHtml(tiers) + '</span>' + activeTag + hiddenTag + vendorTag +
+    '<span class="tag">' + escapeHtml(tiers) + '</span>' + activeTag +
+    ' ' + healthBadge(model) + hiddenTag + vendorTag +
     (model.rpmEnabled !== false
       ? ' <span class="tag on">RPM</span>'
       : ' <span class="tag info">bebas RPM</span>') +
@@ -2049,6 +2097,7 @@ function modelRowHtml(model) {
     '<div class="price">' + escapeHtml(pricingLabel(model)) + '</div>' +
     capabilityChips(model) + '</div>' +
     '<div class="actions">' +
+    healthSelectRow(model.modelId, model.healthStatus) +
     '<button data-model-toggle="' + escapeAttr(model.modelId) + '" ' +
     'data-model-enabled="' + (hidden ? '0' : '1') + '">' +
     (hidden ? 'Tampilkan' : 'Sembunyikan') + '</button>' +
@@ -2172,21 +2221,139 @@ function renderGatewayServers() {
   }).join('');
 }
 
+/// Ringkasan + daftar semua model (VPS + provider API) dengan statusnya.
+function renderModelHealth() {
+  const list = $('modelHealthList');
+  const summary = $('modelHealthSummary');
+  if (!list) return;
+  // Kumpulkan entri seragam: { key, id, name, source, health, note }.
+  const entries = [];
+  for (const m of serverModels) {
+    entries.push({
+      kind: 'server',
+      id: String(m.modelId),
+      name: m.name || friendlyModelName(m.modelId),
+      source: m.serverName || 'Server VPS',
+      health: normalizeHealth(m.healthStatus),
+      note: m.healthNote || '',
+      enabled: m.enabled !== false,
+    });
+  }
+  for (const p of apiProviders) {
+    providerModelsOf(p).forEach((m, index) => {
+      entries.push({
+        kind: 'provider',
+        id: String(p.id) + '|' + index,
+        name: m.name || m.modelId,
+        source: (p.name || p.id) + ' · API',
+        health: normalizeHealth(m.healthStatus),
+        note: m.healthNote || '',
+        enabled: m.enabled !== false,
+      });
+    });
+  }
+  if (summary) {
+    const count = (st) => entries.filter((e) => e.health === st).length;
+    summary.innerHTML =
+      '<span class="mh-pill all">' + entries.length + ' model</span>' +
+      '<span class="mh-pill st-active">' + count('active') + ' active</span>' +
+      '<span class="mh-pill st-maintenance">' + count('maintenance') +
+      ' maintenance</span>' +
+      '<span class="mh-pill st-offline">' + count('offline') +
+      ' offline</span>';
+  }
+  if (!entries.length) {
+    list.innerHTML = '<div class="hint">Belum ada model di dashboard.</div>';
+    return;
+  }
+  // Urutkan: yang bermasalah dulu supaya cepat terlihat.
+  const order = { offline: 0, maintenance: 1, active: 2 };
+  const sorted = entries.slice().sort((a, b) =>
+    (order[a.health] ?? 3) - (order[b.health] ?? 3) ||
+    a.name.localeCompare(b.name));
+  list.innerHTML = sorted.map((e) => {
+    const attr = ' data-mh-kind="' + e.kind + '" data-mh-id="' +
+      escapeAttr(e.id) + '"';
+    return '<div class="mh-row">' +
+      '<div class="mh-info"><b>' + escapeHtml(e.name) + '</b>' +
+      healthBadge({ healthStatus: e.health, healthNote: e.note }) +
+      (e.enabled ? '' : '<span class="tag off">disembunyikan</span>') +
+      '<div class="mh-meta">' + escapeHtml(e.source) +
+      (e.note ? ' · ' + escapeHtml(e.note) : '') + '</div></div>' +
+      '<select class="health-select st-' + e.health + '"' + attr + '>' +
+      [['active', 'Active'], ['maintenance', 'Maintenance'],
+        ['offline', 'Offline']].map(([id, text]) =>
+        '<option value="' + id + '"' +
+        (e.health === id ? ' selected' : '') + '>' + text +
+        '</option>').join('') + '</select>' +
+      '</div>';
+  }).join('');
+}
+
+$('modelHealthList') && $('modelHealthList').addEventListener('change',
+  async (ev) => {
+    const sel = ev.target.closest('select[data-mh-kind]');
+    if (!sel) return;
+    const kind = sel.getAttribute('data-mh-kind');
+    const id = sel.getAttribute('data-mh-id');
+    const status = normalizeHealth(sel.value);
+    sel.classList.remove('st-active', 'st-maintenance', 'st-offline');
+    sel.classList.add('st-' + status);
+    const el = $('modelHealthStatus') || $('serverModelStatus');
+    try {
+      if (kind === 'server') {
+        await api('POST', '/api/admin/server-models', {
+          modelId: id, healthStatus: status,
+        });
+      } else {
+        const [providerId, indexRaw] = id.split('|');
+        const p = apiProviders.find((x) => String(x.id) === String(providerId));
+        if (!p) return;
+        const models = providerModelsOf(p).map((m, index) => ({
+          ...m,
+          healthStatus: index === Number(indexRaw)
+            ? status : normalizeHealth(m.healthStatus),
+        }));
+        await api('POST', '/api/admin/api-providers', {
+          id: p.id,
+          name: p.name,
+          baseUrl: p.baseUrl,
+          apiKey: '',
+          gatewayId: p.gatewayId || '',
+          format: p.format,
+          tierAccess: p.tierAccess,
+          enabled: p.enabled !== false,
+          models,
+        });
+        apiProviders = apiProviders.map((x) =>
+          String(x.id) === String(p.id) ? { ...x, models } : x);
+      }
+      await loadGatewayData(true);
+      setStatus(el, 'Status model → ' + healthMeta(status).label + '.', true);
+    } catch (e) {
+      await loadGatewayData(true).catch(() => {});
+      setStatus(el, String(e.message || e), false);
+    }
+  });
+
 async function loadGatewayData(silent) {
   try {
-    const [srv, mods, stats] = await Promise.all([
+    const [srv, mods, stats, providers] = await Promise.all([
       api('GET', '/api/admin/servers'),
       api('GET', '/api/admin/server-models'),
       api('GET', '/api/admin/model-stats').catch(() => ({ models: [] })),
+      api('GET', '/api/admin/api-providers').catch(() => ({ providers: [] })),
     ]);
     gatewayServers = srv.servers || [];
     serverModels = mods.models || [];
+    apiProviders = providers.providers || apiProviders;
     // Cache hit/miss & jumlah pemakaian per model.
     modelStats = {};
     for (const m of (stats && stats.models) || []) {
       if (m && m.modelId) modelStats[String(m.modelId)] = m;
     }
     renderGatewayServers();
+    renderModelHealth();
     if (!silent) {
       setStatus($('serverModelStatus'),
         gatewayServers.length + ' server · ' + serverModels.length + ' model', true);
@@ -2272,6 +2439,12 @@ function fillModelFormFrom(model) {
     $('smModeFree').checked = true;
   }
   $('smEnabled').checked = !model || model.enabled !== false;
+  if ($('smHealthStatus')) {
+    $('smHealthStatus').value = normalizeHealth(model && model.healthStatus);
+  }
+  if ($('smHealthNote')) {
+    $('smHealthNote').value = (model && model.healthNote) || '';
+  }
   const smEvent = $('smEventEndAt');
   if (smEvent) {
     const end = Number(model && model.eventEndAt) || 0;
@@ -2533,6 +2706,8 @@ $('saveModelEntry').addEventListener('click', async () => {
       // Kemampuan terdeteksi otomatis oleh Worker — tidak dikirim dari sini.
       vendor: $('smVendor') ? $('smVendor').value : 'auto',
       enabled: $('smEnabled').checked,
+      healthStatus: ($('smHealthStatus') || {}).value || 'active',
+      healthNote: (($('smHealthNote') || {}).value || '').trim(),
       eventEndAt,
     });
     await loadGatewayData(true);
@@ -2548,6 +2723,32 @@ $('cancelModelDialog').addEventListener('click', closeModelDialog);
 $('modelDialog').addEventListener('cancel', (ev) => {
   ev.preventDefault();
   closeModelDialog();
+});
+
+// Ubah status model langsung dari daftar (Active / Maintenance / Offline).
+$('gatewayServerList').addEventListener('change', async (ev) => {
+  const sel = ev.target.closest('select[data-model-health]');
+  if (!sel) return;
+  const modelId = sel.getAttribute('data-model-health');
+  const model = serverModels.find((m) =>
+    String(m.modelId) === String(modelId));
+  if (!model) return;
+  const status = normalizeHealth(sel.value);
+  sel.classList.remove('st-active', 'st-maintenance', 'st-offline');
+  sel.classList.add('st-' + status);
+  try {
+    await api('POST', '/api/admin/server-models', {
+      modelId: model.modelId,
+      healthStatus: status,
+    });
+    await loadGatewayData(true);
+    setStatus($('serverModelStatus'),
+      'Status "' + (model.name || model.modelId) + '" → ' +
+      healthMeta(status).label + '.', true);
+  } catch (e) {
+    await loadGatewayData(true).catch(() => {});
+    setStatus($('serverModelStatus'), String(e.message || e), false);
+  }
 });
 
 $('resetServerForm').addEventListener('click', resetServerForm);
@@ -2690,6 +2891,14 @@ function providerModelRowHtml(model) {
         '<input type="date" data-f="eventEndAt" style="width:150px" ' +
           'value="' + escapeAttr(m.eventEndAt ? new Date(Number(m.eventEndAt)).toISOString().slice(0, 10) : '') + '">' +
       '</div>' +
+      '<div style="width:100%;display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:2px">' +
+        '<label style="margin:0;font-size:11px;color:var(--muted);white-space:nowrap">Status model</label>' +
+        healthSelect('healthStatus', m.healthStatus) +
+        '<input type="text" data-f="healthNote" maxlength="240" ' +
+          'value="' + escapeAttr(m.healthNote || '') + '" ' +
+          'placeholder="Catatan status (opsional, tampil di pesan error user)" ' +
+          'style="flex:1;min-width:180px">' +
+      '</div>' +
       '<div style="width:100%;font-size:10.5px;color:var(--muted)">Auto memakai 80% sisa context (maks 16k; reasoning minimal 4k). Manual dibatasi maks 32k &amp; sisa context. Kemampuan model terdeteksi otomatis.</div>' +
     '</div>' +
     '</div>';
@@ -2738,6 +2947,9 @@ function collectProviderModels() {
         Number((get('maxOutput') || {}).max) || 1048576,
         Math.max(0, Number((get('maxOutput') || {}).value) || 0)),
       reasoning: checked('reasoning'),
+      // Status operasional: active / maintenance / offline.
+      healthStatus: normalizeHealth((get('healthStatus') || {}).value),
+      healthNote: ((get('healthNote') || {}).value || '').trim(),
       // Kemampuan terdeteksi otomatis oleh Worker — tidak dikirim dari sini.
       vendor: (get('vendor') || {}).value || 'auto',
       eventEndAt: (() => {
@@ -2959,18 +3171,29 @@ function renderApiProviders() {
     const modelRows = models.map((m, index) => {
       const on = m.enabled !== false;
       const price = pricingLabel({ pricing: m.pricing || {} });
+      const health = healthMeta(m.healthStatus, m.healthNote);
       return '<div class="ap-model-line">' +
         '<div><b>' + escapeHtml(m.name || m.modelId) + '</b> ' +
+        healthBadge(m) +
         '<span class="tag ' + (on ? 'on' : 'off') + '">' +
         (on ? 'tampil' : 'disembunyikan') + '</span>' +
         '<span class="tag ' + (m.rpmEnabled !== false ? 'on' : 'info') + '">' +
         (m.rpmEnabled !== false ? 'RPM' : 'bebas RPM') + '</span>' +
         '<span class="tag info">' + escapeHtml(vendorLabel(m.vendor)) + '</span>' +
         '<div class="meta mono">' + escapeHtml(m.modelId || '-') + '</div>' +
-        '<div class="meta">tier ' + escapeHtml(tiers) + '</div>' +
+        '<div class="meta">tier ' + escapeHtml(tiers) +
+        (health.note ? ' · ' + escapeHtml(health.note) : '') + '</div>' +
         capabilityChips(m) +
         '<div class="price">' + escapeHtml(price) + '</div></div>' +
         '<div class="actions">' +
+        '<select class="health-select st-' + health.status + '"' +
+        ' data-ap-health="' + escapeAttr(p.id + '|' + index) + '"' +
+        ' title="Status model">' +
+        [['active', 'Active'], ['maintenance', 'Maintenance'],
+          ['offline', 'Offline']].map(([id, text]) =>
+          '<option value="' + id + '"' +
+          (health.status === id ? ' selected' : '') + '>' + text +
+          '</option>').join('') + '</select>' +
         '<button data-ap-toggle="' + escapeAttr(p.id + '|' + index) + '">' +
         (on ? 'Matikan' : 'Aktifkan') + '</button>' +
         '</div></div>';
@@ -3321,6 +3544,38 @@ $('testApiProvider').addEventListener('click', async () => {
 $('resetApiProviderForm').addEventListener('click', resetApiProviderForm);
 $('refreshApiProviders').addEventListener('click', loadApiProviders);
 $('apiProviderSearch').addEventListener('input', renderApiProviders);
+
+// Ubah status satu model provider (Active / Maintenance / Offline).
+$('apiProviderList').addEventListener('change', async (ev) => {
+  const sel = ev.target.closest('select[data-ap-health]');
+  if (!sel) return;
+  const [providerId, indexRaw] = sel.getAttribute('data-ap-health').split('|');
+  const p = apiProviders.find((x) => String(x.id) === String(providerId));
+  if (!p) return;
+  const status = normalizeHealth(sel.value);
+  const models = providerModelsOf(p).map((m, index) => ({
+    ...m,
+    healthStatus: index === Number(indexRaw)
+      ? status : normalizeHealth(m.healthStatus),
+  }));
+  try {
+    await saveProvider({
+      id: p.id,
+      name: p.name,
+      baseUrl: p.baseUrl,
+      apiKey: '',
+      gatewayId: p.gatewayId || '',
+      format: p.format,
+      tierAccess: p.tierAccess,
+      enabled: p.enabled !== false,
+      models,
+    });
+    setStatus($('apiProviderStatus'),
+      'Status model → ' + healthMeta(status).label + '.', true);
+  } catch (e) {
+    setStatus($('apiProviderStatus'), String(e.message || e), false);
+  }
+});
 
 $('apiProviderList').addEventListener('click', async (ev) => {
   const editId = ev.target.getAttribute('data-ap-edit');

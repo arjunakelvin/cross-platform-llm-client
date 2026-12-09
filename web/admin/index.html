@@ -55,8 +55,7 @@
           <span class="ico">⚙</span> API bot</button>
         <span class="nav-label" style="margin-top:10px">Monitoring</span>
         <button class="nav-item" data-view="health">
-          <span class="nav-icon">◉</span><span class="nav-label">Health &amp; usage</span>
-        </button>
+          <span class="ico">◉</span> Health &amp; usage</button>
         <button class="nav-item" data-view="devices">
           <span class="ico">▦</span> Perangkat &amp; IP</button>
         <button class="nav-item" data-view="logs">
@@ -612,6 +611,20 @@ async with aiohttp.ClientSession() as session:<br>
         <div class="hint">Memuat server…</div>
       </div>
     </div>
+
+    <div class="card" id="modelHealthCard">
+      <h2>Status semua model</h2>
+      <p class="hint" style="margin:0 0 10px">
+        Satu tempat untuk mengatur status tiap model — baik dari server VPS
+        maupun provider API. <b>Active</b> = bisa dipakai, <b>Maintenance</b> =
+        sementara tidak bisa, <b>Offline</b> = mati. Model maintenance/offline
+        tetap tampil di aplikasi dengan badge status, tapi request-nya ditolak
+        dengan pesan yang jelas.</p>
+      <div class="mh-summary" id="modelHealthSummary"></div>
+      <div class="mh-list" id="modelHealthList">
+        <div class="hint">Memuat model…</div>
+      </div>
+    </div>
     </section>
 
     <section class="view" id="view-providers">
@@ -935,6 +948,25 @@ async with aiohttp.ClientSession() as session:<br>
         </label>
         <div class="hint">Kalau dinonaktifkan, model disembunyikan dari daftar
           user dan request ke model ini ditolak — walaupun harganya diisi.</div>
+      </div>
+      <div class="row" style="margin-top:12px">
+        <div>
+          <label for="smHealthStatus">Status model</label>
+          <select id="smHealthStatus">
+            <option value="active">Active — bisa dipakai</option>
+            <option value="maintenance">Maintenance — sementara tidak bisa</option>
+            <option value="offline">Offline — mati / tidak tersedia</option>
+          </select>
+          <div class="hint">Model maintenance/offline tetap tampil di aplikasi
+            dengan badge status, tapi request-nya ditolak dengan pesan jelas.
+            Datanya tidak dihapus.</div>
+        </div>
+        <div>
+          <label for="smHealthNote">Catatan status (opsional)</label>
+          <input type="text" id="smHealthNote" maxlength="240"
+                 placeholder="mis. Perbaikan GPU, kembali 20:00 WIB">
+          <div class="hint">Ditampilkan di dashboard &amp; pesan error ke user.</div>
+        </div>
       </div>
       <div style="margin-top:12px">
         <label for="smEventEndAt">Event model berakhir</label>

@@ -1840,6 +1840,15 @@ function resolveVendor(value, model) {
 
 /// Satu model di dalam provider. Admin bisa mengatur context, max output,
 /// limit harian, harga, dan on/off per model.
+/// Normalisasi status model: `active` (default), `maintenance`, `offline`.
+function normalizeModelHealth(value, fallback) {
+  const raw = String(value ?? '').trim().toLowerCase();
+  if (raw === 'active' || raw === 'online' || raw === 'ok') return 'active';
+  if (raw === 'maintenance' || raw === 'perbaikan') return 'maintenance';
+  if (raw === 'offline' || raw === 'down' || raw === 'mati') return 'offline';
+  return fallback || 'active';
+}
+
 function cleanProviderModel(raw, index, defaults) {
   const source = typeof raw === 'string' ? { modelId: raw } : (raw || {});
   const modelId = String(source.modelId ?? source.model ?? '').trim();
@@ -1881,6 +1890,9 @@ function cleanProviderModel(raw, index, defaults) {
     eventEndAt: Number(source.eventEndAt) || 0,
     pricing: cleanPricing(source.pricing, defaults.pricing),
     enabled: source.enabled === undefined ? true : !!source.enabled,
+    // Status operasional model (tampil di dashboard & aplikasi).
+    healthStatus: normalizeModelHealth(source.healthStatus, 'active'),
+    healthNote: String(source.healthNote || '').slice(0, 240),
   };
 }
 
@@ -3089,6 +3101,9 @@ function apiProviderModelEntry(provider, model, total) {
     // Aplikasi menyembunyikan baris "Sisa RPM" untuk model ini - kuotanya
     // dihitung lewat wallet (token untuk FREE, kredit untuk VIP/PRO berharga).
     rpmEnabled: model.rpmEnabled === false ? false : true,
+    // Status model (active / maintenance / offline) dari dashboard admin.
+    healthStatus: normalizeModelHealth(model.healthStatus, 'active'),
+    healthNote: String(model.healthNote || ''),
   };
 }
 
@@ -3722,6 +3737,7 @@ async function handleAuth(request, env, pathname) {
         // Model yang disembunyikan admin tidak pernah ditawarkan ke user.
         .filter((m) => m.enabled !== false)
         .filter((m) => m.active !== false)
+        // Model maintenance/offline tetap tampil dengan badge status-nya.
         .filter((m) => !m.serverId || serverById.has(String(m.serverId)))
         .filter((m) => !eventExpired(m))
         .map((m) => {
@@ -3756,6 +3772,9 @@ async function handleAuth(request, env, pathname) {
             eventEndAt: eventEndAtOf(m),
             // Aplikasi tidak menampilkan sisa RPM untuk model yang bebas RPM.
             rpmEnabled: m.rpmEnabled === false ? false : true,
+            // Status model untuk badge di aplikasi (Online/Maintenance/Offline).
+            healthStatus: normalizeModelHealth(m.healthStatus, 'active'),
+            healthNote: String(m.healthNote || ''),
           };
         });
       // Provider API eksternal (base URL + API key di dashboard admin).
@@ -3766,6 +3785,7 @@ async function handleAuth(request, env, pathname) {
         const providerModels = apiProviderModels(provider);
         for (const model of providerModels) {
           if (model.enabled === false || eventExpired(model)) continue;
+          // Model maintenance/offline tetap tampil dengan badge status-nya.
           models.push(apiProviderModelEntry(
             provider, model, providerModels.length));
         }
@@ -8396,6 +8416,8 @@ async function handleGateway(request, env, pathname) {
             if (m.enabled === false) return false;
             // Model yang AI-nya belum dimuat tidak ditawarkan ke user.
             if (m.active === false) return false;
+            // Maintenance/offline tetap muncul di daftar dengan badge status;
+            // request-nya ditolak dengan pesan jelas (lihat route chat).
             if (eventExpired(m)) return false;
             if (m.serverId && disabled.has(String(m.serverId))) return false;
             const tiers = m.tierAccess || ['free', 'pro', 'vip'];
@@ -8890,6 +8912,8 @@ async function handleGateway(request, env, pathname) {
           provider: 'external',
           // Kuota RPM bisa dimatikan per model di dashboard. Default: aktif.
           rpmEnabled: providerModel.rpmEnabled !== false,
+          healthStatus: normalizeModelHealth(providerModel.healthStatus, 'active'),
+          healthNote: String(providerModel.healthNote || ''),
         };
       }
     }
@@ -8947,6 +8971,23 @@ async function handleGateway(request, env, pathname) {
       return jsonResponse(request, 403, {
         error: `Model "${modelId}" dinonaktifkan admin.`,
       });
+    }
+    // Status maintenance/offline: model tetap terdaftar, tapi tidak dilayani.
+    {
+      const health = normalizeModelHealth(modelConfig.healthStatus, 'active');
+      if (health !== 'active') {
+        const note = String(modelConfig.healthNote || '').trim();
+        return jsonResponse(request, 503, {
+          error: health === 'offline'
+            ? `Model "${modelConfig.name || modelId}" sedang offline.` +
+              (note ? ` ${note}` : '')
+            : `Model "${modelConfig.name || modelId}" sedang maintenance.` +
+              (note ? ` ${note}` : ''),
+          code: health === 'offline' ? 'model_offline' : 'model_maintenance',
+          model: modelId,
+          retryAfter: 60,
+        });
+      }
     }
     if (eventExpired(modelConfig)) {
       return jsonResponse(request, 403, {
@@ -9885,6 +9926,14 @@ async function handleServerModels(request, env, pathname) {
         { modelId: finalModelId, name: body.name || (base && base.name) || finalModelId }),
       contextSize: body.contextSize ?? base.contextSize ?? 0,
       maxOutput: body.maxOutput ?? base.maxOutput ?? 0,
+      // Status operasional model. `offline`/`maintenance` menyembunyikan model
+      // dari aplikasi (dan menolak request lama) tanpa menghapus datanya.
+      healthStatus: body.healthStatus !== undefined
+        ? normalizeModelHealth(body.healthStatus, 'active')
+        : normalizeModelHealth(base.healthStatus, 'active'),
+      healthNote: body.healthNote !== undefined
+        ? String(body.healthNote || '').slice(0, 240)
+        : String(base.healthNote || ''),
       detected: body.detected !== undefined
         ? !!body.detected
         : (base.detected !== false),

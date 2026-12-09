@@ -91,7 +91,7 @@ class _WebDashboardViewState extends State<WebDashboardView> {
         final quotaLeft = (maxTokens - usedTokens).clamp(0, maxTokens).toInt();
         final creditTotal = settings.creditBalance.value + settings.creditUsed.value;
         final models = config?.models ?? const <AdminModelInfo>[];
-        final online = models.where((m) => m.healthStatus.toLowerCase() == 'online').length;
+        final online = models.where((m) => m.isAvailable).length;
         final expiry = account?.plan?.expiresAt ?? 0;
 
         return Column(

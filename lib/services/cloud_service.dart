@@ -194,6 +194,39 @@ class CloudService extends GetxService {
   /// jawaban akhir (transient drop pada node gratis).
   static const int _maxStreamRetries = 2;
 
+  /// Kelanjutan otomatis maksimum saat jawaban terpotong di tengah teks
+  /// (`finish_reason != stop` padahal content sudah mengalir). Dilakukan
+  /// dengan menyambung context assistant + instruksi lanjut, sehingga user
+  /// melihat jawaban utuh tanpa footer "_Stream closed…_".
+  static const int _maxAutoContinues = 3;
+
+  /// Gabungkan potongan jawaban dengan kelanjutannya. Kalau kelanjutan
+  /// mengulang ekor potongan (umum di model free), bagian duplikat dipangkas.
+  String _mergeContinuation(String head, String tail) {
+    final t = tail.trim();
+    if (t.isEmpty) return head;
+    const overlapWindow = 400;
+    final probe = head.length > overlapWindow
+        ? head.substring(head.length - overlapWindow)
+        : head;
+    var bestCut = -1;
+    var bestLen = 0;
+    for (var len = probe.length; len >= 24; len -= 8) {
+      final frag = probe.substring(probe.length - len);
+      final idx = t.indexOf(frag);
+      if (idx == 0 && len > bestLen) {
+        bestLen = len;
+        bestCut = len;
+      }
+    }
+    if (bestCut > 0 && t.length > bestCut) {
+      final rest = t.substring(bestCut).trim();
+      return rest.isEmpty ? head : '$head$rest';
+    }
+    return '$head $t';
+  }
+
+
   /// True kalau user menekan Stop/Cancel — retry & request berikutnya batal.
   bool _cancelled = false;
 
@@ -1707,6 +1740,7 @@ class CloudService extends GetxService {
     String? authOverride,
     bool allowNonStreamFallback = true,
     int retryAttempt = 0,
+    int continueAttempt = 0,
   }) async {
     final modeHeaders = _responseMode == 'auto'
         ? extraHeaders
@@ -2144,6 +2178,7 @@ class CloudService extends GetxService {
           authOverride: authOverride,
           allowNonStreamFallback: allowNonStreamFallback,
           retryAttempt: nextAttempt,
+          continueAttempt: continueAttempt,
         );
       }
 
@@ -2215,6 +2250,60 @@ class CloudService extends GetxService {
       // membuang jawaban yang sudah lengkap.
       if (hasContent) {
         if (reason != 'stop') {
+          // Stream terputus di TENGAH jawaban (upstream drop atau budget
+          // token habis sebelum `stop`). Daripada menempel footer kasar,
+          // lanjutkan otomatis: kirim balik potongan tadi sebagai context
+          // assistant + instruksi lanjut, lalu gabungkan hasilnya. Token
+          // kelanjutan ikut streaming ke UI, jadi user melihat jawaban
+          // bersambung tanpa doang.
+          if (continueAttempt < _maxAutoContinues) {
+            onQueue?.call(QueueStatus(
+              retrying: true,
+              attempt: continueAttempt + 1,
+              maxAttempts: _maxAutoContinues,
+            ));
+            await Future<void>.delayed(const Duration(milliseconds: 400));
+            if (_cancelled) {
+              return '$text\n\n---\n_Stream closed by the provider before a '
+                  'finish status (`finish_reason: $reason`). The answer above '
+                  'was received and kept._';
+            }
+            final continuation = await _streamOpenAICompatible(
+              endpoint: endpoint,
+              providerLabel: providerLabel,
+              messages: [
+                ...messages,
+                {'role': 'assistant', 'content': text},
+                {
+                  'role': 'user',
+                  'content': 'Your previous reply was cut off mid-sentence '
+                      '(`finish_reason: $reason`). Continue the answer '
+                      'EXACTLY where it stopped. Do not repeat any text '
+                      'already written, do not add apologies or meta '
+                      'commentary — just continue the content seamlessly.',
+                },
+              ],
+              imageBase64: null,
+              temperature: temperature,
+              maxTokens: maxTokens,
+              onToken: onToken,
+              onQueue: onQueue,
+              extraHeaders: {
+                ...modeHeaders,
+                'X-PB-Retry': '1',
+              },
+              modelOverride: modelOverride,
+              authOverride: authOverride,
+              allowNonStreamFallback: allowNonStreamFallback,
+              retryAttempt: retryAttempt,
+              continueAttempt: continueAttempt + 1,
+            );
+            if (!continuation.startsWith('ERROR:') &&
+                !continuation.startsWith('⚠️')) {
+              return _mergeContinuation(text, continuation);
+            }
+            // Kelanjutan gagal → jawaban parsial tetap disimpan + footer.
+          }
           return '$text\n\n---\n_Stream closed by the provider before a '
               'finish status (`finish_reason: $reason`). The answer above '
               'was received and kept._';

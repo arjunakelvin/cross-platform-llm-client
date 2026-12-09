@@ -227,7 +227,7 @@ class _WebModelsViewState extends State<WebModelsView> {
   }
 
   Future<void> _useModel(BuildContext context, AdminModelInfo model) async {
-    if (!model.allowsTier(_userTier)) return;
+    if (!model.allowsTier(_userTier) || !model.isAvailable) return;
     final settings = Get.find<SettingsController>();
     final cloud = Get.find<CloudModelController>();
     if (model.serverBaseUrl.isNotEmpty) {
@@ -446,6 +446,20 @@ class _ModelCard extends StatelessWidget {
                               color: model.healthColor,
                               shape: BoxShape.circle),
                         ),
+                        if (!model.isAvailable) ...[
+                          const SizedBox(width: 5),
+                          Flexible(
+                            child: Text(
+                              model.healthLabel,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: t.tiny.copyWith(
+                                color: model.healthColor,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                        ],
                       ],
                     ),
                   ],
@@ -502,26 +516,43 @@ class _ModelCard extends StatelessWidget {
           Row(
             children: [
               Icon(
-                allowed
-                    ? Icons.check_circle_outline_rounded
-                    : Icons.lock_outline_rounded,
+                !model.isAvailable
+                    ? Icons.error_outline_rounded
+                    : (allowed
+                        ? Icons.check_circle_outline_rounded
+                        : Icons.lock_outline_rounded),
                 size: 15,
-                color: allowed ? t.green : t.textFaint,
+                color: !model.isAvailable
+                    ? model.healthColor
+                    : (allowed ? t.green : t.textFaint),
               ),
               const SizedBox(width: 6),
               Expanded(
                 child: Text(
-                  allowed ? 'Available' : 'Requires ${_tierLabel(required)}',
+                  !model.isAvailable
+                      ? '${model.healthLabel} — unavailable right now'
+                      : (allowed
+                          ? 'Available'
+                          : 'Requires ${_tierLabel(required)}'),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: GoogleFonts.inter(
                     fontSize: 12,
                     fontWeight: FontWeight.w600,
-                    color: allowed ? t.green : t.textMuted,
+                    color: !model.isAvailable
+                        ? model.healthColor
+                        : (allowed ? t.green : t.textMuted),
                   ),
                 ),
               ),
-              if (allowed)
+              if (!model.isAvailable)
+                WebButton(
+                  label: model.healthLabel,
+                  compact: true,
+                  kind: WebButtonKind.secondary,
+                  onPressed: null,
+                )
+              else if (allowed)
                 WebButton(
                   label: 'Use model',
                   compact: true,
