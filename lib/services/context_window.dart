@@ -108,6 +108,11 @@ class ContextUsage {
   }
 }
 
+/// Penanda pesan sistem hasil kompaksi context. Pesan lama diganti pesan
+/// sistem berisi ringkasan dengan prefix ini, dan UI menampilkannya sebagai
+/// kartu "session compacted" (bukan bubble chat biasa).
+const String contextCompactMarker = '------------session complicat-------------';
+
 /// Ukuran context default untuk provider API luar yang tidak punya entri
 /// di dashboard admin. 0 = tidak diketahui (jangan mengompaksi otomatis).
 int defaultContextForProvider(String provider) {
@@ -119,7 +124,13 @@ int defaultContextForProvider(String provider) {
     case 'deepseek':
     case 'kimi':
     case 'nvidia':
+    // Gateway "Local AI" tanpa model terpilih: model di dashboard umumnya
+    // ≥128k. Gateway tetap menolak prompt di atas context asli (413), dan
+    // jalur error itu sudah memicu kompaksi otomatis.
+    case 'local':
       return 128000;
+    case 'custom':
+      return 32768;
     default:
       return 0;
   }

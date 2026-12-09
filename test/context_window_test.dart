@@ -91,7 +91,12 @@ void main() {
 
     test('provider tidak dikenal → 0 (tidak memaksa kompaksi)', () {
       expect(defaultContextForProvider(''), 0);
-      expect(defaultContextForProvider('custom'), 0);
+      expect(defaultContextForProvider('entah'), 0);
+    });
+
+    test('gateway Local AI tanpa model terpilih punya default', () {
+      expect(defaultContextForProvider('local'), 128000);
+      expect(defaultContextForProvider('custom'), 32768);
     });
   });
 }

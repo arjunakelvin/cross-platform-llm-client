@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_markdown/flutter_markdown.dart';
 import 'package:google_fonts/google_fonts.dart';
 import '../models/chat_message.dart';
+import '../services/context_window.dart';
 import '../services/pdf_exporter.dart';
 import '../services/svg_extract.dart';
 import '../utils/thought_parser.dart';
@@ -111,6 +112,14 @@ class _ChatBubbleState extends State<ChatBubble>
     final isUser = message.role == 'user';
     final isDark = Theme.of(context).brightness == Brightness.dark;
 
+    // Penanda kompaksi context → tampilkan sebagai kartu ringkasan, bukan
+    // bubble chat biasa (system prompt tidak pernah ditampilkan).
+    if (message.role == 'system' &&
+        message.content.startsWith(contextCompactMarker)) {
+      return _buildCompactedCard(context, isDark,
+          message.content.substring(contextCompactMarker.length).trim());
+    }
+
     // Premium Generated Image Card (Assistant only)
     if (!isUser && message.decodedImageBytes != null) {
       return _buildGeneratedImageCard(context, isDark);
@@ -131,6 +140,93 @@ class _ChatBubbleState extends State<ChatBubble>
     final thoughtParts = splitThoughtTags(_cleanAssistantText(visibleContent));
     final answerContent = thoughtParts.answer.trim();
     return _buildAssistant(context, isDark, thoughtParts, answerContent);
+  }
+
+  // ── Session compacted card (hasil ringkasan context) ──
+  Widget _buildCompactedCard(BuildContext context, bool isDark, String summary) {
+    final muted = Theme.of(context).hintColor;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(20, 10, 20, 10),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(children: [
+            Icon(Icons.compress_rounded, size: 15, color: muted),
+            const SizedBox(width: 6),
+            Expanded(
+              child: Text(
+                'Session compacted',
+                style: GoogleFonts.inter(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w600,
+                  color: muted,
+                ),
+              ),
+            ),
+          ]),
+          const SizedBox(height: 8),
+          Container(
+            padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+            decoration: BoxDecoration(
+              color: isDark
+                  ? Colors.white.withValues(alpha: 0.04)
+                  : Colors.black.withValues(alpha: 0.03),
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(
+                color: isDark
+                    ? Colors.white.withValues(alpha: 0.08)
+                    : Colors.black.withValues(alpha: 0.07),
+                width: 0.7,
+              ),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  'Percakapan lama diringkas agar context kembali lega. '
+                  'Ringkasan ini ikut dipakai model pada pesan berikutnya.',
+                  style: GoogleFonts.inter(
+                      fontSize: 12.5, height: 1.45, color: muted),
+                ),
+                if (summary.isNotEmpty) ...[
+                  const SizedBox(height: 6),
+                  Theme(
+                    data: Theme.of(context)
+                        .copyWith(dividerColor: Colors.transparent),
+                    child: ExpansionTile(
+                      tilePadding: EdgeInsets.zero,
+                      childrenPadding: const EdgeInsets.only(top: 4),
+                      dense: true,
+                      title: Text(
+                        'Lihat ringkasan',
+                        style: GoogleFonts.inter(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w600,
+                          color: Theme.of(context).colorScheme.onSurface,
+                        ),
+                      ),
+                      children: [
+                        Align(
+                          alignment: Alignment.centerLeft,
+                          child: SelectableText(
+                            summary,
+                            style: GoogleFonts.inter(
+                              fontSize: 12.5,
+                              height: 1.5,
+                              color: muted,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
   }
 
   // ── User: compact neutral bubble on the right ──

@@ -897,7 +897,13 @@ class ChatController extends GetxController {
         : _effectiveSystemPrompt;
     // Web search otomatis: model yang memutuskan lewat directive — tidak
     // perlu tombol on/off dari user.
-    final systemPromptForSend = '$basePrompt\n\n$_webSearchInstruction'
+    // Ringkasan kompaksi ikut dikirim sebagai konteks supaya model tidak
+    // "kehilangan" percakapan sebelumnya setelah context di-reset.
+    final compactNote = _compactSummaryForPrompt();
+    final basePromptWithMemory =
+        compactNote.isEmpty ? basePrompt : '$basePrompt\n\n$compactNote';
+    final systemPromptForSend =
+        '$basePromptWithMemory\n\n$_webSearchInstruction'
         '\n\nBefore answering, put your private reasoning inside a think block '
         '(the think tags the app shows as the live reasoning panel). Write '
         'that reasoning in English, even when the final answer is in '
@@ -1992,7 +1998,10 @@ class ChatController extends GetxController {
     return estimateConversationTokens(
       systemChars: _effectiveSystemPrompt.length,
       messageChars: messages
-          .where((m) => m.role == 'user' || m.role == 'assistant')
+          .where((m) =>
+              m.role == 'user' ||
+              m.role == 'assistant' ||
+              (m.role == 'system' && m.content.startsWith(contextCompactMarker)))
           .map((m) => m.content.length),
       pendingChars: pendingText.length,
     );
@@ -2000,36 +2009,60 @@ class ChatController extends GetxController {
 
   /// Pemakaian context window saat ini untuk UI (web & seluruh platform).
   /// Null kalau ukuran context model tidak diketahui.
+  ///
+  /// Memakai `inputText` (obs) supaya meter ikut berubah saat user mengetik.
   ContextUsage? get contextUsage {
     final window = _activeModelContextSize;
     if (window <= 0) return null;
-    final used = _estimateConversationTokens(textController.text.trim());
+    final pending = inputText.value.isNotEmpty
+        ? inputText.value
+        : textController.text.trim();
+    final used = _estimateConversationTokens(pending);
     return ContextUsage(used: used, window: window);
   }
 
   /// Ringkas percakapan yang sudah kepanjangan lalu reset context.
   ///
-  /// Pesan lama diganti satu penanda `------------session complicat-------------`
-  /// berisi ringkasan, request berikutnya tetap bisa lanjut tanpa mulai chat
-  /// baru. System prompt tidak ikut dibuang.
-  static const String contextCompactMarker =
-      '------------session complicat-------------';
-
+  /// Pesan lama diganti satu penanda [contextCompactMarker] berisi ringkasan,
+  /// request berikutnya tetap bisa lanjut tanpa mulai chat baru. System prompt
+  /// tidak ikut dibuang.
   bool _compactedThisTurn = false;
+
+  /// Ringkasan kompaksi terakhir (tanpa penanda), atau '' kalau belum ada.
+  String _compactSummaryForPrompt() {
+    for (var i = messages.length - 1; i >= 0; i--) {
+      final message = messages[i];
+      if (message.role == 'system' &&
+          message.content.startsWith(contextCompactMarker)) {
+        return message.content.substring(contextCompactMarker.length).trim();
+      }
+    }
+    return '';
+  }
 
   Future<void> compactContext({String reason = 'context penuh'}) async {
     final sessionId = currentSessionId.value;
     if (sessionId.isEmpty || messages.isEmpty) return;
 
     // Pertahankan ringkasan + 2 pesan terakhir agar alur chat tidak putus.
+    // Penanda kompaksi lama ikut jadi bahan ringkasan, bukan dipertahankan
+    // mentah (kalau tidak, potongan bisa terus menumpuk).
     final keepCount = messages.length > 4 ? 2 : messages.length;
     final keep = messages.sublist(messages.length - keepCount);
     final older = messages.sublist(0, messages.length - keepCount);
 
     final summary = StringBuffer()
-      ..writeln('Percakapan sebelumnya diringkas ($reason).')
-      ..writeln('Topik & keputusan penting:');
+      ..writeln('ringkasan percakapan sebelumnya ($reason):')
+      ..writeln('topik & keputusan penting:');
     for (final message in older) {
+      if (message.role == 'system') {
+        if (!message.content.startsWith(contextCompactMarker)) continue;
+        final carried =
+            message.content.substring(contextCompactMarker.length).trim();
+        if (carried.isEmpty) continue;
+        summary.writeln('- ringkasan sebelumnya: $carried');
+        continue;
+      }
       if (message.role != 'user' && message.role != 'assistant') continue;
       final text = message.content.replaceAll(RegExp(r'\s+'), ' ').trim();
       if (text.isEmpty) continue;
@@ -2054,7 +2087,9 @@ class ChatController extends GetxController {
     }
     await _hive.saveMessage(marker.id, marker.toMap());
 
-    messages.value = <ChatMessage>[...keep, marker];
+    // Penanda ditaruh paling awal: ringkasan = konteks "dulu", bukan pesan
+    // yang baru saja terjadi. Urutan percakapan tetap: ringkasan → 2 terakhir.
+    messages.value = <ChatMessage>[marker, ...keep];
     contextExhausted.value = false;
     _startResetCountdown();
     _resetInferenceContext();
