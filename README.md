@@ -105,6 +105,13 @@ Isi **Gateway ID Cloudflare** kalau memakai gateway tertentu; untuk model
 | **Batas burst per akun & IP** | Selain RPM, gateway punya backstop anti-abuse per menit. User login dibatasi **per akun** (FREE 120, VIP 240, PRO 300 req/menit), tamu **per IP** (20). Batas per IP hanya backstop dengan default tinggi (600, diatur di **Privasi & anti-abuse**), jadi banyak user di satu WiFi/NAT tidak saling memblokir. Kelebihan batas dibalas **429** `code: ip_rate_limit` + `Retry-After`. |
 | **Normalisasi respons** | Respons Cloudflare `{result:{response}}`, REST universal `{result:{choices}}`, dan Anthropic `{content:[{text}],usage:{input_tokens,...}}` diubah Worker ke format OpenAI (non-stream & SSE), jadi aplikasi tidak perlu diubah. |
 
+**Jawaban parsial tidak pernah dibuang.** Kalau provider memutus stream, kena
+CORS, timeout, atau membalas error di tengah jawaban, teks yang sudah mengalir
+**tetap dikirim ke chat apa adanya** dan error-nya hanya muncul sebagai
+notifikasi (toast) — bukan menghapus jawaban. Saat jawaban terpotong karena
+batas output, aplikasi otomatis mencoba melanjutkannya (maks 3x) sebelum
+melaporkan status ke user.
+
 **Context window ala opencode (web & semua platform).** Header chat menampilkan
 pemakaian context model aktif (mis. `6.2K / 128K`) dengan ring progres. Saat
 percakapan mendekati batas (85% dari jendela yang bisa dipakai), pesan lama

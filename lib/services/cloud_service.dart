@@ -321,6 +321,12 @@ class CloudService extends GetxService {
   /// usage stream. Dipakai untuk menampilkan kecepatan model aktif.
   double? lastGatewayTokensPerSec;
 
+  /// Error terakhir yang terjadi SETELAH sebagian jawaban sudah dikirim ke
+  /// UI (stream putus, upstream error, timeout di tengah jawaban). Jawaban
+  /// parsial tetap dikembalikan; UI memakai ini untuk menampilkan notifikasi
+  /// error tanpa menghapus jawaban yang sudah diterima.
+  String? lastStreamError;
+
   /// Ringkasan pemakaian terakhir, contoh: "12 tokens · $0.0001".
   String get lastGatewayUsageLabel {
     if (lastGatewayMode == 'rpm') return 'RPM kuota';
@@ -433,6 +439,7 @@ class CloudService extends GetxService {
     lastGatewayMode = null;
     lastCitations.clear();
     lastEngine = '';
+    lastStreamError = null;
     if (!isConfigured) {
       return _provider == 'custom'
           ? 'ERROR: Custom API is not configured. Set the Base URL and pick '
@@ -1860,7 +1867,12 @@ class CloudService extends GetxService {
       var finished = false;
       String? finishReason;
       String? streamError;
+      // Error yang terjadi saat stream masih berjalan (timeout / koneksi
+      // putus). Jawaban parsial tetap dikembalikan; UI menampilkan error ini
+      // sebagai notifikasi tanpa menghapus jawaban yang sudah diterima.
+      String? midStreamError;
 
+      try {
       await for (final line in lines) {
         final trimmed = line.trim();
         if (trimmed.isEmpty) continue;
@@ -2095,6 +2107,17 @@ class CloudService extends GetxService {
         }
           }
         }
+      } on TimeoutException {
+        midStreamError = 'Koneksi stream berhenti merespons (timeout).';
+      } catch (e) {
+        // Koneksi putus di tengah jawaban (browser "Failed to fetch", socket
+        // reset, dll). Jangan buang teks yang sudah diterima.
+        if (buffer.isEmpty) rethrow;
+        midStreamError =
+            kIsWeb && e.toString().contains('Failed to fetch')
+                ? 'Koneksi ke provider terputus (CORS/jaringan).'
+                : 'Koneksi ke provider terputus — $e';
+      }
 
       // Video dari provider (dalam SSE parts) ditampilkan sebagai pesan
       // "video" di chat, memakai penanda [VIDEO] yang dibaca UI.
@@ -2120,10 +2143,25 @@ class CloudService extends GetxService {
           response.headers['X-Max-Tokens'];
       final reason = finishReason ?? (finished ? 'stop' : 'null');
 
+      if (midStreamError != null) {
+        // Teks parsial tetap dikirim ke UI; error dilaporkan terpisah.
+        if (text.isEmpty) {
+          return 'ERROR: $providerLabel — $midStreamError';
+        }
+        lastStreamError = midStreamError;
+        return text;
+      }
+
       if (streamError != null) {
-        return text.isEmpty
-            ? 'ERROR: $providerLabel returned an error — $streamError'
-            : '$text\n\n⚠️ $providerLabel stopped with an error: $streamError';
+        // Teks yang sudah mengalir tidak boleh dibuang hanya karena provider
+        // mengirim error sesudahnya. Simpan jawaban parsial + catat error
+        // supaya UI bisa menampilkan notifikasi terpisah.
+        if (text.isEmpty) {
+          return 'ERROR: $providerLabel returned an error — $streamError';
+        }
+        lastStreamError =
+            '$providerLabel stopped with an error: $streamError';
+        return text;
       }
 
       // Transient drop: upstream menutup SSE sebelum jawaban akhir terbentuk.
@@ -2304,9 +2342,15 @@ class CloudService extends GetxService {
             }
             // Kelanjutan gagal → jawaban parsial tetap disimpan + footer.
           }
-          return '$text\n\n---\n_Stream closed by the provider before a '
-              'finish status (`finish_reason: $reason`). The answer above '
-              'was received and kept._';
+          // Kelanjutan otomatis tidak tersedia lagi / gagal. Jawaban parsial
+          // tetap dipertahankan; alasannya dilaporkan lewat [lastStreamError]
+          // sehingga UI bisa menampilkan notifikasi error terpisah.
+          lastStreamError = reason == 'length'
+              ? 'Jawaban terpotong: batas output model tercapai '
+                  '(finish_reason: length).'
+              : 'Koneksi ke provider terputus sebelum jawaban selesai '
+                  '(finish_reason: $reason).';
+          return text;
         }
         return text;
       }

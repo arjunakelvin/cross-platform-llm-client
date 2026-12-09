@@ -1307,6 +1307,11 @@ class ChatController extends GetxController {
 
       if (generationId != _generationSerial) return;
 
+      // Simpan potongan jawaban yang sempat mengalir. Kalau provider
+      // memutus/keblok di tengah jawaban, potongan ini TETAP dikirim ke chat
+      // (tidak dihapus) dan error-nya hanya muncul sebagai notifikasi.
+      final partialStreamText = streamingResponse.value.trim();
+
       // Stop streaming UI
       final tps = inferenceMode == 'local'
           ? Get.find<InferenceService>().tokensPerSecond.value
@@ -1338,6 +1343,20 @@ class ChatController extends GetxController {
       final genDurationMs = imageGenStartTime.value != null
           ? DateTime.now().difference(imageGenStartTime.value!).inMilliseconds
           : null;
+
+      // Stream yang putus di tengah jawaban: CloudService mengembalikan teks
+      // parsial + menyimpan alasannya di `lastStreamError`. Tampilkan teks
+      // di chat (tidak dihapus) dan beri notifikasi error terpisah.
+      final streamErr = (inferenceMode == 'cloud' &&
+              Get.isRegistered<CloudService>())
+          ? Get.find<CloudService>().lastStreamError
+          : null;
+      if (streamErr != null && streamErr.trim().isNotEmpty) {
+        showToast('Jawaban belum selesai', streamErr, tone: ToastTone.warning);
+        if (Get.isRegistered<AppLogService>()) {
+          Get.find<AppLogService>().warning('Stream partial: $streamErr');
+        }
+      }
 
       // If the response is an AI error (connectivity / API failure), show it
       // as a popup toast instead of adding it to the chat.
@@ -1430,14 +1449,19 @@ class ChatController extends GetxController {
             lower.contains('kredit') ||
             lower.contains('habis');
         if (!isDepletionError) {
-          // Connection / API error → popup only, don't save to chat
+          // Connection / API error. Jawaban yang sempat mengalir TIDAK
+          // dibuang: simpan potongannya ke chat, lalu tetap munculkan
+          // notifikasi error-nya.
+          final errText = rawResponse.replaceFirst('ERROR:', '').trim();
           isLoading.value = false;
           imageGenStartTime.value = null;
-          showToast(
-            'AI Error',
-            rawResponse.replaceFirst('ERROR:', '').trim(),
-            tone: ToastTone.error,
-          );
+          if (partialStreamText.isNotEmpty) {
+            _saveAssistantMessage(
+              content: cleanAssistantText(partialStreamText),
+              usedModel: chatModelDisplayName,
+            );
+          }
+          showToast('AI Error', errText, tone: ToastTone.error);
           _scrollToBottom(force: true);
           return;
         }
@@ -1581,6 +1605,9 @@ class ChatController extends GetxController {
       }
     } catch (e) {
       if (generationId != _generationSerial) return;
+      // Jawaban yang sempat mengalir tidak boleh hilang karena exception
+      // (mis. koneksi putus di tengah jawaban). Simpan potongannya dulu.
+      final partialOnError = streamingResponse.value.trim();
       isStreaming.value = false;
       streamingAttachmentType.value = null;
       streamingResponse.value = '';
@@ -1596,14 +1623,28 @@ class ChatController extends GetxController {
       }
       imageGenStartTime.value = null;
       Get.find<AppLogService>().error('Chat response failed', details: e);
-      final errorMsg = ChatMessage(
-        id: _uuid.v4(),
-        chatId: currentSessionId.value,
-        role: 'assistant',
-        content: '❌ Error: $e',
-      );
-      messages.add(errorMsg);
-      _hive.saveMessage(errorMsg.id, errorMsg.toMap());
+      if (partialOnError.isNotEmpty) {
+        // Ada jawaban parsial → kirim ke chat apa adanya, lalu notifikasi error.
+        _saveAssistantMessage(
+          content: cleanAssistantText(partialOnError),
+          usedModel: chatModelDisplayName,
+        );
+        showToast(
+          'Jawaban belum selesai',
+          'Koneksi terputus sebelum jawaban selesai: $e',
+          tone: ToastTone.warning,
+        );
+      } else {
+        final errorMsg = ChatMessage(
+          id: _uuid.v4(),
+          chatId: currentSessionId.value,
+          role: 'assistant',
+          content: '❌ Error: $e',
+        );
+        messages.add(errorMsg);
+        _hive.saveMessage(errorMsg.id, errorMsg.toMap());
+      }
+      _scrollToBottom(force: true);
     }
 
     if (generationId == _generationSerial) {
