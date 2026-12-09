@@ -629,7 +629,6 @@ class _BottomNav extends StatelessWidget {
           ),
           legacyRow(ctx, Icons.person_outline_rounded, 'Portfolio', AppRoutes.portfolio),
           legacyRow(ctx, Icons.article_outlined, 'Logs', AppRoutes.log),
-          legacyRow(ctx, Icons.hub_outlined, 'Phone cluster (Android)', AppRoutes.cluster),
           // Subscribe: langsung ke tab Pricing (view ter-sync) — route
           // legacy PlansView tidak dibuka di web.
           _MoreRow(

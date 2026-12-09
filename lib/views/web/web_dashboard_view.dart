@@ -63,7 +63,6 @@ class _WebDashboardViewState extends State<WebDashboardView> {
     final config = Get.isRegistered<DashboardConfigService>()
         ? Get.find<DashboardConfigService>()
         : null;
-    final usage = settings.usageStats.value;
     final t = WebTokens.of(context);
 
     return WebPage(
@@ -78,6 +77,7 @@ class _WebDashboardViewState extends State<WebDashboardView> {
         ),
       ],
       child: Obx(() {
+        final usage = settings.usageStats.value;
         final user = ds?.sessionUser.value;
         final account = ds?.sessionAccount.value;
         final isGuest = user == null;

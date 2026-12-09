@@ -202,6 +202,9 @@ String _saleLabel(PlanInfo plan) {
   return '';
 }
 
+/// Warna biru untuk paket Spesial Item; Limited Sale memakai emas/amber.
+const Color _specialBlue = Color(0xFF3B82F6);
+
 class _PlansUnavailable extends StatelessWidget {
   const _PlansUnavailable({
     required this.onSignIn,
@@ -285,13 +288,25 @@ class _SaleBannerState extends State<_SaleBanner> {
     return Container(
       padding: const EdgeInsets.all(WebSpace.lg),
       decoration: BoxDecoration(
-        color: t.violetSoft,
+        color: plan.isLimitedSale ? t.amberSoft : t.accentSoft,
         borderRadius: WebRadius.card,
-        border: Border.all(color: t.violet.withValues(alpha: 0.35)),
+        border: Border.all(
+          color: (plan.isLimitedSale ? t.amber : _specialBlue).withValues(alpha: 0.35),
+        ),
       ),
       child: Row(
         children: [
-          Icon(Icons.card_giftcard_rounded, size: 18, color: t.violet),
+          plan.isLimitedSale
+              ? TweenAnimationBuilder<double>(
+                  tween: Tween<double>(begin: 0.6, end: 1.0),
+                  duration: const Duration(milliseconds: 1400),
+                  builder: (context, value, _) => Icon(
+                    Icons.card_giftcard_rounded,
+                    size: 18,
+                    color: t.amber.withValues(alpha: value),
+                  ),
+                )
+              : Icon(Icons.card_giftcard_rounded, size: 18, color: _specialBlue),
           const SizedBox(width: 10),
           Expanded(
             child: Column(
@@ -301,7 +316,9 @@ class _SaleBannerState extends State<_SaleBanner> {
                   plan.saleEvent.isNotEmpty
                       ? '${plan.saleEvent} · ${plan.name}'
                       : plan.name,
-                  style: t.title.copyWith(color: t.violet),
+                  style: t.title.copyWith(
+                    color: plan.isLimitedSale ? t.amber : _specialBlue,
+                  ),
                 ),
                 const SizedBox(height: 2),
                 Text('${_saleLabel(plan)}$countdown', style: t.small),
@@ -384,7 +401,11 @@ class _PlanCard extends StatelessWidget {
                 ),
               ),
               if (plan.hasSale)
-                const WebBadge(label: 'SALE', color: null, dense: true),
+                WebBadge(
+                  label: plan.isSpecialItem ? 'SPECIAL' : 'SALE',
+                  color: plan.isSpecialItem ? _specialBlue : t.amber,
+                  dense: true,
+                ),
             ],
           ),
           const SizedBox(height: WebSpace.md),
