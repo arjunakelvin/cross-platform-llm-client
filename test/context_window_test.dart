@@ -82,6 +82,55 @@ void main() {
     });
   });
 
+  group('buildCompactSummary', () {
+    test('meringkas pesan lama + membawa ringkasan sebelumnya', () {
+      final summary = buildCompactSummary(
+        reason: 'test',
+        messages: [
+          (role: 'user', content: 'Halo, bantu rencana konten'),
+          (role: 'assistant', content: 'Siap, ini rencananya…'),
+          (role: 'system', content: '$contextCompactMarker\nringkasan lama'),
+        ],
+      );
+      expect(summary, contains('test'));
+      expect(summary, contains('user: Halo'));
+      expect(summary, contains('assistant: Siap'));
+      expect(summary, contains('ringkasan lama'));
+      expect(summary, isNot(contains(contextCompactMarker)));
+    });
+
+    test('memotong pesan panjang dan membatasi total', () {
+      final summary = buildCompactSummary(
+        reason: 'x',
+        perMessageChars: 10,
+        maxChars: 60,
+        messages: [
+          (role: 'user', content: 'a' * 500),
+          (role: 'assistant', content: 'b' * 500),
+        ],
+      );
+      expect(summary.length, lessThanOrEqualTo(60 + '\n… (diringkas)'.length));
+      expect(summary, contains('… (diringkas)'));
+    });
+
+    test('mengabaikan pesan sistem non-kompaksi', () {
+      final summary = buildCompactSummary(
+        reason: 'x',
+        messages: [(role: 'system', content: 'system prompt rahasia')],
+      );
+      expect(summary, isNot(contains('rahasia')));
+    });
+  });
+
+  group('compactKeepCount', () {
+    test('menjaga minimal beberapa pesan terakhir', () {
+      expect(compactKeepCount(0), 0);
+      expect(compactKeepCount(3), 3);
+      expect(compactKeepCount(10), 2);
+      expect(compactKeepCount(5), 2);
+    });
+  });
+
   group('defaultContextForProvider', () {
     test('provider umum punya context default', () {
       expect(defaultContextForProvider('openai'), 128000);

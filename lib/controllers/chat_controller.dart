@@ -2047,32 +2047,14 @@ class ChatController extends GetxController {
     // Pertahankan ringkasan + 2 pesan terakhir agar alur chat tidak putus.
     // Penanda kompaksi lama ikut jadi bahan ringkasan, bukan dipertahankan
     // mentah (kalau tidak, potongan bisa terus menumpuk).
-    final keepCount = messages.length > 4 ? 2 : messages.length;
+    final keepCount = compactKeepCount(messages.length);
     final keep = messages.sublist(messages.length - keepCount);
     final older = messages.sublist(0, messages.length - keepCount);
 
-    final summary = StringBuffer()
-      ..writeln('ringkasan percakapan sebelumnya ($reason):')
-      ..writeln('topik & keputusan penting:');
-    for (final message in older) {
-      if (message.role == 'system') {
-        if (!message.content.startsWith(contextCompactMarker)) continue;
-        final carried =
-            message.content.substring(contextCompactMarker.length).trim();
-        if (carried.isEmpty) continue;
-        summary.writeln('- ringkasan sebelumnya: $carried');
-        continue;
-      }
-      if (message.role != 'user' && message.role != 'assistant') continue;
-      final text = message.content.replaceAll(RegExp(r'\s+'), ' ').trim();
-      if (text.isEmpty) continue;
-      final cut = text.length > 240 ? '${text.substring(0, 240)}…' : text;
-      summary.writeln('- ${message.role}: $cut');
-    }
-    final summaryText = summary.toString();
-    final trimmed = summaryText.length > 3500
-        ? '${summaryText.substring(0, 3500)}\n… (diringkas)'
-        : summaryText;
+    final trimmed = buildCompactSummary(
+      messages: older.map((m) => (role: m.role, content: m.content)),
+      reason: reason,
+    );
 
     final marker = ChatMessage(
       id: _uuid.v4(),

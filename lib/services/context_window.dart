@@ -113,6 +113,50 @@ class ContextUsage {
 /// kartu "session compacted" (bukan bubble chat biasa).
 const String contextCompactMarker = '------------session complicat-------------';
 
+/// Satu pesan ringkas untuk bahan kompaksi context.
+typedef CompactSource = ({String role, String content});
+
+/// Bangun ringkasan context dari pesan-pesan lama.
+///
+/// Aturan sama seperti opencode: yang disimpan hanya inti percakapan
+/// (peran + potongan isi), bukan seluruh riwayat. Ringkasan kompaksi
+/// sebelumnya ikut dibawa, bukan disalin mentah-mentah.
+String buildCompactSummary({
+  required Iterable<CompactSource> messages,
+  required String reason,
+  int maxChars = 3500,
+  int perMessageChars = 240,
+}) {
+  final buffer = StringBuffer()
+    ..writeln('ringkasan percakapan sebelumnya ($reason):')
+    ..writeln('topik & keputusan penting:');
+  for (final message in messages) {
+    if (message.role == 'system') {
+      if (!message.content.startsWith(contextCompactMarker)) continue;
+      final carried =
+          message.content.substring(contextCompactMarker.length).trim();
+      if (carried.isEmpty) continue;
+      buffer.writeln('- ringkasan sebelumnya: $carried');
+      continue;
+    }
+    if (message.role != 'user' && message.role != 'assistant') continue;
+    final text = message.content.replaceAll(RegExp(r'\s+'), ' ').trim();
+    if (text.isEmpty) continue;
+    final cut = text.length > perMessageChars
+        ? '${text.substring(0, perMessageChars)}…'
+        : text;
+    buffer.writeln('- ${message.role}: $cut');
+  }
+  final summary = buffer.toString();
+  if (summary.length <= maxChars) return summary;
+  return '${summary.substring(0, maxChars)}\n… (diringkas)';
+}
+
+/// Pesan yang dipertahankan setelah kompaksi (N pesan terakhir agar alur
+/// chat tidak putus).
+int compactKeepCount(int totalMessages, {int keep = 2}) =>
+    totalMessages > keep * 2 ? keep : totalMessages;
+
 /// Ukuran context default untuk provider API luar yang tidak punya entri
 /// di dashboard admin. 0 = tidak diketahui (jangan mengompaksi otomatis).
 int defaultContextForProvider(String provider) {
