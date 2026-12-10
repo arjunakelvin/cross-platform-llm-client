@@ -200,30 +200,70 @@ class CloudService extends GetxService {
   /// melihat jawaban utuh tanpa footer "_Stream closed…_".
   static const int _maxAutoContinues = 3;
 
-  /// Gabungkan potongan jawaban dengan kelanjutannya. Kalau kelanjutan
-  /// mengulang ekor potongan (umum di model free), bagian duplikat dipangkas.
-  String _mergeContinuation(String head, String tail) {
-    final t = tail.trim();
-    if (t.isEmpty) return head;
+  /// Baris fence blok kode (pembuka maupun penutup).
+  static final RegExp _fenceLine = RegExp(r'^\s*```');
+
+  /// Baris fence pembuka yang menyebut bahasa (mis. ```html).
+  static final RegExp _fenceOpening =
+      RegExp(r'^\s*```+\s*[A-Za-z0-9#+_.\-]+\s*$');
+
+  /// Posisi awal baris fence terakhir yang masih terbuka di [text].
+  /// Null kalau semua fence sudah ditutup (atau tidak ada fence).
+  int? _lastOpenFenceStart(String text) {
+    final lines = text.split('\n');
+    var offset = 0;
+    int? openStart;
+    for (final line in lines) {
+      if (_fenceLine.hasMatch(line)) {
+        openStart = openStart == null ? offset : null;
+      }
+      offset += line.length + 1;
+    }
+    return openStart;
+  }
+
+  /// Sambung [head] + [tail] tanpa memotong token/indentasi dan memangkas
+  /// duplikasi ekor yang diulang model di awal kelanjutan.
+  String _concatContinuation(String head, String tail,
+      {String separator = ''}) {
     const overlapWindow = 400;
     final probe = head.length > overlapWindow
         ? head.substring(head.length - overlapWindow)
         : head;
-    var bestCut = -1;
     var bestLen = 0;
     for (var len = probe.length; len >= 24; len -= 8) {
       final frag = probe.substring(probe.length - len);
-      final idx = t.indexOf(frag);
-      if (idx == 0 && len > bestLen) {
-        bestLen = len;
-        bestCut = len;
+      if (tail.startsWith(frag) && len > bestLen) bestLen = len;
+    }
+    if (bestLen > 0 && tail.length > bestLen) {
+      return '$head${tail.substring(bestLen)}';
+    }
+    return '$head$separator$tail';
+  }
+
+  /// Gabungkan potongan jawaban dengan kelanjutannya.
+  ///
+  /// Perlu hati-hati untuk jawaban berisi blok kode: kalau potongan pertama
+  /// terputus di tengah fence dan kelanjutan diawali fence baru, menyambung
+  /// mentah-mentah membuat dua fence bertemu. Parser lalu mengira blok pertama
+  /// sudah selesai dan membuang kode aslinya. Dua kasus ditangani khusus:
+  ///  - kelanjutan mengulang blok dari awal → sisa blok terbuka di head buang;
+  ///  - kelanjutan melanjutkan isi blok → sambung tanpa spasi pemisah.
+  String _mergeContinuation(String head, String tail) {
+    if (tail.trim().isEmpty) return head;
+    final openStart = _lastOpenFenceStart(head);
+    if (openStart != null) {
+      final firstLine = tail.trimLeft().split('\n').first.trim();
+      if (_fenceOpening.hasMatch(firstLine)) {
+        // Model menulis ulang blok dari awal. Simpan teks sebelum fence
+        // terbuka, lalu pakai blok lengkap dari kelanjutan.
+        final prefix = head.substring(0, openStart).trimRight();
+        return prefix.isEmpty ? tail : '$prefix\n$tail';
       }
+      // Lanjut di dalam blok yang belum ditutup: jangan sisipkan spasi.
+      return _concatContinuation(head, tail);
     }
-    if (bestCut > 0 && t.length > bestCut) {
-      final rest = t.substring(bestCut).trim();
-      return rest.isEmpty ? head : '$head$rest';
-    }
-    return '$head $t';
+    return _concatContinuation(head, tail, separator: ' ');
   }
 
 

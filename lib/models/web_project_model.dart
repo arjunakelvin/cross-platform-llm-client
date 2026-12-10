@@ -1,3 +1,5 @@
+import '../utils/ai_code_parser.dart';
+
 /// Proyek web kecil yang diedit di tab Editor.
 ///
 /// Satu proyek = satu grup file. File bawaan tetap `index.html`, `styles.css`,
@@ -85,10 +87,11 @@ class WebProjectModel {
     );
   }
 
-  /// Gabung sebagian. Bahasa yang tidak dikirim (null) atau kosong tidak
-  /// menyentuh isi lama. Ini yang membuat permintaan seperti "ganti CSS-nya
-  /// saja" tidak menghapus HTML/JS yang sudah dibuat. File tambahan tidak
-  /// disentuh di sini — model hanya menulis ke file bawaan (html/css/js).
+  /// Gabung sebagian dan inkremental. Bahasa yang tidak dikirim (null) atau
+  /// kosong tidak menyentuh isi lama. Untuk bahasa yang dikirim, hanya baris
+  /// yang benar-benar berubah/ditambah yang dipakai — baris awal/akhir yang
+  /// sama dipertahankan, sehingga kode yang tidak diminta edit tidak hilang
+  /// walau model mengirim potongan, bukan file lengkap.
   WebProjectModel mergePartial({
     String? html,
     String? css,
@@ -96,16 +99,16 @@ class WebProjectModel {
     String? title,
     bool? isEditorTabOpen,
   }) {
-    final nextHtml =
-        (html != null && html.trim().isNotEmpty) ? html : this.html;
-    final nextCss = (css != null && css.trim().isNotEmpty) ? css : this.css;
-    final nextJs = (js != null && js.trim().isNotEmpty) ? js : this.js;
+    String next(String oldCode, String? incoming) =>
+        (incoming != null && incoming.trim().isNotEmpty)
+            ? AiCodeParser.mergeFragments(oldCode, incoming)
+            : oldCode;
 
     return copyWith(
       title: (title != null && title.trim().isNotEmpty) ? title.trim() : null,
-      html: nextHtml,
-      css: nextCss,
-      js: nextJs,
+      html: next(this.html, html),
+      css: next(this.css, css),
+      js: next(this.js, js),
       updatedAt: DateTime.now(),
       isEditorTabOpen: isEditorTabOpen,
     );

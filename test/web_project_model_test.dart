@@ -37,6 +37,23 @@ void main() {
       expect(merged.js, '1;');
     });
 
+    test('mergePartial hanya mengganti bagian yang berubah', () {
+      const oldHtml = '<body>\n  <h1>Lama</h1>\n  <p>Tetap</p>\n</body>';
+      final project = WebProjectModel(
+        id: 'p1',
+        html: oldHtml,
+        updatedAt: DateTime(2026),
+      );
+      // Model mengirim potongan yang mengganti satu baris dan menambah baris.
+      final merged = project.mergePartial(
+        html: '<body>\n  <h1>Baru</h1>\n  <p>Tetap</p>\n  <p>Tambahan</p>\n</body>',
+      );
+      expect(merged.html, contains('<h1>Baru</h1>'));
+      expect(merged.html, contains('<p>Tetap</p>'));
+      expect(merged.html, contains('<p>Tambahan</p>'));
+      expect(merged.html, isNot(contains('Lama')));
+    });
+
     test('toMap/fromMap round-trip', () {
       final project = WebProjectModel(
         id: 'p2',

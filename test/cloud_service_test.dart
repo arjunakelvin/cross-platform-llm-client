@@ -8,6 +8,7 @@ import 'package:privatelm/core/constants.dart';
 import 'package:privatelm/services/app_log_service.dart';
 import 'package:privatelm/services/cloud_service.dart';
 import 'package:privatelm/services/hive_service.dart';
+import 'package:privatelm/utils/ai_code_parser.dart';
 
 String _chunk(String token, {String? finish}) => 'data: ${jsonEncode({
           'choices': [
@@ -175,6 +176,33 @@ void main() {
     expect(attempts, 3);
     expect(result, contains('stream stopped before the final answer'));
     expect(result, contains('retries_used: 2'));
+  });
+
+  test('a cut code block is merged with the continuation into one full block',
+      () async {
+    var attempts = 0;
+    respond = (res) async {
+      attempts++;
+      if (attempts == 1) {
+        // Potongan terputus di tengah blok html (fence belum ditutup).
+        res.write(_chunk('Berikut:\n\n```html\n<div>\n  <p>halo</p>\n'));
+        await res.close();
+        return;
+      }
+      // Model mengulang blok dari awal saat melanjutkan.
+      res.write(_chunk(
+          '```html\n<div>\n  <p>halo</p>\n  <p>dunia</p>\n</div>\n```',
+          finish: 'stop'));
+      res.write('data: [DONE]\n\n');
+      await res.close();
+    };
+    final result = await send([]);
+    final parsed = AiCodeParser.parse(result);
+    expect(attempts, 2);
+    expect(parsed.incomplete, isFalse);
+    expect(parsed.html, contains('<p>halo</p>'));
+    expect(parsed.html, contains('<p>dunia</p>'));
+    expect(parsed.html, isNot(contains('```')));
   });
 
   test('a dropped reasoning-only stream retries and returns the answer',

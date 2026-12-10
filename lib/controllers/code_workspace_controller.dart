@@ -31,6 +31,7 @@ class CodeWorkspaceController extends GetxController {
 
   Timer? _previewTimer;
   Timer? _saveTimer;
+  bool _legacyMigrated = false;
 
   static const Duration previewDebounce = Duration(milliseconds: 400);
   static const int _maxConsoleEntries = 200;
@@ -64,6 +65,11 @@ class CodeWorkspaceController extends GetxController {
       return;
     }
     if (activeSessionId.value == id) return;
+
+    // Pindah session sekali: pindahkan proyek lama ke cadangan lalu hapus
+    // key tunggalnya. Tanpa ini, setiap chat baru akan selalu membaca proyek
+    // lama tersebut dan kode dari chat sebelumnya terus muncul.
+    _migrateLegacyOnce();
 
     // Simpan proyek lama (jika ada) ke session-nya.
     _persistTo(activeSessionId.value);
@@ -116,13 +122,9 @@ class CodeWorkspaceController extends GetxController {
         }
       }
       if (restored == null) {
-        // Migrasi: proyek lama (disimpan di key tunggal) menjadi proyek
-        // untuk session pertama yang dibuka.
-        final legacy = _readLegacyProject();
-        restored = legacy;
-        if (legacy != null) _persistTo(id);
-      }
-      if (restored == null) {
+        // Chat yang belum punya proyek harus benar-benar kosong. Proyek lama
+        // (global) sudah dipindah ke cadangan oleh [_migrateLegacyOnce] dan
+        // sengaja tidak dipakai di sini.
         project.value = null;
         previewDocument.value = '';
         return;
@@ -135,19 +137,25 @@ class CodeWorkspaceController extends GetxController {
     }
   }
 
-  /// Baca proyek lama yang disimpan di key tunggal
-  /// (`AppConstants.keyWebEditorProject`).
-  WebProjectModel? _readLegacyProject() {
+  /// Pindahkan proyek lama (key tunggal) ke key cadangan sekali saja, lalu
+  /// hapus key lamanya. Cadangan tidak pernah dimuat oleh [switchSession],
+  /// jadi chat baru tidak akan mewarisi kode dari chat sebelumnya.
+  void _migrateLegacyOnce() {
+    if (_legacyMigrated) return;
+    _legacyMigrated = true;
     try {
-      if (!Get.isRegistered<HiveService>()) return null;
-      final raw = Get.find<HiveService>()
-          .getSetting<String>(AppConstants.keyWebEditorProject);
-      if (raw == null || raw.trim().isEmpty) return null;
-      final decoded = jsonDecode(raw);
-      if (decoded is! Map) return null;
-      return WebProjectModel.fromMap(decoded);
+      if (!Get.isRegistered<HiveService>()) return;
+      final box = Get.find<HiveService>();
+      final raw =
+          box.getSetting<String>(AppConstants.keyWebEditorProject);
+      if (raw == null || raw.trim().isEmpty) return;
+      unawaited(box.setSetting(
+        'web_editor_project_v2:legacy-backup',
+        raw,
+      ));
+      box.settingsBox.delete(AppConstants.keyWebEditorProject);
     } catch (_) {
-      return null;
+      // Migrasi best-effort; kegagalan tidak boleh menghalangi chat baru.
     }
   }
 

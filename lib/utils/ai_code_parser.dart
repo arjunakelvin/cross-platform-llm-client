@@ -55,6 +55,69 @@ class AiCodeParser {
 
   static final RegExp _fence = RegExp(r'^\s*```+\s*([A-Za-z0-9#+_.\-]*)\s*$');
 
+  /// Gabung dua fragmen kode yang mewakili file yang sama.
+  ///
+  /// Dipakai saat stream terputus lalu dilanjutkan: model bisa mengirim blok
+  /// untuk bahasa yang sama dua kali. Alih-alih menimpa / menumpuk, hanya
+  /// bagian yang benar-benar berubah dari [incoming] yang dipakai; baris awal
+  /// dan akhir yang sama dipertahankan dari [base].
+  static String mergeBlocks(String base, String incoming) {
+    if (base.trim().isEmpty) return incoming;
+    if (incoming.trim().isEmpty) return base;
+    if (base.contains(incoming.trim()) || incoming.contains(base.trim())) {
+      return base.length >= incoming.length ? base : incoming;
+    }
+    final oldLines = base.split('\n');
+    final newLines = incoming.split('\n');
+    final limit = oldLines.length < newLines.length
+        ? oldLines.length
+        : newLines.length;
+    var prefix = 0;
+    while (prefix < limit && oldLines[prefix] == newLines[prefix]) {
+      prefix++;
+    }
+    var suffix = 0;
+    while (suffix < limit - prefix &&
+        oldLines[oldLines.length - 1 - suffix] ==
+            newLines[newLines.length - 1 - suffix]) {
+      suffix++;
+    }
+    // Ada kesamaan awal/akhir → ini revisi inkremental atau kelanjutan,
+    // bukan dua file berbeda. Gabung hanya bagian yang berubah.
+    if (prefix + suffix >= 2) return mergeFragments(base, incoming);
+    return '$base\n\n$incoming';
+  }
+
+  static String mergeFragments(String base, String incoming) {
+    final next = incoming.trimRight();
+    if (next.isEmpty) return base;
+    if (base.trim().isEmpty) return next;
+
+    final oldLines = base.split('\n');
+    final newLines = next.split('\n');
+    final limit = oldLines.length < newLines.length
+        ? oldLines.length
+        : newLines.length;
+
+    var prefix = 0;
+    while (prefix < limit && oldLines[prefix] == newLines[prefix]) {
+      prefix++;
+    }
+    var suffix = 0;
+    while (suffix < limit - prefix &&
+        oldLines[oldLines.length - 1 - suffix] ==
+            newLines[newLines.length - 1 - suffix]) {
+      suffix++;
+    }
+
+    final merged = <String>[
+      ...oldLines.take(prefix),
+      ...newLines.skip(prefix).take(newLines.length - prefix - suffix),
+      ...oldLines.skip(oldLines.length - suffix),
+    ];
+    return merged.join('\n');
+  }
+
   /// Bahasa fence yang dipetakan ke slot editor. Selain ini diabaikan.
   static String? normalizeLanguage(String raw) {
     switch (raw.toLowerCase().trim()) {
@@ -115,8 +178,16 @@ class AiCodeParser {
     }
     if (inside) incomplete = true;
 
-    String join(String key) =>
-        chunks[key]!.where((s) => s.isNotEmpty).join('\n\n');
+    String join(String key) {
+      var result = '';
+      for (final block in chunks[key]!) {
+        if (block.trim().isEmpty) continue;
+        result = result.isEmpty
+            ? block
+            : mergeBlocks(result, block);
+      }
+      return result;
+    }
     final html = join('html');
     final css = join('css');
     final js = join('js');

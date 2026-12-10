@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
+import '../../controllers/chat_controller.dart';
 import '../../controllers/code_workspace_controller.dart';
 import '../../controllers/settings_controller.dart';
 import '../../core/web_style.dart';
@@ -75,8 +76,11 @@ class _WebDashboardViewState extends State<WebDashboardView> {
           label: 'New chat',
           icon: Icons.add_comment_outlined,
           onPressed: () {
-            // Percakapan baru → reset proyek web (editor).
-            if (Get.isRegistered<CodeWorkspaceController>()) {
+            // Buat session percakapan baru dulu — ini yang membuat editor
+            // memuat grup file baru, bukan kode chat sebelumnya.
+            if (Get.isRegistered<ChatController>()) {
+              Get.find<ChatController>().createNewChat();
+            } else if (Get.isRegistered<CodeWorkspaceController>()) {
               Get.find<CodeWorkspaceController>().clearProject();
             }
             WebNavIntent.go(1);
