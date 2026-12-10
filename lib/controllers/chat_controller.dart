@@ -2187,13 +2187,19 @@ class ChatController extends GetxController {
   /// kartu "View" di bubble AI bisa memuat hasilnya ke tab Editor.
   String get _webCodeFormatInstruction => kIsWeb
       ? '[FORMAT KODE WEB]\n'
-          'Saat membuat atau mengubah halaman web, keluarkan maksimal tiga '
-          'blok kode terpisah dan lengkap: blok bahasa html untuk markup saja '
-          '(tanpa <style>/<script> inline), blok bahasa css untuk seluruh '
-          'CSS, dan blok bahasa js untuk seluruh JavaScript.\n'
-          'Jangan memakai placeholder seperti "// sisanya sama" — tulis kode '
-          'utuh yang bisa langsung dijalankan. Jelaskan perubahan secara '
-          'singkat di luar blok kode.'
+          'Hanya kirim blok kode untuk bahasa yang benar-benar berubah.\n'
+          'ATURAN EDIT INKREMENTAL (wajib):\n'
+          '- Perbaiki HANYA bagian yang diminta user atau yang error. Bagian '
+          'lain jangan disentuh.\n'
+          '- Hanya bahasa yang berubah yang boleh dikirim. Contoh: user '
+          'minta perbaiki CSS, maka kirim HANYA blok css; jangan kirim '
+          'blok html atau js.\n'
+          '- Jika tidak ada perubahan, jangan kirim blok apa pun.\n'
+          '- Jangan pernah mengirim blok kosong. Bahasa yang tidak '
+          'ditulis otomatis dipertahankan dari kode yang sudah ada.\n'
+          '- Blok yang dikirim harus kode utuh untuk bahasa itu, tanpa '
+          'placeholder seperti "// sisanya sama".\n'
+          'Jelaskan perubahan secara singkat di luar blok kode.'
       : '';
 
   String get _effectiveSystemPrompt {

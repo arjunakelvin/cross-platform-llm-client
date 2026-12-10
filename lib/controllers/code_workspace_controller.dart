@@ -216,12 +216,23 @@ class CodeWorkspaceController extends GetxController {
         'The user builds a web page in the app editor. The files below are '
         'the current source of truth; do not ask them to paste code again.');
     b.writeln(
-        'When you change code, reply with up to three separate fenced code '
-        'blocks labelled html, css, and js (one block per language).');
-    b.writeln('Rules: send only the languages you changed; always send the '
-        'complete runnable code for those languages (never placeholders like '
-        '"// rest of code"); keep HTML as markup only; explain the change '
-        'briefly outside the blocks.');
+        'When you change code, reply with fenced code blocks ONLY for the '
+        'languages you actually changed — omit the others.');
+    b.writeln('Incremental edit rules (very important):');
+    b.writeln(
+        '- Fix only what the user asked for or what is broken; leave unrelated '
+        'parts of the page unchanged.');
+    b.writeln(
+        '- Emit ONLY the block(s) for changed languages. If the user asks to '
+        'fix CSS, send only a ```css block — do not resend html or js.');
+    b.writeln(
+        '- Never output an empty block and never resend an unchanged language '
+        'as a placeholder; omitted languages are preserved automatically.');
+    b.writeln(
+        '- The block you do send must be the complete runnable file for that '
+        'language (never placeholders like "// rest of code").');
+    b.writeln('- Keep HTML as markup only (no <style>/<script> inline); explain '
+        'the change briefly outside the blocks.');
     b.writeln('Project title: ${p.title}');
     b.writeln('```html');
     b.writeln(p.html);

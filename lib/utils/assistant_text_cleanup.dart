@@ -12,6 +12,169 @@
 /// pesan lama yang sudah tersimpan dengan artefak tersebut.
 library;
 
+/// Kunci JSON yang menandakan payload internal (tool call / skema tool),
+/// bukan data yang layak tampil ke user.
+final RegExp _jsonLeakSignal = RegExp(
+  r'"(?:schemas?|tools?|tool_calls?|tool_choice|function|functions|'
+  r'parameters|arguments|args|properties|required|json_schema|'
+  r'input_schema|tool_name)"\s*:',
+  caseSensitive: false,
+);
+
+/// True bila teks JSON `raw` tampak seperti artefak internal (tool call atau
+/// definisi skema tool) dan harus dibuang dari bubble chat.
+bool _looksLikeToolJson(String raw) {
+  final trimmed = raw.trim();
+  if (!trimmed.startsWith('{')) return false;
+  if (!_jsonLeakSignal.hasMatch(trimmed)) return false;
+
+  final lower = trimmed.toLowerCase();
+
+  // Tool call gaya OpenAI.
+  if (lower.contains('"type":"function"') ||
+      lower.contains('"type": "function"')) {
+    return true;
+  }
+  // Skema tool / parameter (yang bocor sebagai {"schemas":[{"title":...}]}).
+  if (RegExp(r'"(?:schemas?|tools?|tool_calls?|functions?)"\s*:\s*\[',
+              caseSensitive: false)
+          .hasMatch(trimmed) ||
+      RegExp(r'"tool_choice"\s*:', caseSensitive: false).hasMatch(trimmed)) {
+    return true;
+  }
+  // Objek tool dengan nama + argumen.
+  final hasName = RegExp(r'"(?:name|tool|tool_name)"\s*:\s*"',
+          caseSensitive: false)
+      .hasMatch(trimmed);
+  final hasArgs = RegExp(
+    r'"(?:arguments|args|parameters|input_schema|json_schema)"\s*:',
+    caseSensitive: false,
+  ).hasMatch(trimmed);
+  return hasName && hasArgs;
+}
+
+/// True kalau potongan JSON yang belum tertutup (`{"schemas` / `{"tool_`
+/// saat streaming) sudah pasti mengarah ke payload internal. Dipakai supaya
+/// potongan itu tidak sempat tampil setengah jadi di bubble chat.
+bool _looksLikePartialToolJson(String tail) {
+  final trimmed = tail.trimLeft();
+  if (!trimmed.startsWith('{')) return false;
+  // Kunci pertama setelah `{` (boleh masih setengah jadi, tanpa `:`).
+  final firstKey = RegExp(r'^\{\s*"?([a-zA-Z_]+)').firstMatch(trimmed);
+  final raw = firstKey?.group(1)?.toLowerCase();
+  if (raw == null || raw.isEmpty) return false;
+  const keys = <String>[
+    'schema',
+    'schemas',
+    'tool',
+    'tools',
+    'tool_call',
+    'tool_calls',
+    'tool_choice',
+    'function',
+    'functions',
+    'parameters',
+    'arguments',
+    'input_schema',
+    'json_schema',
+    'name',
+  ];
+  // Kunci lengkap, atau prefix yang sudah cukup panjang untuk dipastikan.
+  return keys.any((k) => k == raw || (raw.length >= 3 && k.startsWith(raw)));
+}
+
+/// Cari objek JSON `{ ... }` seimbang mulai dari [start]. Mengembalikan index
+/// setelah `}` penutup, atau `null` bila objek belum tertutup (streaming).
+int? _balancedJsonEnd(String text, int start) {
+  var depth = 0;
+  var inString = false;
+  var escaped = false;
+  for (var i = start; i < text.length; i++) {
+    final c = text[i];
+    if (inString) {
+      if (escaped) {
+        escaped = false;
+      } else if (c == r'\') {
+        escaped = true;
+      } else if (c == '"') {
+        inString = false;
+      }
+      continue;
+    }
+    if (c == '"') {
+      inString = true;
+    } else if (c == '{') {
+      depth++;
+    } else if (c == '}') {
+      depth--;
+      if (depth == 0) return i + 1;
+    }
+  }
+  return null;
+}
+
+/// Buang objek JSON tool-call / skema tool yang bocor ke jawaban model.
+///
+/// Model kadang menulis panggilan tool sebagai teks biasa (bukan lewat kanal
+/// `tool_calls`), sehingga payload mentah seperti `{"schemas":[{"title":...}]}`
+/// atau `{"name":"read","arguments":{...}}` ikut tampil di bubble chat.
+/// Fungsi ini membuangnya, termasuk blok fenced dan potongan yang belum
+/// selesai saat streaming.
+String stripToolJsonLeaks(String text) {
+  // 1) Buang blok ```json ... ``` yang isinya artefak tool/skema. Contoh kode
+  //    JSON biasa tetap dipertahankan.
+  var out = text.replaceAllMapped(
+    RegExp(r'```(?:json|jsonc)?\s*\n([\s\S]*?)```', caseSensitive: false),
+    (match) => _looksLikeToolJson(match.group(1) ?? '')
+        ? ''
+        : (match.group(0) ?? ''),
+  );
+
+  // 2) Tanpa `{` sama sekali tidak ada objek JSON untuk dipindai.
+  if (!out.contains('{')) {
+    return out.replaceAll(RegExp(r'\n{3,}'), '\n\n').trimRight();
+  }
+
+  // 3) Pindai objek JSON inline sambil melindungi blok kode berpagar.
+  final sb = StringBuffer();
+  var i = 0;
+  while (i < out.length) {
+    // Lewati blok ```...``` utuh tanpa menyentuhnya.
+    if (out.startsWith('```', i)) {
+      final close = out.indexOf('```', i + 3);
+      final end = close < 0 ? out.length : close + 3;
+      sb.write(out.substring(i, end));
+      i = end;
+      continue;
+    }
+    final ch = out[i];
+    if (ch != '{') {
+      sb.write(ch);
+      i++;
+      continue;
+    }
+    final end = _balancedJsonEnd(out, i);
+    if (end == null) {
+      // Belum tertutup (streaming). Tahan bagian ini (jangan tulis) bila
+      // sudah tampak seperti artefak internal; selain itu teruskan apa adanya.
+      final tail = out.substring(i);
+      if (_looksLikePartialToolJson(tail) || _jsonLeakSignal.hasMatch(tail)) {
+        break;
+      }
+      sb.write(tail);
+      break;
+    }
+    final candidate = out.substring(i, end);
+    if (!_looksLikeToolJson(candidate)) sb.write(candidate);
+    i = end;
+  }
+  out = sb.toString();
+
+  // Rapikan sisa baris/whitespace berlebih dari blok yang dibuang.
+  out = out.replaceAll(RegExp(r'\n{3,}'), '\n\n');
+  return out.trimRight();
+}
+
 /// Bersihkan directive web search (bisa di mana saja, boleh berkutip).
 String stripWebSearchDirectives(String text) {
   var out = text.replaceAll(
@@ -140,6 +303,9 @@ String cleanAssistantText(String text) {
 
   // Directive web search — jangan pernah tampil di jawaban akhir.
   out = stripWebSearchDirectives(out);
+
+  // JSON tool-call / skema tool yang bocor sebagai teks jawaban.
+  out = stripToolJsonLeaks(out);
 
   // Tag model lain yang sering menyisa.
   out = out

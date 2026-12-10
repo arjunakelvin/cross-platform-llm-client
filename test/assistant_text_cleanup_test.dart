@@ -5,12 +5,12 @@ import 'package:privatelm/utils/assistant_text_cleanup.dart';
 void main() {
   group('Pembersih artefak jawaban AI', () {
     test('membuang directive websearch berkutip di tengah teks', () {
-      final text = 'Ringkasan.\n[[websearch: "volume air danau"]]\nSelesai.';
+      const text = 'Ringkasan.\n[[websearch: "volume air danau"]]\nSelesai.';
       expect(stripWebSearchDirectives(text), 'Ringkasan.\n\nSelesai.');
     });
 
     test('mengambil query websearch dan membuang tanda kutip', () {
-      final text = '</parameter></think>[[websearch: "volume air danau"]]';
+      const text = '</parameter></think>[[websearch: "volume air danau"]]';
       expect(extractWebSearchQuery(text), 'volume air danau');
       expect(extractWebSearchQuery('jawaban biasa'), isNull);
     });
@@ -39,7 +39,7 @@ void main() {
     });
 
     test('mengambil semua directive (permintaan pertama & lanjutan)', () {
-      final text = '[[websearch: "CVE-2026-119618"]] '
+      const text = '[[websearch: "CVE-2026-119618"]] '
           '[[websearch: patch github]]';
       expect(extractWebSearchQueries(text),
         ['CVE-2026-119618', 'patch github']);
@@ -57,6 +57,51 @@ void main() {
       final cleaned = cleanAssistantText('**Bold: Ringkasan** penting.');
       expect(cleaned, '**Ringkasan** penting.');
       expect(cleanAssistantText('Bold: Penjelasan'), 'Penjelasan');
+    });
+
+    test('membuang objek JSON skema tool yang bocor', () {
+      const text = 'Berikut hasilnya.\n'
+          '{"schemas":[{"title":"read_file","parameters":{"path":"string"}}]}\n'
+          'Semoga membantu.';
+      final cleaned = cleanAssistantText(text);
+      expect(cleaned, contains('Berikut hasilnya.'));
+      expect(cleaned, contains('Semoga membantu.'));
+      expect(cleaned, isNot(contains('schemas')));
+      expect(cleaned, isNot(contains('parameters')));
+    });
+
+    test('membuang tool-call JSON inline (name + arguments)', () {
+      const text = 'Saya cek dulu. '
+          '{"name":"read_file","arguments":{"path":"a.dart"}} '
+          'Selesai.';
+      final cleaned = cleanAssistantText(text);
+      expect(cleaned, contains('Saya cek dulu.'));
+      expect(cleaned, contains('Selesai.'));
+      expect(cleaned, isNot(contains('read_file')));
+    });
+
+    test('membuang blok ```json berisi tool call', () {
+      const text = 'Analisis selesai.\n```json\n'
+          '{"tool_calls":[{"function":"search","arguments":{}}]}\n'
+          '```\nTerima kasih.';
+      final cleaned = cleanAssistantText(text);
+      expect(cleaned, contains('Analisis selesai.'));
+      expect(cleaned, contains('Terima kasih.'));
+      expect(cleaned, isNot(contains('tool_calls')));
+    });
+
+    test('tidak membuang contoh kode JSON biasa yang valid', () {
+      const text = 'Contoh data:\n```json\n{"nama":"Budi","umur":30}\n```\n';
+      final cleaned = cleanAssistantText(text);
+      expect(cleaned, contains('Budi'));
+      expect(cleaned, contains('umur'));
+    });
+
+    test('potongan JSON setengah jadi saat streaming tidak tampil', () {
+      const text = 'Hasil. {"schemas":[{"title":"x"';
+      final cleaned = cleanAssistantText(text);
+      expect(cleaned, isNot(contains('schemas')));
+      expect(cleaned, contains('Hasil.'));
     });
 
     test('jawaban yang hanya berisi kutipan/link terdeteksi', () {
