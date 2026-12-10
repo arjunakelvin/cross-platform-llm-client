@@ -68,5 +68,26 @@ void main() {
       expect(empty.hasCode, isFalse);
       expect(empty.copyWith(css: 'a{}').hasCode, isTrue);
     });
+
+    test('file tambahan disimpan dan diimpor', () {
+      final project = WebProjectModel(
+        id: 'p3',
+        html: '<p>x</p>',
+        updatedAt: DateTime(2026),
+      );
+      final withFile = project.copyWith(
+        files: const [
+          WebProjectFile(name: 'about.html', code: '<p>about</p>'),
+        ],
+      );
+      expect(withFile.hasCode, isTrue);
+      final restored = WebProjectModel.fromMap(withFile.toMap());
+      expect(restored, isNotNull);
+      expect(restored!.files.length, 1);
+      expect(restored.files.first.name, 'about.html');
+      expect(restored.files.first.code, '<p>about</p>');
+      // fileNames mencakup nama file tambahan.
+      expect(withFile.fileNames, contains('about.html'));
+    });
   });
 }

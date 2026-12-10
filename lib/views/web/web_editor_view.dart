@@ -12,7 +12,40 @@ import '../../widgets/web/live_preview.dart';
 import '../../widgets/web/web_ui.dart';
 import 'web_nav_intent.dart';
 
-/// Tab Editor web: preview live + editor tiga bahasa (HTML/CSS/JS).
+/// Isi file untuk pane [pane] di proyek [project]. File bawaan (html/css/js)
+/// dibaca dari slot model; file tambahan dicari dari `project.files`.
+String _fileContent(WebProjectModel? project, String pane) {
+  if (project == null) return '';
+  switch (pane) {
+    case 'html':
+      return project.html;
+    case 'css':
+      return project.css;
+    case 'js':
+      return project.js;
+    default:
+      for (final f in project.files) {
+        if (f.name.toLowerCase() == pane.toLowerCase()) return f.code;
+      }
+      return '';
+  }
+}
+
+/// Bahasa syntax highlighting untuk [pane] (file bawaan atau tambahan).
+String _syntaxLang(String pane) {
+  final lower = pane.toLowerCase();
+  if (lower == 'html' || lower.endsWith('.html') || lower.endsWith('.htm')) {
+    return 'html';
+  }
+  if (lower == 'css' || lower.endsWith('.css')) return 'css';
+  if (lower == 'js' || lower.endsWith('.js') || lower.endsWith('.mjs')) {
+    return 'js';
+  }
+  return 'text';
+}
+
+/// Tab Editor web: preview live + editor file (bawaan html/css/js + file
+/// tambahan yang bisa ditambah/diganti nama/dihapus).
 ///
 /// Tab ini hanya muncul di navigasi saat ada proyek dan `isEditorTabOpen`.
 class WebEditorView extends StatelessWidget {
@@ -116,17 +149,21 @@ class _EditorBody extends StatelessWidget {
                   return _PreviewPane(controller: controller, tokens: t);
                 }
                 final showLines = controller.showLineNumbers.value;
-                final value = switch (pane) {
-                  'html' => controller.project.value?.html ?? '',
-                  'css' => controller.project.value?.css ?? '',
-                  _ => controller.project.value?.js ?? '',
-                };
+                final project = controller.project.value;
+                final isBuiltin =
+                    pane == 'html' || pane == 'css' || pane == 'js';
                 return _CodePane(
                   key: ValueKey('code-$pane'),
-                  language: pane,
-                  value: value,
+                  language: _syntaxLang(pane),
+                  value: _fileContent(project, pane),
                   showLineNumbers: showLines,
-                  onChanged: (text) => controller.updateCode(pane, text),
+                  onChanged: (text) {
+                    if (isBuiltin) {
+                      controller.updateCode(pane, text);
+                    } else {
+                      controller.updateFileCode(pane, text);
+                    }
+                  },
                 );
               }),
             ),
@@ -168,6 +205,7 @@ class _EditorHeader extends StatelessWidget {
                 onSubmitted: controller.setTitle,
               ),
               Text(
+                '${project.files.length + 3} file · '
                 '${project.html.length} HTML · ${project.css.length} CSS · '
                 '${project.js.length} JS',
                 style: t.tiny,
@@ -281,9 +319,10 @@ class _PaneTabs extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final t = WebTokens.of(context);
     return Obx(() {
       final pane = controller.activePane.value;
+      final project = controller.project.value;
+      final files = project?.files ?? const <WebProjectFile>[];
       return Wrap(
         spacing: WebSpace.sm,
         runSpacing: WebSpace.sm,
@@ -296,23 +335,53 @@ class _PaneTabs extends StatelessWidget {
             onTap: () => controller.activePane.value = 'preview',
           ),
           WebFilterChip(
-            label: 'HTML',
+            label: 'index.html',
             icon: Icons.html_rounded,
             selected: pane == 'html',
             onTap: () => controller.activePane.value = 'html',
           ),
           WebFilterChip(
-            label: 'CSS',
+            label: 'styles.css',
             icon: Icons.brush_outlined,
             selected: pane == 'css',
             onTap: () => controller.activePane.value = 'css',
           ),
           WebFilterChip(
-            label: 'JS',
+            label: 'app.js',
             icon: Icons.javascript_rounded,
             selected: pane == 'js',
             onTap: () => controller.activePane.value = 'js',
           ),
+          for (final f in files)
+            WebFilterChip(
+              label: f.name,
+              icon: Icons.insert_drive_file_outlined,
+              selected: pane.toLowerCase() == f.name.toLowerCase(),
+              onTap: () => controller.activePane.value = f.name,
+            ),
+          // Tambah file baru.
+          WebIconButton(
+            icon: Icons.add_rounded,
+            tooltip: 'Tambah file',
+            tiny: true,
+            onPressed: () => _promptAddFile(context, controller),
+          ),
+          // Ganti nama file aktif (hanya file tambahan).
+          if (pane != 'preview' && _isExtraFile(pane, files))
+            WebIconButton(
+              icon: Icons.edit_rounded,
+              tooltip: 'Ganti nama file',
+              tiny: true,
+              onPressed: () => _promptRenameFile(context, controller, pane),
+            ),
+          // Hapus file aktif (hanya file tambahan).
+          if (pane != 'preview' && _isExtraFile(pane, files))
+            WebIconButton(
+              icon: Icons.delete_outline_rounded,
+              tooltip: 'Hapus file',
+              tiny: true,
+              onPressed: () => controller.deleteFile(pane),
+            ),
           if (pane != 'preview')
             WebFilterChip(
               label: 'Nomor baris',
@@ -335,14 +404,112 @@ class _PaneTabs extends StatelessWidget {
               onPressed: () => controller.refreshPreview(immediate: true),
             ),
           ],
-          Text(
-            pane == 'preview'
-                ? 'Debounce 400 ms'
-                : 'Perubahan langsung tersimpan',
-            style: t.tiny,
-          ),
         ],
       );
+    });
+  }
+
+  bool _isExtraFile(String pane, List<WebProjectFile> files) {
+    final lower = pane.toLowerCase();
+    return files.any((f) => f.name.toLowerCase() == lower);
+  }
+
+  Future<void> _promptAddFile(
+      BuildContext context, CodeWorkspaceController controller) {
+    final t = WebTokens.of(context);
+    final controller2 = TextEditingController();
+    return showDialog<String>(
+      context: context,
+      builder: (dialogContext) {
+        return AlertDialog(
+          title: Text('Tambah file', style: t.title),
+          content: TextField(
+            controller: controller2,
+            autofocus: true,
+            textInputAction: TextInputAction.done,
+            onSubmitted: (v) {
+              Navigator.of(dialogContext).pop(v);
+            },
+            decoration: const InputDecoration(
+              hintText: 'mis. about.html, theme.css, utils.js',
+              isCollapsed: true,
+              border: InputBorder.none,
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(),
+              child: const Text('Batal'),
+            ),
+            WebButton(
+              label: 'Tambah',
+              compact: true,
+              onPressed: () => Navigator.of(dialogContext).pop(
+                    controller2.text,
+                  ),
+            ),
+          ],
+        );
+      },
+    ).then((value) {
+      if (value == null || value.trim().isEmpty) return;
+      final name = controller.addFile(value);
+      if (name == null) {
+        showToast(
+          'Nama file tidak valid',
+          'Nama tidak boleh kosong, bentrok dengan file lain, atau nama file bawaan.',
+          tone: ToastTone.warning,
+        );
+      }
+    });
+  }
+
+  Future<void> _promptRenameFile(
+      BuildContext context, CodeWorkspaceController controller, String oldName) {
+    final t = WebTokens.of(context);
+    final controller2 = TextEditingController(text: oldName);
+    return showDialog<String>(
+      context: context,
+      builder: (dialogContext) {
+        return AlertDialog(
+          title: Text('Ganti nama file', style: t.title),
+          content: TextField(
+            controller: controller2,
+            autofocus: true,
+            textInputAction: TextInputAction.done,
+            onSubmitted: (v) {
+              Navigator.of(dialogContext).pop(v);
+            },
+            decoration: const InputDecoration(
+              isCollapsed: true,
+              border: InputBorder.none,
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(),
+              child: const Text('Batal'),
+            ),
+            WebButton(
+              label: 'Simpan',
+              compact: true,
+              onPressed: () => Navigator.of(dialogContext).pop(
+                    controller2.text,
+                  ),
+            ),
+          ],
+        );
+      },
+    ).then((value) {
+      if (value == null || value.trim().isEmpty) return;
+      final newFile = controller.renameFile(oldName, value);
+      if (newFile == null) {
+        showToast(
+          'Nama file tidak valid',
+          'Nama tidak boleh kosong, bentrok dengan file lain, atau nama file bawaan.',
+          tone: ToastTone.warning,
+        );
+      }
     });
   }
 }

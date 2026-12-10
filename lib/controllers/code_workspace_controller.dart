@@ -8,9 +8,10 @@ import '../models/web_project_model.dart';
 import '../services/hive_service.dart';
 import '../utils/ai_code_parser.dart';
 
-/// State proyek Editor web (HTML/CSS/JS) + live preview.
+/// State proyek Editor web per percakapan (per `ChatController.sessionId`).
 ///
-/// Controller ini sengaja tidak menyentuh backend: kode hanya disimpan di
+/// Setiap chat punya proyek sendiri: file bawaan (html/css/js) + file
+/// tambahan yang bisa ditambahkan/diubah nama/dihapus. Kode hanya disimpan di
 /// Hive lokal dan dikirim ke model sebagai bagian dari prompt chat.
 class CodeWorkspaceController extends GetxController {
   final Rxn<WebProjectModel> project = Rxn<WebProjectModel>();
@@ -18,12 +19,15 @@ class CodeWorkspaceController extends GetxController {
   /// Dokumen preview yang sudah digabung + jembatan console.
   final RxString previewDocument = ''.obs;
 
-  /// `preview`, `html`, `css`, atau `js`.
+  /// `preview` atau nama file (html/css/js/file tambahan).
   final RxString activePane = 'preview'.obs;
   final RxBool showLineNumbers = true.obs;
   final RxBool showConsole = false.obs;
   final RxList<PreviewConsoleEntry> consoleEntries =
       <PreviewConsoleEntry>[].obs;
+
+  /// Session ID percakapan yang sedang aktif untuk proyek ini.
+  final RxString activeSessionId = ''.obs;
 
   Timer? _previewTimer;
   Timer? _saveTimer;
@@ -34,7 +38,10 @@ class CodeWorkspaceController extends GetxController {
   @override
   void onInit() {
     super.onInit();
-    _restore();
+    // Tidak ada session aktif saat startup; proyek dimuat saat chat dibuka.
+    project.value = null;
+    previewDocument.value = '';
+    consoleEntries.clear();
   }
 
   bool get hasProject => project.value?.hasCode == true;
@@ -46,41 +53,109 @@ class CodeWorkspaceController extends GetxController {
 
   // ── Persistence ───────────────────────────────────────────────────────
 
-  void _restore() {
+  /// Pindah session chat: simpan proyek lama (jika ada), muat proyek baru
+  /// yang cocok dengan session ini. Dipanggil dari
+  /// `ChatController.openChat` / `deleteChat`.
+  void switchSession(String sessionId) {
+    final id = sessionId.trim();
+    if (id.isEmpty) {
+      clearProject(persist: false);
+      activeSessionId.value = '';
+      return;
+    }
+    if (activeSessionId.value == id) return;
+
+    // Simpan proyek lama (jika ada) ke session-nya.
+    _persistTo(activeSessionId.value);
+
+    // Muat proyek session baru.
+    _loadFor(id);
+    activeSessionId.value = id;
+  }
+
+  String _storageKey(String sessionId) =>
+      'web_editor_project_v2:$sessionId';
+
+  void _persistTo(String sessionId) {
+    final id = sessionId.trim();
+    final p = project.value;
+    if (id.isEmpty) return;
+    if (p == null) {
+      // Hapus entri session kalau tidak ada proyek aktif.
+      try {
+        Get.find<HiveService>().settingsBox.delete(_storageKey(id));
+      } catch (_) {}
+      return;
+    }
+    if (!p.hasCode) return;
+    try {
+      Get.find<HiveService>().setSetting(
+        _storageKey(id),
+        jsonEncode(p.toMap()),
+      );
+    } catch (_) {
+      // Penyimpanan best-effort; edit tetap jalan di memori.
+    }
+  }
+
+  void _loadFor(String sessionId) {
+    final id = sessionId.trim();
+    _saveTimer?.cancel();
+    _previewTimer?.cancel();
+    consoleEntries.clear();
+    activePane.value = 'preview';
     try {
       if (!Get.isRegistered<HiveService>()) return;
-      final raw = Get.find<HiveService>()
-          .getSetting<String>(AppConstants.keyWebEditorProject);
-      if (raw == null || raw.trim().isEmpty) return;
-      final decoded = jsonDecode(raw);
-      if (decoded is! Map) return;
-      final restored = WebProjectModel.fromMap(decoded);
-      if (restored == null) return;
+      final box = Get.find<HiveService>();
+      final raw = box.getSetting<String>(_storageKey(id));
+      WebProjectModel? restored;
+      if (raw != null && raw.trim().isNotEmpty) {
+        final decoded = jsonDecode(raw);
+        if (decoded is Map) {
+          restored = WebProjectModel.fromMap(decoded);
+        }
+      }
+      if (restored == null) {
+        // Migrasi: proyek lama (disimpan di key tunggal) menjadi proyek
+        // untuk session pertama yang dibuka.
+        final legacy = _readLegacyProject();
+        restored = legacy;
+        if (legacy != null) _persistTo(id);
+      }
+      if (restored == null) {
+        project.value = null;
+        previewDocument.value = '';
+        return;
+      }
       project.value = restored;
       if (restored.hasCode) refreshPreview(immediate: true);
     } catch (_) {
-      // Data rusak tidak boleh menggagalkan startup; mulai proyek kosong.
+      project.value = null;
+      previewDocument.value = '';
+    }
+  }
+
+  /// Baca proyek lama yang disimpan di key tunggal
+  /// (`AppConstants.keyWebEditorProject`).
+  WebProjectModel? _readLegacyProject() {
+    try {
+      if (!Get.isRegistered<HiveService>()) return null;
+      final raw = Get.find<HiveService>()
+          .getSetting<String>(AppConstants.keyWebEditorProject);
+      if (raw == null || raw.trim().isEmpty) return null;
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map) return null;
+      return WebProjectModel.fromMap(decoded);
+    } catch (_) {
+      return null;
     }
   }
 
   void _scheduleSave() {
     _saveTimer?.cancel();
-    _saveTimer = Timer(const Duration(milliseconds: 800), _save);
-  }
-
-  void _save() {
-    try {
-      if (!Get.isRegistered<HiveService>()) return;
-      final p = project.value;
-      final box = Get.find<HiveService>();
-      if (p == null) {
-        box.settingsBox.delete(AppConstants.keyWebEditorProject);
-        return;
-      }
-      box.setSetting(AppConstants.keyWebEditorProject, jsonEncode(p.toMap()));
-    } catch (_) {
-      // Penyimpanan best-effort; edit tetap jalan di memori.
-    }
+    _saveTimer = Timer(const Duration(milliseconds: 800), () {
+      _persistTo(activeSessionId.value);
+    });
   }
 
   // ── Mutasi proyek ─────────────────────────────────────────────────────
@@ -130,6 +205,105 @@ class CodeWorkspaceController extends GetxController {
     _scheduleSave();
   }
 
+  // ── File tambahan (tambah / ganti nama / hapus / edit) ────────────────
+
+  /// Tambah file baru dengan [name]. Nama harus unik (case-insensitive) dan
+  /// tidak boleh bentrok dengan file bawaan (index.html / styles.css / app.js).
+  /// Mengembalikan nama file yang dipakai, atau null kalau gagal.
+  String? addFile(String name) {
+    final p = project.value;
+    if (p == null) return null;
+    final trimmed = name.trim();
+    if (trimmed.isEmpty) return null;
+    final lower = trimmed.toLowerCase();
+    // File bawaan tidak boleh ditambahkan ulang.
+    if (lower == 'index.html' || lower == 'styles.css' || lower == 'app.js') {
+      return null;
+    }
+    // Uniq per proyek.
+    if (p.files.any((f) => f.name.toLowerCase() == lower)) return null;
+    final file = WebProjectFile(name: trimmed, code: '');
+    final nextFiles = [...p.files, file];
+    project.value = p.copyWith(
+      files: nextFiles,
+      updatedAt: DateTime.now(),
+      isEditorTabOpen: true,
+    );
+    activePane.value = trimmed;
+    _scheduleSave();
+    return trimmed;
+  }
+
+  /// Ganti nama file (case-insensitive lookup). Mengembalikan nama baru, atau
+  /// null kalau gagal (nama bentrok / tidak ditemukan).
+  String? renameFile(String oldName, String newName) {
+    final p = project.value;
+    if (p == null) return null;
+    final trimmed = newName.trim();
+    if (trimmed.isEmpty) return null;
+    final lowerOld = oldName.toLowerCase();
+    final lowerNew = trimmed.toLowerCase();
+    if (lowerOld == lowerNew) return trimmed;
+    // Jangan bentrok dengan file bawaan.
+    if (lowerNew == 'index.html' ||
+        lowerNew == 'styles.css' ||
+        lowerNew == 'app.js') {
+      return null;
+    }
+    // Jangan bentrok dengan file lain di proyek.
+    if (p.files.any((f) => f.name.toLowerCase() == lowerNew)) return null;
+    final nextFiles = <WebProjectFile>[];
+    for (final f in p.files) {
+      if (f.name.toLowerCase() == lowerOld) {
+        nextFiles.add(WebProjectFile(name: trimmed, code: f.code));
+      } else {
+        nextFiles.add(f);
+      }
+    }
+    if (nextFiles.length != p.files.length) return null;
+    project.value = p.copyWith(files: nextFiles, updatedAt: DateTime.now());
+    // Kalau file yang diganti nama sedang aktif, pindah ke nama baru.
+    if (activePane.value.toLowerCase() == lowerOld) {
+      activePane.value = trimmed;
+    }
+    _scheduleSave();
+    return trimmed;
+  }
+
+  /// Hapus file (hanya file tambahan; file bawaan html/css/js tidak bisa
+  /// dihapus lewat ini — cukup dikosongkan isinya).
+  void deleteFile(String name) {
+    final p = project.value;
+    if (p == null) return;
+    final lower = name.toLowerCase();
+    final nextFiles =
+        p.files.where((f) => f.name.toLowerCase() != lower).toList();
+    if (nextFiles.length == p.files.length) return;
+    project.value =
+        p.copyWith(files: nextFiles, updatedAt: DateTime.now());
+    if (activePane.value.toLowerCase() == lower) {
+      activePane.value = 'preview';
+    }
+    _scheduleSave();
+  }
+
+  /// Edit isi file tambahan (nama dipakai sebagai key).
+  void updateFileCode(String name, String value) {
+    final p = project.value;
+    if (p == null) return;
+    final lower = name.toLowerCase();
+    final nextFiles = <WebProjectFile>[];
+    for (final f in p.files) {
+      if (f.name.toLowerCase() == lower) {
+        nextFiles.add(WebProjectFile(name: f.name, code: value));
+      } else {
+        nextFiles.add(f);
+      }
+    }
+    project.value = p.copyWith(files: nextFiles, updatedAt: DateTime.now());
+    _scheduleSave();
+  }
+
   void openTab() {
     final p = project.value;
     if (p == null || !p.hasCode) return;
@@ -145,13 +319,16 @@ class CodeWorkspaceController extends GetxController {
     _scheduleSave();
   }
 
-  void clearProject() {
+  void clearProject({bool persist = true}) {
+    final session = activeSessionId.value;
     project.value = null;
     previewDocument.value = '';
     consoleEntries.clear();
     _previewTimer?.cancel();
     _saveTimer?.cancel();
-    _save();
+    if (persist && session.isNotEmpty) {
+      _persistTo(session);
+    }
   }
 
   // ── Live preview ──────────────────────────────────────────────────────
@@ -205,8 +382,8 @@ class CodeWorkspaceController extends GetxController {
   // ── Prompt untuk chat ─────────────────────────────────────────────────
 
   /// Konteks kode yang disisipkan ke system prompt setiap kali user mengirim
-  /// pesan selama proyek aktif. Ditulis dengan `write()` agar `$` di kode
-  /// pengguna tidak dianggap interpolasi string Dart.
+  /// pesan selama proyek aktif. Menampilkan nama file tiap bahasa + file
+  /// tambahan supaya model tahu file mana yang sedang/akan diedit.
   String promptContext() {
     final p = project.value;
     if (p == null || !p.hasCode) return '';
@@ -217,32 +394,56 @@ class CodeWorkspaceController extends GetxController {
         'the current source of truth; do not ask them to paste code again.');
     b.writeln(
         'When you change code, reply with fenced code blocks ONLY for the '
-        'languages you actually changed — omit the others.');
+        'languages you actually changed (```html, ```css, or ```js) — '
+        'omit the others.');
     b.writeln('Incremental edit rules (very important):');
     b.writeln(
-        '- Fix only what the user asked for or what is broken; leave unrelated '
-        'parts of the page unchanged.');
+        '- Fix only what the user asked for or what is broken; leave '
+        'unrelated parts of the page unchanged.');
     b.writeln(
-        '- Emit ONLY the block(s) for changed languages. If the user asks to '
+        '- Emit ONLY the block(s) for changed files. If the user asks to '
         'fix CSS, send only a ```css block — do not resend html or js.');
     b.writeln(
-        '- Never output an empty block and never resend an unchanged language '
-        'as a placeholder; omitted languages are preserved automatically.');
+        '- Never output an empty block and never resend an unchanged file '
+        'as a placeholder; omitted files are preserved automatically.');
     b.writeln(
-        '- The block you do send must be the complete runnable file for that '
-        'language (never placeholders like "// rest of code").');
-    b.writeln('- Keep HTML as markup only (no <style>/<script> inline); explain '
-        'the change briefly outside the blocks.');
+        '- The block you do send must be the complete runnable file for '
+        'that file (never placeholders like "// rest of code").');
+    b.writeln('- Keep HTML as markup only (no <style>/<script> inline); '
+        'explain the change briefly outside the blocks.');
     b.writeln('Project title: ${p.title}');
-    b.writeln('```html');
-    b.writeln(p.html);
-    b.writeln('```');
-    b.writeln('```css');
-    b.writeln(p.css);
-    b.writeln('```');
-    b.writeln('```js');
-    b.writeln(p.js);
-    b.writeln('```');
+    b.writeln('Files in this project:');
+    b.writeln('- index.html (html)');
+    b.writeln('- styles.css (css)');
+    b.writeln('- app.js (js)');
+    for (final f in p.files) {
+      b.writeln('- ${f.name}');
+    }
+    if (p.html.trim().isNotEmpty) {
+      b.writeln('### index.html');
+      b.writeln('```html');
+      b.writeln(p.html);
+      b.writeln('```');
+    }
+    if (p.css.trim().isNotEmpty) {
+      b.writeln('### styles.css');
+      b.writeln('```css');
+      b.writeln(p.css);
+      b.writeln('```');
+    }
+    if (p.js.trim().isNotEmpty) {
+      b.writeln('### app.js');
+      b.writeln('```js');
+      b.writeln(p.js);
+      b.writeln('```');
+    }
+    // File tambahan hanya disertakan sebagai nama + isi singkat; blok fenced
+    // hanya dipakai untuk file bawaan (parser hanya mengenali html/css/js).
+    for (final f in p.files) {
+      if (f.code.trim().isEmpty) continue;
+      b.writeln('### ${f.name}');
+      b.writeln(f.code);
+    }
     return b.toString().trim();
   }
 
@@ -257,6 +458,8 @@ class CodeWorkspaceController extends GetxController {
 
   @override
   void onClose() {
+    // Simpan proyek ke session yang aktif sebelum controller ditutup.
+    _persistTo(activeSessionId.value);
     _previewTimer?.cancel();
     _saveTimer?.cancel();
     super.onClose();

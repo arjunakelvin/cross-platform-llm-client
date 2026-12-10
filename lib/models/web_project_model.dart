@@ -1,8 +1,9 @@
-/// Proyek web kecil yang diedit di tab Editor (HTML/CSS/JS).
+/// Proyek web kecil yang diedit di tab Editor.
 ///
-/// Satu proyek = satu dokumen halaman. Kode disimpan per bahasa supaya blok
-/// dari AI bisa digabung sebagian: blok `css` baru tidak menghapus `html`
-/// atau `js` yang sudah ada.
+/// Satu proyek = satu grup file. File bawaan tetap `index.html`, `styles.css`,
+/// dan `app.js` (supaya preview live bekerja tanpa konfigurasi). Pengguna bisa
+/// menambah file baru, mengganti namanya, dan menghapus file yang bukan file
+/// bawaan.
 class WebProjectModel {
   const WebProjectModel({
     required this.id,
@@ -12,6 +13,7 @@ class WebProjectModel {
     this.js = '',
     required this.updatedAt,
     this.isEditorTabOpen = false,
+    this.files = const <WebProjectFile>[],
   });
 
   factory WebProjectModel.empty({String id = 'web-project'}) {
@@ -29,11 +31,37 @@ class WebProjectModel {
   /// tampil selama nilainya `true`.
   final bool isEditorTabOpen;
 
-  bool get hasCode =>
-      html.trim().isNotEmpty || css.trim().isNotEmpty || js.trim().isNotEmpty;
+  /// File tambahan yang bukan file bawaan (html/css/js tetap terpisah).
+  final List<WebProjectFile> files;
 
-  /// Jumlah karakter per bahasa (dipakai badge di kartu AI).
-  int get totalLength => html.length + css.length + js.length;
+  bool get hasCode =>
+      html.trim().isNotEmpty ||
+      css.trim().isNotEmpty ||
+      js.trim().isNotEmpty ||
+      files.any((f) => f.code.trim().isNotEmpty);
+
+  /// Jumlah karakter seluruh isi (file bawaan + file tambahan).
+  int get totalLength {
+    int total = html.length + css.length + js.length;
+    for (final f in files) {
+      total += f.code.length;
+    }
+    return total;
+  }
+
+  /// Nama file yang dipakai di prompt model (urutan: html, css, js, file
+  /// tambahan). Dipakai model untuk menyebut file mana yang sedang diedit.
+  List<String> get fileNames {
+    final names = <String>[
+      'index.html' /* html */,
+      'styles.css' /* css */,
+      'app.js' /* js */,
+    ];
+    for (final f in files) {
+      names.add(f.name);
+    }
+    return names;
+  }
 
   WebProjectModel copyWith({
     String? id,
@@ -43,6 +71,7 @@ class WebProjectModel {
     String? js,
     DateTime? updatedAt,
     bool? isEditorTabOpen,
+    List<WebProjectFile>? files,
   }) {
     return WebProjectModel(
       id: id ?? this.id,
@@ -52,12 +81,14 @@ class WebProjectModel {
       js: js ?? this.js,
       updatedAt: updatedAt ?? this.updatedAt,
       isEditorTabOpen: isEditorTabOpen ?? this.isEditorTabOpen,
+      files: files ?? this.files,
     );
   }
 
   /// Gabung sebagian. Bahasa yang tidak dikirim (null) atau kosong tidak
   /// menyentuh isi lama. Ini yang membuat permintaan seperti "ganti CSS-nya
-  /// saja" tidak menghapus HTML/JS yang sudah dibuat.
+  /// saja" tidak menghapus HTML/JS yang sudah dibuat. File tambahan tidak
+  /// disentuh di sini — model hanya menulis ke file bawaan (html/css/js).
   WebProjectModel mergePartial({
     String? html,
     String? css,
@@ -69,6 +100,7 @@ class WebProjectModel {
         (html != null && html.trim().isNotEmpty) ? html : this.html;
     final nextCss = (css != null && css.trim().isNotEmpty) ? css : this.css;
     final nextJs = (js != null && js.trim().isNotEmpty) ? js : this.js;
+
     return copyWith(
       title: (title != null && title.trim().isNotEmpty) ? title.trim() : null,
       html: nextHtml,
@@ -88,6 +120,7 @@ class WebProjectModel {
       'js': js,
       'updatedAt': updatedAt.toIso8601String(),
       'isEditorTabOpen': isEditorTabOpen,
+      'files': files.map((f) => f.toMap()).toList(),
     };
   }
 
@@ -95,6 +128,16 @@ class WebProjectModel {
     if (map == null) return null;
     final id = (map['id'] ?? '').toString();
     if (id.isEmpty) return null;
+    final rawFiles = map['files'];
+    final files = <WebProjectFile>[];
+    if (rawFiles is List) {
+      for (final raw in rawFiles) {
+        if (raw is Map) {
+          final f = WebProjectFile.fromMap(raw);
+          if (f != null) files.add(f);
+        }
+      }
+    }
     return WebProjectModel(
       id: id,
       title: (map['title'] ?? 'Untitled project').toString(),
@@ -104,6 +147,30 @@ class WebProjectModel {
       updatedAt: DateTime.tryParse((map['updatedAt'] ?? '').toString()) ??
           DateTime.now(),
       isEditorTabOpen: map['isEditorTabOpen'] == true,
+      files: files,
+    );
+  }
+}
+
+/// Satu file tambahan di proyek web (selain file bawaan html/css/js).
+class WebProjectFile {
+  const WebProjectFile({required this.name, required this.code});
+
+  final String name;
+  final String code;
+
+  Map<String, dynamic> toMap() => {
+        'name': name,
+        'code': code,
+      };
+
+  static WebProjectFile? fromMap(Map<dynamic, dynamic>? map) {
+    if (map == null) return null;
+    final name = (map['name'] ?? '').toString().trim();
+    if (name.isEmpty) return null;
+    return WebProjectFile(
+      name: name,
+      code: (map['code'] ?? '').toString(),
     );
   }
 }

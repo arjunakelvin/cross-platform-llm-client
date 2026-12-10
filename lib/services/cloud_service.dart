@@ -1835,6 +1835,10 @@ class CloudService extends GetxService {
             authOverride: authOverride,
             allowNonStreamFallback: allowNonStreamFallback,
             retryAttempt: retryAttempt + 1,
+            // Pertahankan hitungan kelanjutan: tanpa ini setiap retry
+            // mengulang dari 0 dan loop cut-off → retry bisa tak berujung,
+            // memicu 503 dari rate limiter gateway.
+            continueAttempt: continueAttempt,
           );
         }
         return _friendlyApiError(providerLabel, response.statusCode, body);

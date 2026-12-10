@@ -294,6 +294,10 @@ class ChatController extends GetxController {
       resetCountdown.value = '';
     }
     currentSessionId.value = sessionId;
+    // Pindah percakapan = pindah proyek editor (tiap chat punya kode sendiri).
+    if (kIsWeb && Get.isRegistered<CodeWorkspaceController>()) {
+      Get.find<CodeWorkspaceController>().switchSession(sessionId);
+    }
     final raw = _hive.getMessagesForChat(sessionId);
     messages.value = raw.map((m) => ChatMessage.fromMap(m)).toList()
       ..sort((a, b) => a.timestamp.compareTo(b.timestamp));
@@ -315,6 +319,11 @@ class ChatController extends GetxController {
       currentSessionId.value = '';
       messages.clear();
       contextExhausted.value = false;
+      // Hapus proyek editor milik percakapan yang dihapus.
+      if (kIsWeb && Get.isRegistered<CodeWorkspaceController>()) {
+        Get.find<CodeWorkspaceController>().clearProject(persist: true);
+        Get.find<CodeWorkspaceController>().switchSession('');
+      }
       if (!dailyLimitReached.value) {
         _resetTimer?.cancel();
         resetCountdown.value = '';
