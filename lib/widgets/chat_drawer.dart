@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:google_fonts/google_fonts.dart';
 import '../controllers/chat_controller.dart';
+import '../controllers/code_workspace_controller.dart';
 import '../controllers/home_controller.dart';
 import '../controllers/settings_controller.dart';
 import '../models/chat_session.dart';
@@ -60,6 +61,10 @@ class _ChatDrawerState extends State<ChatDrawer> {
 
   void _newChat() {
     Haptics.selectionClick();
+    // Percakapan baru → reset proyek web (editor).
+    if (Get.isRegistered<CodeWorkspaceController>()) {
+      Get.find<CodeWorkspaceController>().clearProject();
+    }
     // Reuse the current blank chat instead of piling up empty sessions.
     if (_chat.messages.isNotEmpty || _chat.currentSessionId.value.isEmpty) {
       _chat.createNewChat();

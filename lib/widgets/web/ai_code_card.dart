@@ -100,6 +100,17 @@ class AiCodeCard extends StatelessWidget {
   }
 
   void _openEditor(BuildContext context) {
+    // Jawaban yang terpotong (incomplete) tidak boleh diterapkan —
+    // pertahankan kode lama di proyek; hanya blok yang lengkap yang
+    // boleh dimuat.
+    if (result.incomplete) {
+      showToast(
+        'Jawaban belum lengkap',
+        'Kode tidak dimuat — jawaban masih terpotong. Tunggu jawaban selesai.',
+        tone: ToastTone.warning,
+      );
+      return;
+    }
     final controller = Get.find<CodeWorkspaceController>();
     controller.applyFromAi(result);
     WebNavIntent.go(WebNavIntent.editorTab);

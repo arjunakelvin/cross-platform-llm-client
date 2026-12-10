@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
+import '../../controllers/code_workspace_controller.dart';
 import '../../controllers/settings_controller.dart';
 import '../../core/web_style.dart';
 import '../../models/usage_stats.dart';
@@ -73,7 +74,13 @@ class _WebDashboardViewState extends State<WebDashboardView> {
         WebButton(
           label: 'New chat',
           icon: Icons.add_comment_outlined,
-          onPressed: () => WebNavIntent.go(1),
+          onPressed: () {
+            // Percakapan baru → reset proyek web (editor).
+            if (Get.isRegistered<CodeWorkspaceController>()) {
+              Get.find<CodeWorkspaceController>().clearProject();
+            }
+            WebNavIntent.go(1);
+          },
         ),
       ],
       child: Obx(() {

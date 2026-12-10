@@ -8,6 +8,7 @@ import 'package:get/get.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:google_fonts/google_fonts.dart';
 import '../controllers/chat_controller.dart';
+import '../controllers/code_workspace_controller.dart';
 import '../controllers/settings_controller.dart';
 import '../controllers/model_controller.dart';
 import '../core/response_variants.dart';
@@ -343,6 +344,10 @@ class ChatView extends GetView<ChatController> {
                   size: 20, color: isDark ? Colors.white : Colors.black),
               onPressed: () {
                 Haptics.selectionClick();
+                // Percakapan baru → reset proyek web (editor).
+                if (Get.isRegistered<CodeWorkspaceController>()) {
+                  Get.find<CodeWorkspaceController>().clearProject();
+                }
                 controller.createNewChat();
               });
         }),
