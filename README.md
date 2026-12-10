@@ -34,6 +34,7 @@ _Generated on pixel 6 with 20 step_
 12. [Technical Architecture](#technical-architecture)
 13. [Supported Platforms](#supported-platforms)
 14. [Build Configuration](#build-configuration)
+15. [Editor HTML/CSS/JS (web)](#editor-htmlcssjs-web)
 
 ---
 
@@ -57,6 +58,27 @@ user memakai AI server tersebut lewat **gateway** dengan **API key sendiri**.
 | **Log pemakaian** | Tiap request tercatat (akun, model, token, kredit, mode) → tabel **Log pemakaian AI** di dashboard. |
 | **Log API key** | Siapa membuat API key tercatat di dashboard (**API Key Logs**). |
 | **Cache hit rate** | Statistik cache daftar model 24 jam → tampil di halaman **Settings → AI API key**. |
+
+---
+
+## Editor HTML/CSS/JS (web)
+
+Chat web bisa langsung dipakai membangun halaman: jawaban AI yang berisi blok
+```html, ```css, atau ```js memunculkan **kartu kode** dengan tombol **View**.
+
+| Fitur | Penjelasan |
+| --- | --- |
+| **Tab Editor dinamis** | Tab Editor hanya muncul di navigasi setelah ada proyek, dan bisa ditutup (ikon ×). Proyek tetap tersimpan dan bisa dibuka lagi lewat View. |
+| **Merge sebagian** | Blok hanya mengganti bahasa yang dikirim. Minta "ganti CSS-nya saja" tidak menghapus HTML/JS yang sudah ada. |
+| **Edit langsung** | Sub-tab **Preview / HTML / CSS / JS**, monospace, nomor baris (bisa dimatikan), dan highlighting ringan. Setiap perubahan langsung masuk ke state proyek. |
+| **Live preview** | HTML/CSS/JS digabung ke dokumen `<!DOCTYPE html>` di iframe `srcdoc` dengan sandbox. Debounce **400 ms**, iframe dijeda saat pindah tab. |
+| **Console mini** | `console.log/info/warn/error`, `window.onerror`, dan promise yang ditolak dari preview tampil di panel console yang bisa di-toggle. |
+| **Konteks ke AI** | Selama proyek aktif, HTML/CSS/JS terkini ikut dikirim di system prompt setiap pesan, jadi model tidak perlu meminta kode yang sudah ada. |
+| **Penyimpanan lokal** | Proyek disimpan di Hive (`web_editor_project_v1`), tanpa mengubah kontrak backend/gateway. |
+
+Format jawaban yang diharapkan dari model: tiga blok terpisah (HTML hanya
+markup tanpa `<style>`/`<script>` inline, CSS di blok css, JS di blok js), kode
+lengkap tanpa placeholder.
 
 ---
 

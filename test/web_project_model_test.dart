@@ -1,0 +1,72 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:privatelm/models/web_project_model.dart';
+
+void main() {
+  group('WebProjectModel', () {
+    test('mergePartial tidak menghapus bahasa yang tidak dikirim', () {
+      final project = WebProjectModel(
+        id: 'p1',
+        title: 'Awal',
+        html: '<div>lama</div>',
+        css: '.lama{}',
+        js: 'let lama = 1;',
+        updatedAt: DateTime(2026),
+        isEditorTabOpen: true,
+      );
+
+      final merged = project.mergePartial(css: '.baru{}');
+
+      expect(merged.html, '<div>lama</div>');
+      expect(merged.css, '.baru{}');
+      expect(merged.js, 'let lama = 1;');
+      expect(merged.title, 'Awal');
+      expect(merged.isEditorTabOpen, isTrue);
+    });
+
+    test('mergePartial mengabaikan blok kosong', () {
+      final project = WebProjectModel(
+        id: 'p1',
+        html: '<p>x</p>',
+        css: 'a{}',
+        js: '1;',
+        updatedAt: DateTime(2026),
+      );
+      final merged = project.mergePartial(html: '   ', js: '');
+      expect(merged.html, '<p>x</p>');
+      expect(merged.css, 'a{}');
+      expect(merged.js, '1;');
+    });
+
+    test('toMap/fromMap round-trip', () {
+      final project = WebProjectModel(
+        id: 'p2',
+        title: 'Demo',
+        html: '<h1>Demo</h1>',
+        css: 'h1{}',
+        js: 'x();',
+        updatedAt: DateTime.parse('2026-12-09T10:00:00.000Z'),
+        isEditorTabOpen: true,
+      );
+      final restored = WebProjectModel.fromMap(project.toMap());
+      expect(restored, isNotNull);
+      expect(restored!.id, 'p2');
+      expect(restored.title, 'Demo');
+      expect(restored.html, '<h1>Demo</h1>');
+      expect(restored.css, 'h1{}');
+      expect(restored.js, 'x();');
+      expect(restored.updatedAt, project.updatedAt);
+      expect(restored.isEditorTabOpen, isTrue);
+    });
+
+    test('fromMap menolak data tanpa id', () {
+      expect(WebProjectModel.fromMap(null), isNull);
+      expect(WebProjectModel.fromMap({'html': '<b>x</b>'}), isNull);
+    });
+
+    test('hasCode hanya true kalau ada isi', () {
+      final empty = WebProjectModel.empty();
+      expect(empty.hasCode, isFalse);
+      expect(empty.copyWith(css: 'a{}').hasCode, isTrue);
+    });
+  });
+}

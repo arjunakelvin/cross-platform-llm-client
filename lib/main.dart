@@ -10,6 +10,7 @@ import 'package:hive_flutter/hive_flutter.dart';
 // import 'firebase_options.dart';
 import 'controllers/settings_controller.dart';
 import 'controllers/cloud_model_controller.dart';
+import 'controllers/code_workspace_controller.dart';
 import 'controllers/model_controller.dart';
 import 'core/theme.dart';
 import 'core/app_translations.dart';
@@ -197,6 +198,8 @@ void main() {
     Get.put(DownloadService());
     // Workspace/Code: hanya aktif di desktop (stub aman di web).
     Get.put(WorkspaceService());
+    // Editor HTML/CSS/JS web: state proyek disimpan di Hive.
+    Get.put(CodeWorkspaceController());
     // Config dari dashboard admin (server, model, alamat AI server).
     Get.put(DashboardConfigService(), permanent: true).ensureLoaded();
     // Muat paket sekali di awal supaya badge "SALE" di nav Subscribe tahu

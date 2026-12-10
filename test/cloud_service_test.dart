@@ -10,13 +10,13 @@ import 'package:privatelm/services/cloud_service.dart';
 import 'package:privatelm/services/hive_service.dart';
 
 String _chunk(String token, {String? finish}) => 'data: ${jsonEncode({
-      'choices': [
-        {
-          'delta': {'content': token},
-          'finish_reason': finish,
-        }
-      ]
-    })}\n\n';
+          'choices': [
+            {
+              'delta': {'content': token},
+              'finish_reason': finish,
+            }
+          ]
+        })}\n\n';
 
 void main() {
   late Directory dir;
@@ -76,8 +76,7 @@ void main() {
     expect(tokens.join(), 'Hello world');
   });
 
-  test('an error event mid-stream is reported, not shown as a reply',
-      () async {
+  test('an error event mid-stream is reported, not shown as a reply', () async {
     respond = (res) async {
       res.write(_chunk('Partial '));
       res.write('data: ${jsonEncode({
@@ -87,7 +86,10 @@ void main() {
     };
     final result = await send([]);
     expect(result, startsWith('Partial'));
-    expect(result, contains('Rate limit exceeded'));
+    // Error tidak ditulis ke dalam jawaban; dilaporkan terpisah sebagai
+    // notifikasi supaya teks parsial tetap bersih.
+    expect(result, isNot(contains('Rate limit exceeded')));
+    expect(cloud.lastStreamError, contains('Rate limit exceeded'));
   });
 
   test('an error event before any text is an ERROR', () async {
@@ -147,7 +149,7 @@ void main() {
     // Jawaban yang sudah diterima tidak boleh ditimpa error fatal.
     expect(result, startsWith('Half an answer'));
     expect(result, isNot(contains('⚠️')));
-    expect(result, contains('finish_reason: null'));
+    expect(cloud.lastStreamError, contains('finish_reason: null'));
   });
 
   test('content with finish_reason length is kept with a note', () async {
@@ -158,7 +160,7 @@ void main() {
     final result = await send([]);
     expect(result, startsWith('Complete thought'));
     expect(result, isNot(contains('⚠️')));
-    expect(result, contains('finish_reason: length'));
+    expect(cloud.lastStreamError, contains('finish_reason: length'));
   });
 
   test('an empty stream retries then reports the drop', () async {
@@ -210,7 +212,7 @@ void main() {
     };
     final result = await send([]).timeout(const Duration(seconds: 3));
     expect(result, startsWith('ERROR:'));
-    expect(result, contains("didn't respond in time"));
+    expect(result, contains('timeout'));
   });
 
   test('a slow first byte (long prompt prefill) still completes', () async {

@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:google_fonts/google_fonts.dart';
 
+import '../../controllers/code_workspace_controller.dart';
 import '../../controllers/home_controller.dart';
 import '../../controllers/settings_controller.dart';
 import '../../core/routes.dart';
@@ -13,6 +14,7 @@ import '../../services/plans_service.dart';
 import '../../views/chat_view.dart';
 import '../../views/web/web_api_view.dart';
 import '../../views/web/web_dashboard_view.dart';
+import '../../views/web/web_editor_view.dart';
 import '../../views/web/web_models_view.dart';
 import '../../views/web/web_nav_intent.dart';
 import '../../views/web/web_pricing_view.dart';
@@ -120,82 +122,103 @@ class _WebShellState extends State<WebShell> {
   @override
   Widget build(BuildContext context) {
     final t = WebTokens.of(context);
-    final tab = _current;
     final home = Get.find<HomeController>();
-    final content = IndexedStack(
-      index: tab,
-      children: const [
-        WebDashboardView(),
-        ChatView(),
-        WebModelsView(),
-        WebApiView(),
-        WebUsageView(),
-        WebPricingView(),
-        WebSettingsView(),
-      ],
-    );
-    return Scaffold(
-      key: home.scaffoldKey, // riwayat chat (drawer) jalan lagi
-      backgroundColor: t.bg,
-      drawer: const ChatDrawer(),
-      drawerScrimColor: t.bg.withValues(alpha: t.isDark ? 0.7 : 0.35),
-      drawerEnableOpenDragGesture: tab == 1,
-      drawerEdgeDragWidth: 24,
-      body: LayoutBuilder(builder: (context, constraints) {
-        final width = constraints.maxWidth;
-        if (width >= WebBreakpoints.desktop) {
-          return Row(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
+    final workspace = Get.isRegistered<CodeWorkspaceController>()
+        ? Get.find<CodeWorkspaceController>()
+        : null;
+    return Obx(() {
+      final editorVisible = workspace?.isEditorVisible ?? false;
+      final tab = _current;
+      // Proyek dihapus / tab ditutup saat Editor aktif → kembali ke Chat.
+      if (tab == WebNavIntent.editorTab && !editorVisible) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted) return;
+          if (WebNavIntent.activeTab.value == WebNavIntent.editorTab) {
+            WebNavIntent.activeTab.value = 1;
+          }
+        });
+      }
+      final content = IndexedStack(
+        index: tab,
+        children: const [
+          WebDashboardView(),
+          ChatView(),
+          WebModelsView(),
+          WebApiView(),
+          WebUsageView(),
+          WebPricingView(),
+          WebSettingsView(),
+          WebEditorView(),
+        ],
+      );
+      return Scaffold(
+        key: home.scaffoldKey, // riwayat chat (drawer) jalan lagi
+        backgroundColor: t.bg,
+        drawer: const ChatDrawer(),
+        drawerScrimColor: t.bg.withValues(alpha: t.isDark ? 0.7 : 0.35),
+        drawerEnableOpenDragGesture: tab == 1,
+        drawerEdgeDragWidth: 24,
+        body: LayoutBuilder(builder: (context, constraints) {
+          final width = constraints.maxWidth;
+          if (width >= WebBreakpoints.desktop) {
+            return Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                _SideNav(
+                  current: tab,
+                  editorVisible: editorVisible,
+                  onHistory: _openHistory,
+                  onLegacy: _openLegacy,
+                ),
+                VerticalDivider(width: 1, thickness: 1, color: t.border),
+                Expanded(child: content),
+              ],
+            );
+          }
+          if (width >= WebBreakpoints.tablet) {
+            return Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                _SideNav(
+                  current: tab,
+                  editorVisible: editorVisible,
+                  rail: true,
+                  onHistory: _openHistory,
+                  onLegacy: _openLegacy,
+                ),
+                VerticalDivider(width: 1, thickness: 1, color: t.border),
+                Expanded(child: content),
+              ],
+            );
+          }
+          return Column(
             children: [
-              _SideNav(
+              Expanded(child: content),
+              _BottomNav(
                 current: tab,
+                editorVisible: editorVisible,
                 onHistory: _openHistory,
                 onLegacy: _openLegacy,
               ),
-              VerticalDivider(width: 1, thickness: 1, color: t.border),
-              Expanded(child: content),
             ],
           );
-        }
-        if (width >= WebBreakpoints.tablet) {
-          return Row(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              _SideNav(
-                current: tab,
-                rail: true,
-                onHistory: _openHistory,
-                onLegacy: _openLegacy,
-              ),
-              VerticalDivider(width: 1, thickness: 1, color: t.border),
-              Expanded(child: content),
-            ],
-          );
-        }
-        return Column(
-          children: [
-            Expanded(child: content),
-            _BottomNav(
-              current: tab,
-              onHistory: _openHistory,
-              onLegacy: _openLegacy,
-            ),
-          ],
-        );
-      }),
-    );
+        }),
+      );
+    });
   }
 }
 
 class _SideNav extends StatelessWidget {
   const _SideNav({
     required this.current,
+    required this.editorVisible,
     required this.onHistory,
     required this.onLegacy,
     this.rail = false,
   });
 
   final int current;
+  final bool editorVisible;
   final VoidCallback onHistory;
   final void Function(String) onLegacy;
   final bool rail;
@@ -203,6 +226,28 @@ class _SideNav extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final t = WebTokens.of(context);
+    final entries = <_NavEntry>[
+      for (var i = 0; i < _WebShellState.labels.length; i++)
+        _NavEntry(
+          tab: i,
+          label: _WebShellState.labels[i],
+          icon: _WebShellState.icons[i],
+          activeIcon: _WebShellState.activeIcons[i],
+          group: _WebShellState.groups[i],
+        ),
+    ];
+    if (editorVisible) {
+      entries.insert(
+        2,
+        const _NavEntry(
+          tab: WebNavIntent.editorTab,
+          label: 'Editor',
+          icon: Icons.code_outlined,
+          activeIcon: Icons.code_rounded,
+          group: 'Workspace',
+        ),
+      );
+    }
     return Container(
       width: rail ? 78 : 240,
       color: t.bgElevated,
@@ -261,20 +306,24 @@ class _SideNav extends StatelessWidget {
             child: ListView(
               padding: EdgeInsets.symmetric(horizontal: rail ? 10 : 12),
               children: [
-                for (var i = 0; i < _WebShellState.labels.length; i++) ...[
-                  if (!rail && i > 0 && _WebShellState.groups[i] != _WebShellState.groups[i - 1] && _WebShellState.groups[i].isNotEmpty)
+                for (var i = 0; i < entries.length; i++) ...[
+                  if (!rail &&
+                      i > 0 &&
+                      entries[i].group != entries[i - 1].group &&
+                      entries[i].group.isNotEmpty)
                     Padding(
                       padding: const EdgeInsets.fromLTRB(10, 14, 10, 8),
-                      child: Text(_WebShellState.groups[i].toUpperCase(), style: t.tiny),
+                      child:
+                          Text(entries[i].group.toUpperCase(), style: t.tiny),
                     ),
                   _NavButton(
-                    label: _WebShellState.labels[i],
-                    icon: _WebShellState.icons[i],
-                    activeIcon: _WebShellState.activeIcons[i],
-                    selected: current == i,
-                    onTap: () => WebNavIntent.go(i),
+                    label: entries[i].label,
+                    icon: entries[i].icon,
+                    activeIcon: entries[i].activeIcon,
+                    selected: current == entries[i].tab,
+                    onTap: () => WebNavIntent.go(entries[i].tab),
                     rail: rail,
-                    showSale: i == 5,
+                    showSale: entries[i].tab == 5,
                   ),
                 ],
                 if (!rail) ...[
@@ -515,11 +564,13 @@ class _AccountCard extends StatelessWidget {
 class _BottomNav extends StatelessWidget {
   const _BottomNav({
     required this.current,
+    required this.editorVisible,
     required this.onHistory,
     required this.onLegacy,
   });
 
   final int current;
+  final bool editorVisible;
   final VoidCallback onHistory;
   final void Function(String) onLegacy;
 
@@ -568,7 +619,10 @@ class _BottomNav extends StatelessWidget {
                   label: 'More',
                   icon: Icons.more_horiz_rounded,
                   activeIcon: Icons.more_horiz_rounded,
-                  selected: current == 3 || current == 4 || current == 6,
+                  selected: current == 3 ||
+                      current == 4 ||
+                      current == 6 ||
+                      current == WebNavIntent.editorTab,
                   onTap: () => _openMore(context),
                 ),
               ),
@@ -618,6 +672,15 @@ class _BottomNav extends StatelessWidget {
             child: Text('WORKSPACE', style: t.tiny),
           ),
           for (final i in [0, 1, 2, 3, 4, 5, 6]) tabRow(ctx, i),
+          if (editorVisible)
+            _MoreRow(
+              icon: Icons.code_rounded,
+              label: 'Editor',
+              onTap: () {
+                Navigator.pop(ctx);
+                WebNavIntent.go(WebNavIntent.editorTab);
+              },
+            ),
           Divider(height: 1, color: t.border),
           Padding(
             padding: const EdgeInsets.only(top: 8, bottom: 6),
@@ -727,4 +790,22 @@ class _BottomItem extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Satu entri navigasi web. Dipakai supaya tab Editor bisa disisipkan dinamis
+/// tanpa mengubah daftar label/ikon dasar.
+class _NavEntry {
+  const _NavEntry({
+    required this.tab,
+    required this.label,
+    required this.icon,
+    required this.activeIcon,
+    required this.group,
+  });
+
+  final int tab;
+  final String label;
+  final IconData icon;
+  final IconData activeIcon;
+  final String group;
 }

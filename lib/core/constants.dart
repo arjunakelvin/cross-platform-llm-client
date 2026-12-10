@@ -154,6 +154,9 @@ class AppConstants {
   static const String keyUserApiKey = 'user_gateway_api_key';
   static const String keyUserApiKeyPrefix = 'user_gateway_api_prefix';
 
+  /// Proyek HTML/CSS/JS yang dibuka di tab Editor web (JSON).
+  static const String keyWebEditorProject = 'web_editor_project_v1';
+
   /// ID perangkat per-install (dipakai log perangkat di dashboard admin).
   static const String keyDeviceReportId = 'device_report_id';
 

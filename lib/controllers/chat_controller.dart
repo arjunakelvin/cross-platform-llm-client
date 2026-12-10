@@ -14,6 +14,7 @@ import 'package:uuid/uuid.dart';
 import 'package:gal/gal.dart';
 import '../controllers/settings_controller.dart';
 import '../controllers/cloud_model_controller.dart';
+import '../controllers/code_workspace_controller.dart';
 import '../core/constants.dart';
 import '../core/response_variants.dart';
 import '../core/ui.dart';
@@ -902,12 +903,18 @@ class ChatController extends GetxController {
     final compactNote = _compactSummaryForPrompt();
     final basePromptWithMemory =
         compactNote.isEmpty ? basePrompt : '$basePrompt\n\n$compactNote';
+    final codeFormatBlock = _webCodeFormatInstruction.isEmpty
+        ? ''
+        : '\n\n$_webCodeFormatInstruction';
     final systemPromptForSend =
-        '$basePromptWithMemory\n\n$_webSearchInstruction'
+        '$basePromptWithMemory\n\n$_webSearchInstruction$codeFormatBlock'
         '\n\nBefore answering, put your private reasoning inside a think block '
         '(the think tags the app shows as the live reasoning panel). Write '
         'that reasoning in English, even when the final answer is in '
         'Indonesian. Keep it short and practical.';
+    // Editor web: proyek HTML/CSS/JS yang sedang dibuka ikut dikirim sebagai
+    // konteks supaya model tidak perlu meminta kode yang sudah ada.
+    final promptForCloud = _withCodeWorkspaceContext(systemPromptForSend);
 
     // Check token/credit depletion before generating
     if (kIsWeb) {
@@ -1154,7 +1161,7 @@ class ChatController extends GetxController {
           videoGenPending.value = true;
         }
         final apiMessages = <Map<String, dynamic>>[
-          {'role': 'system', 'content': systemPromptForSend},
+          {'role': 'system', 'content': promptForCloud},
           ...cloudHistory,
         ];
         _resetCloudTokenBuffer();
@@ -1243,7 +1250,7 @@ class ChatController extends GetxController {
                     messages: [
                       {
                         'role': 'system',
-                        'content': '$systemPromptForSend\n\n$context',
+                        'content': '$promptForCloud\n\n$context',
                       },
                       ...cloudHistory,
                       {'role': 'user', 'content': effectiveText},
@@ -2176,6 +2183,19 @@ class ChatController extends GetxController {
       '5. Jangan pernah menulis directive [[websearch: ...]] atau tag XML '
       'di jawaban akhir.';
 
+  /// Format kode web: hanya aktif di build web, dan selalu disertakan supaya
+  /// kartu "View" di bubble AI bisa memuat hasilnya ke tab Editor.
+  String get _webCodeFormatInstruction => kIsWeb
+      ? '[FORMAT KODE WEB]\n'
+          'Saat membuat atau mengubah halaman web, keluarkan maksimal tiga '
+          'blok kode terpisah dan lengkap: blok bahasa html untuk markup saja '
+          '(tanpa <style>/<script> inline), blok bahasa css untuk seluruh '
+          'CSS, dan blok bahasa js untuk seluruh JavaScript.\n'
+          'Jangan memakai placeholder seperti "// sisanya sama" — tulis kode '
+          'utuh yang bisa langsung dijalankan. Jelaskan perubahan secara '
+          'singkat di luar blok kode.'
+      : '';
+
   String get _effectiveSystemPrompt {
     final settings = Get.find<SettingsController>();
     final inference = Get.find<InferenceService>();
@@ -2185,6 +2205,13 @@ class ChatController extends GetxController {
     return settings.effectiveSystemPromptForModel(
       modelName,
     );
+  }
+
+  String _withCodeWorkspaceContext(String prompt) {
+    if (!kIsWeb || !Get.isRegistered<CodeWorkspaceController>()) return prompt;
+    final context = Get.find<CodeWorkspaceController>().promptContext();
+    if (context.isEmpty) return prompt;
+    return '$prompt\n\n---\n\n$context';
   }
 
   String _attachmentTypeForExtension(String extension) {

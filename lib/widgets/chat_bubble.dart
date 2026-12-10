@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_markdown/flutter_markdown.dart';
@@ -19,6 +20,8 @@ import 'thought_disclosure.dart';
 import '../utils/math_syntax.dart';
 import '../widgets/math_builder.dart';
 import '../widgets/code_block.dart';
+import '../widgets/web/ai_code_card.dart';
+import '../utils/ai_code_parser.dart';
 
 class ChatBubble extends StatefulWidget {
   final ChatMessage message;
@@ -335,6 +338,9 @@ class _ChatBubbleState extends State<ChatBubble>
       sources.map((s) => s.url).toList(growable: false),
     );
     final usedModel = message.usedModel?.trim() ?? '';
+    final aiCode = (kIsWeb && answerContent.isNotEmpty)
+        ? AiCodeParser.parse(answerContent)
+        : const AiCodeResult();
     final meta = <String>[
       if (usedModel.isNotEmpty) '• $usedModel',
       if (message.responseDurationMs != null &&
@@ -381,6 +387,12 @@ class _ChatBubbleState extends State<ChatBubble>
               if (svg == null) return const SizedBox.shrink();
               return SvgCard(svgCode: svg, isDark: isDark);
             }),
+          ],
+          if (aiCode.hasAny) ...[
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 0, 20, 4),
+              child: AiCodeCard(result: aiCode),
+            ),
           ],
           if (sources.isNotEmpty) ...[
             const SizedBox(height: 10),

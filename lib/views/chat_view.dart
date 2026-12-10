@@ -25,8 +25,10 @@ import '../utils/thought_parser.dart';
 import '../utils/assistant_text_cleanup.dart';
 import '../utils/math_syntax.dart';
 import '../utils/chat_links.dart';
+import '../utils/ai_code_parser.dart';
 import '../widgets/math_builder.dart';
 import '../widgets/code_block.dart';
+import '../widgets/web/ai_code_card.dart';
 import '../widgets/attachment_preview.dart';
 import '../widgets/chat_bubble.dart';
 import '../widgets/chat_drawer.dart';
@@ -703,6 +705,15 @@ class ChatView extends GetView<ChatController> {
                   })),
               _BlinkingCursor(color: Theme.of(context).hintColor),
             ]),
+          if (kIsWeb && _hasPrintable(answer))
+            Builder(builder: (_) {
+              final coded = AiCodeParser.parse(answer);
+              if (!coded.hasAny) return const SizedBox.shrink();
+              return Padding(
+                padding: const EdgeInsets.only(top: 10),
+                child: AiCodeCard(result: coded),
+              );
+            }),
         ],
         if (hasText && !isImageGen && !isPdfGen && !isVideoGen)
           Obx(() {
