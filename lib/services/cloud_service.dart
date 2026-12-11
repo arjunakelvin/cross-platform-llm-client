@@ -192,7 +192,9 @@ class CloudService extends GetxService {
 
   /// Retry otomatis maksimum saat stream provider terputus sebelum ada
   /// jawaban akhir (transient drop pada node gratis).
-  static const int _maxStreamRetries = 2;
+  // Worker sudah mencoba ulang upstream 2x per request. Satu retry dari client
+  // sudah cukup; lebih banyak hanya memakan RPM model dan memicu 503.
+  static const int _maxStreamRetries = 1;
 
   /// Kelanjutan otomatis maksimum saat jawaban terpotong di tengah teks
   /// (`finish_reason != stop` padahal content sudah mengalir). Dilakukan
@@ -2276,6 +2278,33 @@ class CloudService extends GetxService {
           } catch (_) {}
         }
         if (retryableDrop) {
+          // Gateway bisa mengirim 200 + [DONE] tanpa content sama sekali
+          // (model gratis yang kehabisan budget / upstream menutup SSE).
+          // Sebelum menyerah, coba sekali lewat endpoint non-streaming —
+          // sering berhasil walaupun jalur stream gagal terus.
+          if (allowNonStreamFallback) {
+            final safeCap = (maxTokens == null || maxTokens > 16384)
+                ? 16384
+                : maxTokens;
+            try {
+              final fallback = await _sendOpenAICompatible(
+                endpoint: endpoint,
+                providerLabel: providerLabel,
+                messages: messages,
+                imageBase64: imageBase64,
+                temperature: temperature,
+                maxTokens: safeCap,
+                extraHeaders: modeHeaders,
+                modelOverride: modelOverride,
+                authOverride: authOverride,
+              );
+              if (fallback.trim().isNotEmpty &&
+                  !fallback.startsWith('ERROR:') &&
+                  !fallback.contains('⚠️')) {
+                return fallback;
+              }
+            } catch (_) {}
+          }
           return '⚠️ $providerLabel stream stopped before the final answer '
               'was produced (model: $_model, finish_reason: $reason, '
               'sent_max_tokens: ${sentMax ?? 'auto'}, '

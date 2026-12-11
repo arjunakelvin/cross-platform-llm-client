@@ -28,7 +28,8 @@ module.exports = async (req, res) => {
   res.setHeader('Access-Control-Allow-Methods',
     'GET, POST, PUT, PATCH, DELETE, OPTIONS, HEAD');
   res.setHeader('Access-Control-Allow-Headers',
-    'authorization, content-type, accept, x-admin-key, x-secret-key, x-bot-key');
+    'authorization, content-type, accept, x-admin-key, x-secret-key, x-bot-key, '
+    + 'x-pb-mode, x-pb-retry, x-pb-boost');
   res.setHeader('Access-Control-Expose-Headers', '*');
 
   if (req.method === 'OPTIONS') {

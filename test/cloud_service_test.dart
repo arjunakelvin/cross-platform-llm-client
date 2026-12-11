@@ -172,10 +172,10 @@ void main() {
       await res.close();
     };
     final result = await send([]);
-    // content kosong + finish_reason null → dua retry otomatis dulu.
+    // content kosong + finish_reason null → satu retry + fallback non-stream.
     expect(attempts, 3);
     expect(result, contains('stream stopped before the final answer'));
-    expect(result, contains('retries_used: 2'));
+    expect(result, contains('retries_used: 1'));
   });
 
   test('a cut code block is merged with the continuation into one full block',

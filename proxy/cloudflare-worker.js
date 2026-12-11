@@ -697,8 +697,19 @@ function corsHeaders(request) {
   const origin = request.headers.get('origin') || '';
   const headers = {
     'Access-Control-Allow-Methods': 'GET, POST, PATCH, DELETE, OPTIONS',
-    'Access-Control-Allow-Headers':
-      'authorization, content-type, accept, x-admin-key, x-secret-key',
+    // Header X-PB-* dikirim aplikasi untuk tiap request stream (X-PB-Mode)
+    // dan saat retry/lanjut (X-PB-Retry, X-PB-Boost). Tanpa ini preflight
+    // OPTIONS ditolak browser → request dibatalkan ("The operation was
+    // aborted") dan user melihat error CORS/503 walau modelnya sehat.
+    'Access-Control-Allow-Headers': [
+      'authorization', 'content-type', 'accept',
+      'x-admin-key', 'x-secret-key',
+      'x-pb-mode', 'x-pb-retry', 'x-pb-boost', 'x-pb-bot-token',
+    ].join(', '),
+    'Access-Control-Expose-Headers': [
+      'retry-after', 'x-max-tokens', 'x-engine', 'x-queue-position',
+      'x-rpm-limit', 'x-rpm-used',
+    ].join(', '),
     'Access-Control-Max-Age': '86400',
     Vary: 'Origin',
   };
@@ -9318,8 +9329,11 @@ async function handleGateway(request, env, pathname) {
         // menunggu terlalu lama di Discord.
         const isBotCall = !!String(request.headers.get('x-pb-bot-token') || '').trim() ||
           String(request.headers.get('authorization') || '') === 'Bearer discord-bot';
+        // Model GLM/flash tertentu butuh prefill lebih lama dari 45 detik.
+        // Client punya streamConnectTimeout 120 detik, jadi gateway tidak boleh
+        // memotong lebih cepat (dulu abort → "The operation was aborted" 502).
         const connectTimer = setTimeout(
-          () => connectController.abort(), isBotCall ? 20000 : 45000);
+          () => connectController.abort(), isBotCall ? 20000 : 90000);
         try {
           const signal = typeof AbortSignal.any === 'function'
             ? AbortSignal.any([request.signal, connectController.signal])
@@ -9358,8 +9372,20 @@ async function handleGateway(request, env, pathname) {
       await new Promise((resolve) => setTimeout(resolve, waitMs));
       }
     } catch (error) {
+      const rawError = String(error.message || error);
+      // Klien yang membatalkan request (retry, pindah chat, CORS, timeout)
+      // membuat fetch upstream ter-abort. Ini bukan kegagalan model — jangan
+      // dicatat sebagai error backend dan jangan memicu retry lagi.
+      if (request.signal.aborted ||
+          /aborted|abort error/i.test(rawError)) {
+        return jsonResponse(request, 499, {
+          error: 'Request dibatalkan klien',
+          code: 'client_aborted',
+          model: modelId,
+        });
+      }
       const message = `Tidak bisa menghubungi backend model ` +
-        `"${modelConfig.name || modelId}": ${String(error.message || error)}`;
+        `"${modelConfig.name || modelId}": ${rawError}`;
       await recordAccountUsage(env, account, {
         modelId,
         modelName: modelConfig.name || modelId,
