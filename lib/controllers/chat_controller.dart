@@ -43,6 +43,7 @@ import '../services/pdf_intent.dart';
 import '../services/media_intent.dart';
 import '../services/svg_extract.dart';
 import '../utils/chat_links.dart';
+import '../utils/ai_code_parser.dart';
 import '../utils/assistant_text_cleanup.dart';
 import '../utils/thought_parser.dart';
 
@@ -1536,6 +1537,15 @@ class ChatController extends GetxController {
 
       // Pastikan tidak ada tag internal yang ikut tersimpan / tampil.
       finalResponse = cleanAssistantText(finalResponse);
+      // Simpan kode dari jawaban lengkap ke proyek percakapan ini. Tanpa ini,
+      // jawaban perbaikan berikutnya hanya punya potongan kecil sebagai basis
+      // dan menimpa kode asli di editor.
+      if (kIsWeb && Get.isRegistered<CodeWorkspaceController>()) {
+        final coded = AiCodeParser.parse(finalResponse);
+        if (coded.hasAny && !coded.incomplete) {
+          Get.find<CodeWorkspaceController>().recordFromAi(coded);
+        }
+      }
       final unified = UnifiedAiMessage(
         textContent: finalResponse,
         citations: _pendingWebSources,

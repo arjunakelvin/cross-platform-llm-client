@@ -83,6 +83,43 @@ void main() {
       expect(merged.html, isNot(contains('<h1>Lama</h1>')));
     });
 
+    test('perbaikan 24 baris dari file 600 baris tetap mempertahankan sisanya',
+        () {
+      final original = StringBuffer();
+      original.writeln('<!DOCTYPE html>');
+      original.writeln('<html>');
+      original.writeln('<head>');
+      original.writeln('  <title>Demo</title>');
+      original.writeln('</head>');
+      original.writeln('<body>');
+      for (var i = 0; i < 590; i++) {
+        original.writeln('  <div class="row$i">baris $i</div>');
+      }
+      original.writeln('</body>');
+      original.writeln('</html>');
+      final project = WebProjectModel(
+        id: 'p1',
+        html: original.toString(),
+        updatedAt: DateTime(2026),
+      );
+      // Model memperbaiki 24 baris di tengah, tanpa menulis seluruh file.
+      final patch = StringBuffer();
+      for (var i = 0; i < 24; i++) {
+        patch.writeln('  <div class="row$i">DIPERBAIKI $i</div>');
+      }
+      final merged = project.mergePartial(html: patch.toString());
+      expect(
+        RegExp('DIPERBAIKI').allMatches(merged.html).length,
+        24,
+      );
+      expect(merged.html, contains('<!DOCTYPE html>'));
+      expect(merged.html, contains('  <title>Demo</title>'));
+      expect(merged.html, contains('DIPERBAIKI 0'));
+      expect(merged.html, contains('DIPERBAIKI 23'));
+      expect(merged.html, contains('  <div class="row589">baris 589</div>'));
+      expect(merged.html, contains('</html>'));
+    });
+
     test('potongan tanpa konteks ditambahkan di akhir file', () {
       final project = WebProjectModel(
         id: 'p1',

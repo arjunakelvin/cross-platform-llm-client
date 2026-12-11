@@ -59,8 +59,11 @@ class AiCodeParser {
   /// Dipakai untuk mengenali bahwa dua baris adalah versi lama/baru dari
   /// deklarasi yang sama (mis. `. kartu { color:red }` vs `.kartu { color:blue }`).
   static String _lineHead(String line) {
-    final match = RegExp(r'[{<(=:]').firstMatch(line);
-    final head = match == null ? line : line.substring(0, match.start);
+    final trimmed = line.trimLeft();
+    final tag = RegExp(r'^<\s*/?\s*([A-Za-z][\w:-]*)').firstMatch(trimmed);
+    if (tag != null) return '<${tag.group(1)}';
+    final match = RegExp(r'[{<(=:]').firstMatch(trimmed);
+    final head = match == null ? trimmed : trimmed.substring(0, match.start);
     return head.trim();
   }
 

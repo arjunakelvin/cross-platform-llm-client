@@ -190,6 +190,24 @@ class CodeWorkspaceController extends GetxController {
     refreshPreview(immediate: true);
   }
 
+  /// Simpan kode dari jawaban AI ke proyek chat tanpa membuka tab Editor.
+  ///
+  /// Dipanggil otomatis setelah jawaban lengkap diterima. Ini yang membuat
+  /// permintaan perbaikan berikutnya punya [base] berisi file asli (mis. 600
+  /// baris), sehingga potongan perbaikan tidak menjadi satu-satunya kode.
+  void recordFromAi(AiCodeResult result) {
+    if (!result.hasAny || result.incomplete) return;
+    final base = project.value ?? WebProjectModel.empty();
+    project.value = base.mergePartial(
+      html: result.html,
+      css: result.css,
+      js: result.js,
+      title: _titleFromHtml(result.html) ?? base.title,
+    );
+    _scheduleSave();
+    refreshPreview(immediate: true);
+  }
+
   void updateCode(String language, String value) {
     final p = project.value;
     if (p == null) return;
