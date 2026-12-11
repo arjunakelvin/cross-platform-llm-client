@@ -54,6 +54,48 @@ void main() {
       expect(merged.html, isNot(contains('Lama')));
     });
 
+    test('potongan dari tengah file tidak menghapus kode di luar potongan',
+        () {
+      const fullHtml = '<!DOCTYPE html>\n'
+          '<html>\n'
+          '<head>\n'
+          '  <title>Lama</title>\n'
+          '</head>\n'
+          '<body>\n'
+          '  <h1>Lama</h1>\n'
+          '  <p>Tetap</p>\n'
+          '</body>\n'
+          '</html>';
+      final project = WebProjectModel(
+        id: 'p1',
+        html: fullHtml,
+        updatedAt: DateTime(2026),
+      );
+      // Model hanya mengirim 2 baris yang diperbaiki, bukan file lengkap.
+      final merged = project.mergePartial(
+        html: '  <h1>Baru</h1>\n  <p>Tetap</p>',
+      );
+      expect(merged.html, contains('<!DOCTYPE html>'));
+      expect(merged.html, contains('<title>Lama</title>'));
+      expect(merged.html, contains('<h1>Baru</h1>'));
+      expect(merged.html, contains('<p>Tetap</p>'));
+      expect(merged.html, contains('</html>'));
+      expect(merged.html, isNot(contains('<h1>Lama</h1>')));
+    });
+
+    test('potongan tanpa konteks ditambahkan di akhir file', () {
+      final project = WebProjectModel(
+        id: 'p1',
+        html: '<p>awal</p>',
+        updatedAt: DateTime(2026),
+      );
+      final merged = project.mergePartial(
+        html: '<div>tambahan</div>',
+      );
+      expect(merged.html, contains('<p>awal</p>'));
+      expect(merged.html, contains('<div>tambahan</div>'));
+    });
+
     test('toMap/fromMap round-trip', () {
       final project = WebProjectModel(
         id: 'p2',

@@ -55,12 +55,28 @@ class AiCodeParser {
 
   static final RegExp _fence = RegExp(r'^\s*```+\s*([A-Za-z0-9#+_.\-]*)\s*$');
 
-  /// Gabung dua fragmen kode yang mewakili file yang sama.
+  /// "Kepala" struktural sebuah baris: bagian sebelum `{`, `<`, `(`, `=`, `:`.
+  /// Dipakai untuk mengenali bahwa dua baris adalah versi lama/baru dari
+  /// deklarasi yang sama (mis. `. kartu { color:red }` vs `.kartu { color:blue }`).
+  static String _lineHead(String line) {
+    final match = RegExp(r'[{<(=:]').firstMatch(line);
+    final head = match == null ? line : line.substring(0, match.start);
+    return head.trim();
+  }
+
+  static bool _similarLine(String a, String b) {
+    final ta = a.trim();
+    final tb = b.trim();
+    if (ta == tb) return true;
+    if (ta.isEmpty || tb.isEmpty) return false;
+    final ha = _lineHead(ta);
+    return ha.isNotEmpty && ha == _lineHead(tb);
+  }
+
+  /// Gabung dua blok kode yang mewakili file yang sama.
   ///
-  /// Dipakai saat stream terputus lalu dilanjutkan: model bisa mengirim blok
-  /// untuk bahasa yang sama dua kali. Alih-alih menimpa / menumpuk, hanya
-  /// bagian yang benar-benar berubah dari [incoming] yang dipakai; baris awal
-  /// dan akhir yang sama dipertahankan dari [base].
+  /// Blok yang benar-benar berbeda (mis. `let a` vs `let b`) tetap ditambahkan.
+  /// Bila ada baris yang saling cocok, ini revisi/kelanjutan → patch inkremental.
   static String mergeBlocks(String base, String incoming) {
     if (base.trim().isEmpty) return incoming;
     if (incoming.trim().isEmpty) return base;
@@ -68,26 +84,22 @@ class AiCodeParser {
       return base.length >= incoming.length ? base : incoming;
     }
     final oldLines = base.split('\n');
-    final newLines = incoming.split('\n');
-    final limit = oldLines.length < newLines.length
-        ? oldLines.length
-        : newLines.length;
-    var prefix = 0;
-    while (prefix < limit && oldLines[prefix] == newLines[prefix]) {
-      prefix++;
+    final newLines = incoming.trimRight().split('\n');
+    for (final b in oldLines) {
+      for (final n in newLines) {
+        if (_similarLine(b, n)) return mergeFragments(base, incoming);
+      }
     }
-    var suffix = 0;
-    while (suffix < limit - prefix &&
-        oldLines[oldLines.length - 1 - suffix] ==
-            newLines[newLines.length - 1 - suffix]) {
-      suffix++;
-    }
-    // Ada kesamaan awal/akhir → ini revisi inkremental atau kelanjutan,
-    // bukan dua file berbeda. Gabung hanya bagian yang berubah.
-    if (prefix + suffix >= 2) return mergeFragments(base, incoming);
     return '$base\n\n$incoming';
   }
 
+  /// Patch file lama [base] dengan potongan [incoming].
+  ///
+  /// Model biasanya tidak menulis ulang seluruh file — ia hanya mengirim
+  /// bagian yang diperbaiki (misal 24 baris dari tengah file). Karena itu
+  /// posisi potongan dicari di file lama memakai kecocokan baris (persis atau
+  /// struktural). Bagian di luar potongan dipertahankan apa adanya; hanya
+  /// baris di dalam potongan yang diganti/ditambah.
   static String mergeFragments(String base, String incoming) {
     final next = incoming.trimRight();
     if (next.isEmpty) return base;
@@ -95,26 +107,43 @@ class AiCodeParser {
 
     final oldLines = base.split('\n');
     final newLines = next.split('\n');
-    final limit = oldLines.length < newLines.length
-        ? oldLines.length
-        : newLines.length;
 
-    var prefix = 0;
-    while (prefix < limit && oldLines[prefix] == newLines[prefix]) {
-      prefix++;
-    }
-    var suffix = 0;
-    while (suffix < limit - prefix &&
-        oldLines[oldLines.length - 1 - suffix] ==
-            newLines[newLines.length - 1 - suffix]) {
-      suffix++;
+    var bestStart = 0;
+    var bestScore = -1;
+    for (var start = 0; start < oldLines.length; start++) {
+      var score = 0;
+      final count = oldLines.length - start < newLines.length
+          ? oldLines.length - start
+          : newLines.length;
+      for (var k = 0; k < count; k++) {
+        if (_similarLine(oldLines[start + k], newLines[k])) score++;
+      }
+      if (score > bestScore) {
+        bestScore = score;
+        bestStart = start;
+      }
     }
 
-    final merged = <String>[
-      ...oldLines.take(prefix),
-      ...newLines.skip(prefix).take(newLines.length - prefix - suffix),
-      ...oldLines.skip(oldLines.length - suffix),
-    ];
+    // Tidak ada konteks yang cocok. File CSS/JS satu baris yang isinya
+    // diganti seluruhnya dianggap rewrite, bukan penambahan.
+    if (bestScore <= 0) {
+      final singleRule = oldLines.length <= 2 &&
+          newLines.length <= 2 &&
+          base.contains('{') &&
+          next.contains('{');
+      return singleRule ? next : '$base\n$next';
+    }
+
+    final merged = <String>[...oldLines.take(bestStart)];
+    for (var k = 0; k < newLines.length; k++) {
+      final index = bestStart + k;
+      if (index < oldLines.length && oldLines[index] == newLines[k]) {
+        merged.add(oldLines[index]); // baris sama → biarkan yang lama
+      } else {
+        merged.add(newLines[k]); // baris diperbaiki atau ditambah
+      }
+    }
+    merged.addAll(oldLines.skip(bestStart + newLines.length));
     return merged.join('\n');
   }
 
