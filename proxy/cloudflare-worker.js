@@ -3061,6 +3061,22 @@ async function bumpRpm(env, accountId, modelId, config) {
   return nextUsed;
 }
 
+/// Kembalikan slot RPM untuk request yang sudah dihitung tapi akhirnya gagal
+/// (provider error, stream terputus, klien membatalkan). Kuota tidak boleh
+/// terpakai untuk jawaban yang tidak sampai ke user.
+async function refundRpm(env, accountId, modelId, config) {
+  try {
+    const state = await rpmState(env, accountId, config);
+    const key = String(modelId || 'default');
+    state.models[key] = Math.max(0, (state.models[key] || 0) - 1);
+    const ttlSeconds = Math.max(
+      60, Math.ceil((Number(state.resetAt) - Date.now()) / 1000) + 3600);
+    await saveRpmState(env, accountId, state, ttlSeconds);
+  } catch (_) {
+    // Refund best-effort; jangan sampai menggagalkan response error.
+  }
+}
+
 function rpmResetAt(config, nowMs) {
   const period = rpmPeriodState(config, nowMs);
   return period.resetAt;
@@ -9299,14 +9315,6 @@ async function handleGateway(request, env, pathname) {
           };
         }
       }
-      // Hitung pemakaian RPM per model tepat sebelum panggilan upstream.
-      if (rpmLimit > 0 && !rpmExceeded) {
-        await bumpRpm(env, account.id, rpmModelId, config);
-        // Request ini memakai satu slot RPM → catat pemakaian SESUDAH bump.
-        rpmInfo = rpmInfo
-          ? { used: rpmInfo.used + 1, limit: rpmInfo.limit }
-          : null;
-      }
       // Key pool + auto-rotasi: coba key utama, lalu cadangan jika 429/5xx
       // atau timeout > 45 detik. Model tidak pernah diganti/diturunkan.
       const keyPool = providerConfig ? apiProviderKeys(providerConfig) : [''];
@@ -9370,6 +9378,15 @@ async function handleGateway(request, env, pathname) {
       await upstream.text().catch(() => '');
       retryRound++;
       await new Promise((resolve) => setTimeout(resolve, waitMs));
+      }
+      // RPM hanya dipotong kalau upstream benar-benar menjawab. Request yang
+      // gagal (network error/503/CORS/dibatalkan) tidak boleh menguras kuota
+      // model pengguna.
+      if (upstream.ok && rpmLimit > 0 && !rpmExceeded) {
+        await bumpRpm(env, account.id, rpmModelId, config);
+        rpmInfo = rpmInfo
+          ? { used: rpmInfo.used + 1, limit: rpmInfo.limit }
+          : null;
       }
     } catch (error) {
       const rawError = String(error.message || error);
@@ -9460,6 +9477,32 @@ async function handleGateway(request, env, pathname) {
       let reasoningChars = 0;
       let finishReason = null;
       let lastSseChunk = '';
+      // Kumpulkan teks jawaban yang sudah dikirim. Dipakai worker untuk
+      // melanjutkan sendiri bila upstream memutus stream (tanpa request kedua
+      // dari browser → tanpa preflight CORS / RPM tambahan).
+      let emittedText = '';
+      const trackStreamEvent = (event) => {
+        const choice = event && event.choices && event.choices[0];
+        const delta = choice && choice.delta;
+        if (choice && choice.finish_reason != null) {
+          finishReason = String(choice.finish_reason);
+        }
+        if (delta && typeof delta.content === 'string') {
+          contentChars += delta.content.length;
+          if (emittedText.length < 200000) emittedText += delta.content;
+        }
+        if (delta) {
+          const reasoningText =
+            delta.reasoning ?? delta.reasoning_content ??
+            (Array.isArray(delta.reasoning_details)
+              ? delta.reasoning_details.map((d) => (d && d.text) || '').join('')
+              : '');
+          if (typeof reasoningText === 'string') {
+            reasoningChars += reasoningText.length;
+          }
+        }
+        lastSseChunk = JSON.stringify(event).slice(0, 600);
+      };
       let usage = { prompt_tokens: 0, completion_tokens: 0 };
       // llama-server melaporkan `timings.cache_n` (token prompt dari cache KV)
       // di chunk akhir — dasar statistik hit/miss per model.
@@ -9521,27 +9564,7 @@ async function handleGateway(request, env, pathname) {
             // REST universal) menjadi delta OpenAI. Chunk OpenAI diteruskan
             // apa adanya supaya metadata (finish_reason) tetap utuh.
             for (const event of providerSseChunks(parsed, modelId)) {
-              lastSseChunk = JSON.stringify(event).slice(0, 600);
-              const choice = event.choices && event.choices[0];
-              const delta = choice && choice.delta;
-              if (choice && choice.finish_reason != null) {
-                finishReason = String(choice.finish_reason);
-              }
-              if (delta && typeof delta.content === 'string') {
-                contentChars += delta.content.length;
-              }
-              if (delta) {
-                const reasoningText =
-                  delta.reasoning ?? delta.reasoning_content ??
-                  (Array.isArray(delta.reasoning_details)
-                    ? delta.reasoning_details
-                        .map((d) => (d && d.text) || '')
-                        .join('')
-                    : '');
-                if (typeof reasoningText === 'string') {
-                  reasoningChars += reasoningText.length;
-                }
-              }
+              trackStreamEvent(event);
               controller.enqueue(
                 encoder.encode(`data: ${JSON.stringify(event)}\n\n`));
             }
@@ -9560,6 +9583,68 @@ async function handleGateway(request, env, pathname) {
             reasoning_chars: reasoningChars,
             raw_last_chunk: lastSseChunk,
           }));
+          // Upstream memutus SSE di tengah jawaban. Lanjutkan di DALAM worker,
+          // sebelum [DONE], supaya browser cukup satu request: tidak ada
+          // preflight CORS kedua, tidak ada RPM tambahan, dan klien tidak
+          // perlu mengirim X-PB-Retry / X-PB-Retry loop.
+          if (finishReason == null && emittedText.trim().length > 0) {
+            try {
+              const messages = Array.isArray(upstreamBody.messages)
+                ? upstreamBody.messages.slice() : [];
+              const continuationBody = {
+                ...upstreamBody,
+                messages: [
+                  ...messages,
+                  { role: 'assistant', content: emittedText },
+                  {
+                    role: 'user',
+                    content: 'Your previous reply was cut off mid-stream. '
+                      + 'Continue EXACTLY where it stopped. Do not repeat any '
+                      + 'text already written, no apologies or meta text — '
+                      + 'just continue the content seamlessly.',
+                  },
+                ],
+              };
+              const contResponse = await fetch(targetUrl, {
+                method: 'POST',
+                headers,
+                body: JSON.stringify(continuationBody),
+                signal: AbortSignal.timeout(90000),
+              });
+              if (contResponse.ok && contResponse.body) {
+                const reader = contResponse.body.getReader();
+                const contDecoder = new TextDecoder();
+                let contBuffer = '';
+                while (true) {
+                  const part = await reader.read();
+                  if (part.done) break;
+                  contBuffer += contDecoder.decode(part.value, { stream: true });
+                  let cut;
+                  while ((cut = contBuffer.indexOf('\n')) >= 0) {
+                    const line = contBuffer.slice(0, cut).trim();
+                    contBuffer = contBuffer.slice(cut + 1);
+                    if (!line.startsWith('data:')) continue;
+                    const payload = line.slice(5).trim();
+                    if (!payload || payload === '[DONE]') continue;
+                    let parsed;
+                    try { parsed = JSON.parse(payload); } catch (_) { continue; }
+                    if (parsed && parsed.timings) timings = parsed.timings;
+                    usage = providerSseUsage(parsed, usage);
+                    for (const event of providerSseChunks(parsed, modelId)) {
+                      trackStreamEvent(event);
+                      controller.enqueue(
+                        encoder.encode(`data: ${JSON.stringify(event)}\n\n`));
+                    }
+                  }
+                }
+                // Kelanjutan berhasil → tandai selesai supaya klien tidak
+                // mengirim request continue lagi.
+                if (finishReason == null) finishReason = 'stop';
+              }
+            } catch (_) {
+              // Kelanjutan gagal → teks yang sudah dikirim tetap dipertahankan.
+            }
+          }
           // Selalu tutup stream dengan [DONE] sebelum event usage.
           try {
             controller.enqueue(encoder.encode('data: [DONE]\n\n'));
@@ -9582,6 +9667,23 @@ async function handleGateway(request, env, pathname) {
                 completionTokens,
                 tokensPerSec,
               });
+          }
+          // Jawaban terputus (kelanjutan worker gagal) = error. Jangan potong
+          // kredit/token dan kembalikan slot RPM-nya.
+          if (finishReason == null) {
+            await refundRpm(env, account.id, rpmModelId, config);
+            rpmInfo = rpmInfo
+              ? { used: Math.max(0, rpmInfo.used - 1), limit: rpmInfo.limit }
+              : null;
+            await recordIncompleteUsage(env, account, {
+              modelId,
+              modelName: modelConfig.name || modelId,
+              mode: requestMode,
+              sentMaxTokens: tokenLimit.maxTokens,
+              finishReason,
+              error: 'stream ended without finish_reason (answer incomplete)',
+            });
+            return;
           }
           if (!promptTokens && !completionTokens) {
             await recordIncompleteUsage(env, account, {
@@ -9718,6 +9820,10 @@ async function handleGateway(request, env, pathname) {
           : null;
         const message = firstError?.message ||
           'Provider API mengembalikan error.';
+        await refundRpm(env, account.id, rpmModelId, config);
+        rpmInfo = rpmInfo
+          ? { used: Math.max(0, rpmInfo.used - 1), limit: rpmInfo.limit }
+          : null;
         await recordAccountUsage(env, account, {
           modelId,
           modelName: modelConfig.name || modelId,
@@ -9737,6 +9843,10 @@ async function handleGateway(request, env, pathname) {
         const message = (providerError && providerError.message) ||
           (typeof providerError === 'string' ? providerError
             : 'Provider API mengembalikan error.');
+        await refundRpm(env, account.id, rpmModelId, config);
+        rpmInfo = rpmInfo
+          ? { used: Math.max(0, rpmInfo.used - 1), limit: rpmInfo.limit }
+          : null;
         await recordAccountUsage(env, account, {
           modelId,
           modelName: modelConfig.name || modelId,
