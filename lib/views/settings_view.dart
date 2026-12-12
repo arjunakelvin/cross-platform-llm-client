@@ -664,6 +664,63 @@ class SettingsView extends GetView<SettingsController> {
               '${controller.apiKeyLimit.value} per akun).',
               style: t.small.copyWith(color: t.muted),
             ),
+            if (controller.apiKeys.isNotEmpty) ...[
+              const SizedBox(height: 8),
+              // Daftar key: nama, prefix, masa berlaku, dan model yang
+              // diizinkan. Tiap baris bisa dihapus sendiri.
+              for (final k in controller.apiKeys)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 6),
+                  child: Row(
+                    children: [
+                      Icon(Icons.vpn_key_outlined, size: 14, color: t.muted),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              '${k.name.isEmpty ? 'API key' : k.name} · ${k.prefix}',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: t.small.copyWith(
+                                color: t.text,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                            Text(
+                              '${_formatApiKeyExpiry(k.expiresAt)} · '
+                              '${k.allowedModels.isEmpty ? 'semua model' : '${k.allowedModels.length} model'}',
+                              style: t.small.copyWith(color: t.muted),
+                            ),
+                          ],
+                        ),
+                      ),
+                      IconButton(
+                        visualDensity: VisualDensity.compact,
+                        tooltip: 'Hapus key ini',
+                        icon: Icon(Icons.delete_outline_rounded,
+                            size: 18, color: t.muted),
+                        onPressed: busy
+                            ? null
+                            : () async {
+                                final error = await controller
+                                    .deleteUserApiKey(id: k.id);
+                                if (!context.mounted) return;
+                                showToast(
+                                  error == null ? 'API key dihapus' : 'Gagal',
+                                  error ??
+                                      'Key ditandai untuk dihapus dalam 3 hari.',
+                                  tone: error == null
+                                      ? ToastTone.info
+                                      : ToastTone.error,
+                                );
+                              },
+                      ),
+                    ],
+                  ),
+                ),
+            ],
             const SizedBox(height: 14),
             Wrap(
               spacing: 8,
@@ -676,20 +733,7 @@ class SettingsView extends GetView<SettingsController> {
                     icon: Icons.key_rounded,
                     onPressed: busy
                         ? null
-                        : () async {
-                            final error = await controller.createUserApiKey();
-                            if (!context.mounted) return;
-                            if (error != null) {
-                              showToast('Gagal', error, tone: ToastTone.error);
-                            } else {
-                              showToast(
-                                'API key dibuat',
-                                'Salin key ini sekarang — nilai penuhnya '
-                                    'tidak ditampilkan lagi.',
-                                tone: ToastTone.success,
-                              );
-                            }
-                          },
+                        : () => _createApiKeyWithOptions(context),
                   ),
                 PillButton(
                   label: 'Tes koneksi',
@@ -763,6 +807,34 @@ class SettingsView extends GetView<SettingsController> {
         ),
       ),
     ]);
+  }
+
+  /// Dialog pembuatan API key: nama, masa berlaku, dan model yang boleh
+  /// dipakai. Hasilnya langsung dikirim ke server lewat controller.
+  Future<void> _createApiKeyWithOptions(BuildContext context) async {
+    final models = Get.isRegistered<DashboardConfigService>()
+        ? Get.find<DashboardConfigService>().models
+        : const <AdminModelInfo>[];
+    final options = await showDialog<_ApiKeyOptions>(
+      context: context,
+      builder: (ctx) => _CreateApiKeyDialog(models: models),
+    );
+    if (options == null || !context.mounted) return;
+    final error = await controller.createUserApiKey(
+      name: options.name,
+      expiresAt: options.expiresAt,
+      allowedModels: options.allowedModels,
+    );
+    if (!context.mounted) return;
+    if (error != null) {
+      showToast('Gagal', error, tone: ToastTone.error);
+    } else {
+      showToast(
+        'API key dibuat',
+        'Salin key ini sekarang — nilai penuhnya tidak ditampilkan lagi.',
+        tone: ToastTone.success,
+      );
+    }
   }
 
   /// Halaman "Pemakaian AI": chart request/token per hari, model paling
@@ -1650,5 +1722,255 @@ class _UsageBars extends StatelessWidget {
   double _factor(int value) {
     if (value <= 0 || maxValue <= 0) return 0.04;
     return (0.08 + (value / maxValue) * 0.92).clamp(0.04, 1.0);
+  }
+}
+
+/// Label masa berlaku API key: "Never" atau tanggal kedaluwarsa.
+String _formatApiKeyExpiry(int expiresAt) {
+  if (expiresAt <= 0) return 'Never expires';
+  final d = DateTime.fromMillisecondsSinceEpoch(expiresAt);
+  final expired = DateTime.now().millisecondsSinceEpoch >= expiresAt;
+  const months = [
+    'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+    'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
+  ];
+  return '${expired ? 'Expired' : 'Expires'} '
+      '${d.day} ${months[d.month - 1]} ${d.year}';
+}
+
+/// Opsi yang dipilih di dialog pembuatan API key.
+class _ApiKeyOptions {
+  const _ApiKeyOptions({
+    required this.name,
+    required this.expiresAt,
+    required this.allowedModels,
+  });
+
+  final String name;
+  final int expiresAt;
+  final List<String> allowedModels;
+}
+
+/// Form pembuatan API key di Settings: nama, masa berlaku (never/custom),
+/// dan model yang diizinkan.
+class _CreateApiKeyDialog extends StatefulWidget {
+  const _CreateApiKeyDialog({required this.models});
+
+  final List<AdminModelInfo> models;
+
+  @override
+  State<_CreateApiKeyDialog> createState() => _CreateApiKeyDialogState();
+}
+
+class _CreateApiKeyDialogState extends State<_CreateApiKeyDialog> {
+  final _name = TextEditingController();
+  final _selected = <String>{};
+  String _expiry = 'never';
+  DateTime? _customDate;
+  String _error = '';
+
+  @override
+  void dispose() {
+    _name.dispose();
+    super.dispose();
+  }
+
+  int get _expiresAt {
+    final now = DateTime.now();
+    switch (_expiry) {
+      case '7':
+        return now.add(const Duration(days: 7)).millisecondsSinceEpoch;
+      case '30':
+        return now.add(const Duration(days: 30)).millisecondsSinceEpoch;
+      case '90':
+        return now.add(const Duration(days: 90)).millisecondsSinceEpoch;
+      case 'custom':
+        final d = _customDate;
+        if (d == null) return 0;
+        return DateTime(d.year, d.month, d.day, 23, 59, 59)
+            .millisecondsSinceEpoch;
+      default:
+        return 0;
+    }
+  }
+
+  Future<void> _pickDate() async {
+    final now = DateTime.now();
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: _customDate ?? now.add(const Duration(days: 30)),
+      firstDate: now,
+      lastDate: now.add(const Duration(days: 3650)),
+    );
+    if (picked != null) setState(() => _customDate = picked);
+  }
+
+  void _submit() {
+    final name = _name.text.trim();
+    if (name.isEmpty) {
+      setState(() => _error = 'Nama key wajib diisi.');
+      return;
+    }
+    if (_expiry == 'custom' && _customDate == null) {
+      setState(() => _error = 'Pilih tanggal kedaluwarsa dulu.');
+      return;
+    }
+    final models = _selected.toList()..sort();
+    Navigator.pop(
+      context,
+      _ApiKeyOptions(name: name, expiresAt: _expiresAt, allowedModels: models),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = AppTokens.of(context);
+    return AlertDialog(
+      backgroundColor: t.surface,
+      title: Text('Buat API key', style: t.title),
+      content: SizedBox(
+        width: 420,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('Nama key', style: t.label),
+            const SizedBox(height: 6),
+            TextField(
+              controller: _name,
+              style: t.body,
+              decoration: const InputDecoration(
+                hintText: 'mis. CLI laptop',
+                isDense: true,
+              ),
+            ),
+            const SizedBox(height: 14),
+            Text('Masa berlaku', style: t.label),
+            const SizedBox(height: 6),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: [
+                for (final opt in const [
+                  ('never', 'Never'),
+                  ('7', '7 hari'),
+                  ('30', '30 hari'),
+                  ('90', '90 hari'),
+                  ('custom', 'Custom'),
+                ])
+                  ChoiceChip(
+                    label: Text(opt.$2, style: t.small),
+                    selected: _expiry == opt.$1,
+                    onSelected: (_) => setState(() => _expiry = opt.$1),
+                  ),
+              ],
+            ),
+            if (_expiry == 'custom') ...[
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      _customDate == null
+                          ? 'Belum ada tanggal dipilih'
+                          : _formatApiKeyExpiry(
+                              DateTime(_customDate!.year, _customDate!.month,
+                                      _customDate!.day, 23, 59, 59)
+                                  .millisecondsSinceEpoch),
+                      style: t.small.copyWith(color: t.muted),
+                    ),
+                  ),
+                  TextButton(
+                    onPressed: _pickDate,
+                    child: const Text('Pilih tanggal'),
+                  ),
+                ],
+              ),
+            ],
+            const SizedBox(height: 14),
+            Row(
+              children: [
+                Expanded(child: Text('Model yang diizinkan', style: t.label)),
+                TextButton(
+                  onPressed: () => setState(() {
+                    if (widget.models.isNotEmpty &&
+                        _selected.length == widget.models.length) {
+                      _selected.clear();
+                    } else {
+                      _selected
+                        ..clear()
+                        ..addAll(widget.models.map((m) => m.modelId));
+                    }
+                  }),
+                  child: Text(
+                    widget.models.isNotEmpty &&
+                            _selected.length == widget.models.length
+                        ? 'Kosongkan'
+                        : 'Pilih semua',
+                    style: t.small,
+                  ),
+                ),
+              ],
+            ),
+            Text(
+              _selected.isEmpty
+                  ? 'Semua model diizinkan.'
+                  : '${_selected.length} model dipilih.',
+              style: t.small.copyWith(color: t.muted),
+            ),
+            if (widget.models.isNotEmpty) ...[
+              const SizedBox(height: 4),
+              Container(
+                constraints: const BoxConstraints(maxHeight: 180),
+                decoration: BoxDecoration(
+                  border: Border.all(color: t.hairline),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: ListView(
+                  shrinkWrap: true,
+                  children: [
+                    for (final m in widget.models)
+                      CheckboxListTile(
+                        dense: true,
+                        value: _selected.contains(m.modelId),
+                        title: Text(m.name,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: t.small),
+                        subtitle: Text(m.modelId,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: t.small.copyWith(color: t.muted)),
+                        onChanged: (v) => setState(() {
+                          if (v == true) {
+                            _selected.add(m.modelId);
+                          } else {
+                            _selected.remove(m.modelId);
+                          }
+                        }),
+                      ),
+                  ],
+                ),
+              ),
+            ],
+            if (_error.isNotEmpty) ...[
+              const SizedBox(height: 8),
+              Text(_error, style: t.small.copyWith(color: t.red)),
+            ],
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Batal'),
+        ),
+        FilledButton.icon(
+          onPressed: _submit,
+          icon: const Icon(Icons.key_rounded, size: 16),
+          label: const Text('Buat key'),
+        ),
+      ],
+    );
   }
 }

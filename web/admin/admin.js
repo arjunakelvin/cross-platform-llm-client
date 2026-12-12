@@ -69,6 +69,8 @@ function showView(name) {
   } else if (name === 'logs') {
     loadApiKeyLogs();
     loadUsageLogs();
+    loadApiKeys();
+    loadAccountUsage();
   } else if (name === 'devices') {
     loadDeviceLogs();
   } else if (name === 'orderlogs') {
@@ -2007,6 +2009,25 @@ function friendlyModelName(raw) {
       .join(' ');
 }
 
+/// Ikon kemampuan (emoji) supaya badge model cepat dipindai.
+function capabilityIcon(value) {
+  return ({
+    text: '💬',
+    image: '🖼️',
+    vision: '👁️',
+    file: '📄',
+    pdf: '📕',
+    tools: '🛠️',
+    audio: '🎧',
+    video: '🎬',
+    'text-to-image': '💬→🖼️',
+    'image-to-video': '🖼️→🎬',
+    'text-to-voice': '💬→🔊',
+    'video-to-voice': '🎬→🔊',
+    'video-to-video': '🎬→🎬',
+  }[String(value || '').toLowerCase()]) || '';
+}
+
 /// Label kemampuan singkat untuk badge di daftar model.
 function capabilityLabel(value) {
   return ({
@@ -2031,7 +2052,10 @@ function capabilityChips(model) {
     ? model.capabilities
     : ['text'];
   return '<span class="tag info">' +
-    caps.map((c) => capabilityLabel(c)).join(' · ') +
+    caps.map((c) => {
+      const icon = capabilityIcon(c);
+      return (icon ? icon + ' ' : '') + capabilityLabel(c);
+    }).join(' · ') +
     '</span>';
 }
 
@@ -3803,13 +3827,14 @@ async function loadUsageLogs() {
     const all = (data.logs || []).filter((l) => !isHiddenLog(l));
     const q = ($('usageLogSearch').value || '').trim().toLowerCase();
     const logs = q
-      ? all.filter((l) => [l.accountName, l.accountId, l.modelName, l.modelId]
+      ? all.filter((l) => [l.accountName, l.accountId, l.modelName, l.modelId,
+          l.source]
           .map((v) => String(v || '').toLowerCase())
           .some((v) => v.includes(q)))
       : all;
     if (!logs.length) {
       $('usageLogRows').innerHTML =
-        '<tr><td colspan="6" style="color:var(--muted)">' +
+        '<tr><td colspan="7" style="color:var(--muted)">' +
         (all.length ? 'Tidak ada pemakaian yang cocok.' : 'Belum ada pemakaian.') +
         '</td></tr>';
       return;
@@ -3841,6 +3866,7 @@ async function loadUsageLogs() {
         '<td class="mono">' + usage + '</td>' +
         '<td><span class="pill ' + (isCredit ? 'info' : 'active') +
           '">' + escapeHtml(l.mode || 'token') + '</span></td>' +
+        '<td>' + sourceBadge(l.source) + '</td>' +
         '<td><span class="pill ' + statusClass + '" title="' +
           escapeAttr(detail) + '">' + statusLabel + '</span>' +
           (detail ? '<div class="hint" style="margin:0;font-size:11px">' +
@@ -3855,6 +3881,142 @@ async function loadUsageLogs() {
 }
 
 $('refreshUsageLogs').addEventListener('click', loadUsageLogs);
+
+// ── API keys per akun + status/pemakaian per user ────────────────────────
+
+// Badge sumber request: API (API key), WEB (aplikasi web), BOT (Discord).
+function sourceBadge(value) {
+  const src = String(value || '').toUpperCase();
+  if (src === 'API') return '<span class="pill info">API</span>';
+  if (src === 'BOT') return '<span class="pill warn">BOT</span>';
+  if (src === 'WEB') return '<span class="pill active">WEB</span>';
+  return '<span class="pill">—</span>';
+}
+
+function keyStatusBadge(k) {
+  if (k.status === 'pending') {
+    return '<span class="pill warn">Menunggu hapus</span>';
+  }
+  if (k.status === 'expired') return '<span class="pill off">Kedaluwarsa</span>';
+  return '<span class="pill active">Aktif</span>';
+}
+
+function fmtDateMs(ms) {
+  if (!ms) return '—';
+  return new Date(Number(ms)).toLocaleDateString('id-ID');
+}
+
+// Semua API key gateway, dikelompokkan per akun. Bisa dicari (nama akun,
+// nama key, prefix, status) dan dicabut langsung dari dashboard.
+async function loadApiKeys() {
+  try {
+    const data = await api('GET', '/api/admin/api-keys');
+    const all = data.keys || [];
+    const q = ($('apiKeyListSearch').value || '').trim().toLowerCase();
+    const rows = q
+      ? all.filter((k) => [k.accountName, k.accountId, k.name, k.prefix,
+          k.status, k.tier, (k.allowedModels || []).join(' ')]
+          .map((v) => String(v || '').toLowerCase())
+          .some((v) => v.includes(q)))
+      : all;
+    if (!rows.length) {
+      $('apiKeyListRows').innerHTML =
+        '<tr><td colspan="8" style="color:var(--muted)">' +
+        (all.length ? 'Tidak ada key yang cocok.' : 'Belum ada API key.') +
+        '</td></tr>';
+    } else {
+      $('apiKeyListRows').innerHTML = rows.slice(0, 500).map((k) =>
+        '<tr>' +
+        '<td>' + escapeHtml(k.accountName || k.accountId || '') +
+          (k.tier ? ' <span class="tag">' + escapeHtml(k.tier) + '</span>' : '') +
+          '</td>' +
+        '<td>' + escapeHtml(k.name || 'API key') + '</td>' +
+        '<td><code>' + escapeHtml(k.prefix || '') + '</code></td>' +
+        '<td>' + keyStatusBadge(k) + '</td>' +
+        '<td>' + escapeHtml(k.expiresAt ? fmtDateMs(k.expiresAt) : 'Never') +
+          '</td>' +
+        '<td>' + escapeHtml(k.allowedModels && k.allowedModels.length
+          ? k.allowedModels.length + ' model' : 'Semua model') + '</td>' +
+        '<td>' + escapeHtml(fmtDateMs(k.createdAt)) + '</td>' +
+        '<td class="actions"><button class="danger" data-key-del="' +
+          escapeAttr(k.id || '') + '"' + (k.id ? '' : ' disabled') +
+          '>Cabut</button></td>' +
+        '</tr>').join('');
+    }
+    setStatus($('apiKeyListStatus'), rows.length + ' key' +
+      (q ? ' (difilter "' + escapeHtml(q) + '")' : ''), null);
+  } catch (e) {
+    setStatus($('apiKeyListStatus'), String(e.message || e), false);
+  }
+}
+
+// Status akun + total pemakaian, dipisah sumbernya API / WEB / BOT.
+async function loadAccountUsage() {
+  try {
+    const data = await api('GET', '/api/admin/account-usage');
+    const all = data.rows || [];
+    const q = ($('accountUsageSearch').value || '').trim().toLowerCase();
+    const rows = q
+      ? all.filter((r) => [r.name, r.accountId, r.status, r.tier]
+          .map((v) => String(v || '').toLowerCase())
+          .some((v) => v.includes(q)))
+      : all;
+    if (!rows.length) {
+      $('accountUsageRows').innerHTML =
+        '<tr><td colspan="9" style="color:var(--muted)">' +
+        (all.length ? 'Tidak ada akun yang cocok.' : 'Belum ada pemakaian akun.') +
+        '</td></tr>';
+    } else {
+      $('accountUsageRows').innerHTML = rows.slice(0, 500).map((r) => {
+        const src = r.sources || {};
+        return '<tr>' +
+          '<td>' + escapeHtml(r.name || r.accountId || '') +
+            (r.tier ? ' <span class="tag">' + escapeHtml(r.tier) + '</span>' : '') +
+            '</td>' +
+          '<td><span class="pill ' +
+            (r.status === 'banned' ? 'banned' : 'active') + '">' +
+            escapeHtml(r.status || 'active') + '</span></td>' +
+          '<td class="mono">' + fmtInt(r.requests || 0) + '</td>' +
+          '<td>' + sourceBadge('API') + ' ' + fmtInt(src.API || 0) + '</td>' +
+          '<td>' + sourceBadge('WEB') + ' ' + fmtInt(src.WEB || 0) + '</td>' +
+          '<td>' + sourceBadge('BOT') + ' ' + fmtInt(src.BOT || 0) + '</td>' +
+          '<td class="mono">' + fmtInt(r.promptTokens || 0) + ' / ' +
+            fmtInt(r.completionTokens || 0) + '</td>' +
+          '<td class="mono">' + fmtCredit(r.credits || 0) + '</td>' +
+          '<td>' + escapeHtml(r.lastUsedAt
+            ? new Date(r.lastUsedAt).toLocaleString('id-ID') : '—') + '</td>' +
+          '</tr>';
+      }).join('');
+    }
+    setStatus($('accountUsageStatus'), rows.length + ' akun', null);
+  } catch (e) {
+    setStatus($('accountUsageStatus'), String(e.message || e), false);
+  }
+}
+
+$('refreshApiKeys').addEventListener('click', loadApiKeys);
+$('apiKeyListSearch').addEventListener('input', () => loadApiKeys());
+$('refreshAccountUsage').addEventListener('click', loadAccountUsage);
+$('accountUsageSearch').addEventListener('input', () => loadAccountUsage());
+
+// Cabut satu API key (langsung dihapus dari gateway).
+document.addEventListener('click', async (ev) => {
+  const btn = ev.target.closest('[data-key-del]');
+  if (!btn) return;
+  const id = btn.getAttribute('data-key-del');
+  if (!id) return;
+  if (!confirm('Cabut API key ini sekarang? Key langsung tidak berlaku.')) {
+    return;
+  }
+  try {
+    await api('DELETE', '/api/admin/api-keys', { id });
+    setStatus($('apiKeyListStatus'), 'Key dicabut.', true);
+    await loadApiKeys();
+    await loadApiKeyLogs();
+  } catch (e) {
+    setStatus($('apiKeyListStatus'), String(e.message || e), false);
+  }
+});
 
 // ── Perangkat & IP ───────────────────────────────────────────────────────
 

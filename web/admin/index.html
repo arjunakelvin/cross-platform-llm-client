@@ -1058,6 +1058,63 @@ async with aiohttp.ClientSession() as session:<br>
 
     <section class="view" id="view-logs">
     <div class="card">
+      <h2>API Keys per Akun</h2>
+      <p style="color:var(--muted);font-size:12px;margin:0 0 8px">
+        Semua API key gateway yang masih tersimpan, dikelompokkan per akun.
+        Bisa dicari berdasarkan akun, nama key, prefix, atau status, lalu
+        dicabut langsung.</p>
+      <div class="row" style="align-items:center;gap:8px;margin-bottom:8px">
+        <input type="search" id="apiKeyListSearch"
+               placeholder="Cari akun, nama key, prefix, atau status…"
+               style="flex:1;min-width:180px">
+        <button id="refreshApiKeys">Refresh</button>
+      </div>
+      <div class="status" id="apiKeyListStatus"></div>
+      <div class="table-scroll">
+        <table>
+          <thead>
+            <tr>
+              <th>Akun</th><th>Nama key</th><th>Prefix</th><th>Status</th>
+              <th>Kedaluwarsa</th><th>Model</th><th>Dibuat</th><th></th>
+            </tr>
+          </thead>
+          <tbody id="apiKeyListRows">
+            <tr><td colspan="8" style="color:var(--muted)">Belum ada API key.</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Status &amp; Pemakaian per User</h2>
+      <p style="color:var(--muted);font-size:12px;margin:0 0 8px">
+        Status akun dan total pemakaian, dipisah sumbernya:
+        <b>API</b> = lewat API key, <b>WEB</b> = aplikasi web,
+        <b>BOT</b> = bot Discord.</p>
+      <div class="row" style="align-items:center;gap:8px;margin-bottom:8px">
+        <input type="search" id="accountUsageSearch"
+               placeholder="Cari user, status, atau tier…"
+               style="flex:1;min-width:180px">
+        <button id="refreshAccountUsage">Refresh</button>
+      </div>
+      <div class="status" id="accountUsageStatus"></div>
+      <div class="table-scroll">
+        <table>
+          <thead>
+            <tr>
+              <th>User</th><th>Status</th><th>Request</th><th>API</th>
+              <th>WEB</th><th>BOT</th><th>Token (in/out)</th><th>Kredit</th>
+              <th>Terakhir</th>
+            </tr>
+          </thead>
+          <tbody id="accountUsageRows">
+            <tr><td colspan="9" style="color:var(--muted)">Belum ada pemakaian akun.</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="card">
       <h2>API Key Logs</h2>
       <p style="color:var(--muted);font-size:12px;margin:0 0 8px">
         Log siapa yang membuat API key untuk gateway. Bisa dicari &amp; dihapus.</p>
@@ -1096,11 +1153,11 @@ async with aiohttp.ClientSession() as session:<br>
           <thead>
             <tr>
               <th>Waktu</th><th>Akun</th><th>Model</th>
-              <th>Pemakaian</th><th>Mode</th><th>Status</th>
+              <th>Pemakaian</th><th>Mode</th><th>Sumber</th><th>Status</th>
             </tr>
           </thead>
           <tbody id="usageLogRows">
-            <tr><td colspan="6" style="color:var(--muted)">Belum ada pemakaian.</td></tr>
+            <tr><td colspan="7" style="color:var(--muted)">Belum ada pemakaian.</td></tr>
           </tbody>
         </table>
       </div>

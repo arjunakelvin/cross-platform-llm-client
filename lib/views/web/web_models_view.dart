@@ -10,6 +10,7 @@ import '../../services/ai_vendors.dart';
 import '../../services/dashboard_config_service.dart';
 import '../../services/discord_service.dart';
 import '../../views/web/web_nav_intent.dart';
+import '../model_view.dart' show ModelView;
 import '../../widgets/vendor_logo.dart';
 import '../../widgets/web/web_ui.dart';
 
@@ -313,8 +314,24 @@ class _WebModelsViewState extends State<WebModelsView> {
                 value: model.rpmEnabled ? 'Limited by account tier' : 'Free'),
             if (model.addedAt != null)
               WebKeyValue(label: 'Added', value: _dateLabel(model.addedAt!)),
-            if (model.capabilities.isNotEmpty)
-              WebKeyValue(label: 'Capabilities', value: model.capabilities.join(', ')),
+            if (model.capabilities.isNotEmpty) ...[
+              const SizedBox(height: WebSpace.md),
+              Text('Capabilities', style: ct.label),
+              const SizedBox(height: 6),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: [
+                  for (final cap in model.capabilities)
+                    WebBadge(
+                      label: ModelView.capabilityLabel(cap),
+                      color: ct.accent,
+                      dense: true,
+                      icon: ModelView.capabilityIcon(cap),
+                    ),
+                ],
+              ),
+            ],
             const SizedBox(height: WebSpace.xxl),
             Text('24-hour timeline', style: ct.h2.copyWith(fontSize: 15)),
             const SizedBox(height: 4),

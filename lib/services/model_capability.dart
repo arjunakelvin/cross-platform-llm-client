@@ -65,6 +65,17 @@ class ModelCapabilityProfile {
     return labels;
   }
 
+  /// Transisi sebagai token ternormalisasi, untuk ikon/badge per transisi.
+  List<String> get transitionTokens {
+    final tokens = <String>[];
+    if (canTextToImage) tokens.add('text->image');
+    if (canImageToVideo) tokens.add('image->video');
+    if (canTextToVoice) tokens.add('text->audio');
+    if (canVideoToVoice) tokens.add('video->audio');
+    if (canVideoToVideo && !canImageToVideo) tokens.add('video->video');
+    return tokens;
+  }
+
   String get transitionLabel => transitionLabels.join(' + ');
 
   /// Model yang sama sekali tidak bisa menulis teks (hanya media).

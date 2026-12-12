@@ -891,6 +891,21 @@ function makeSqlStore(exec, fallback) {
         cursor: '',
       };
     },
+    /// Semua entri (key + value) berprefix dalam SATU query. Dipakai
+    /// endpoint admin supaya tidak kena batas subrequest Cloudflare saat
+    /// jumlah key/akun banyak (list + get per key = 1 subrequest masing-masing).
+    async entries(opts = {}) {
+      const prefix = String(opts.prefix || '');
+      const limit = Math.min(10000, Math.max(1, Number(opts.limit) || 10000));
+      const result = await exec.execute(
+        'SELECT key, value FROM kv_store WHERE key LIKE ? ' +
+        'AND (expiresAt IS NULL OR expiresAt > ?) ORDER BY key LIMIT ?',
+        [prefix + '%', Date.now(), limit]);
+      return (result.rows || []).map((r) => ({
+        key: String(r[0]),
+        value: r[1] == null ? null : String(r[1]),
+      }));
+    },
   };
   return store;
 }
@@ -914,6 +929,30 @@ async function getJson(kv, key, fallback) {
   } catch {
     return fallback;
   }
+}
+
+/// Semua entri JSON berprefix. Di store SQL cukup SATU query (hemat
+/// subrequest Cloudflare); di KV fallback pakai list + get per key.
+async function storeEntries(env, prefix) {
+  const store = pbStore(env);
+  if (typeof store.entries === 'function') {
+    const rows = await store.entries({ prefix });
+    return rows.map((r) => {
+      let value = null;
+      try {
+        value = r.value ? JSON.parse(r.value) : null;
+      } catch {
+        value = null;
+      }
+      return { key: r.key, value };
+    });
+  }
+  const out = [];
+  const list = await store.list({ prefix });
+  for (const k of list.keys) {
+    out.push({ key: k.name, value: await getJson(store, k.name, null) });
+  }
+  return out;
 }
 
 async function getConfig(env) {
@@ -1191,6 +1230,9 @@ async function recordAccountUsage(env, account, sample = {}) {
     const promptTokens = Math.max(0, Number(sample.promptTokens) || 0);
     const completionTokens = Math.max(0, Number(sample.completionTokens) || 0);
     const credits = Math.max(0, Number(sample.credits) || 0);
+    const source = String(sample.source || '').toUpperCase() === 'API'
+      ? 'API' : (String(sample.source || '').toUpperCase() === 'BOT'
+        ? 'BOT' : 'WEB');
 
     const days = (data.days && typeof data.days === 'object') ? data.days : {};
     const day = days[usageDayKey(at)] ||
@@ -1245,6 +1287,7 @@ async function recordAccountUsage(env, account, sample = {}) {
       ok,
       status: Number(sample.status) || (ok ? 200 : 500),
       mode: String(sample.mode || ''),
+      source,
       stream: sample.stream === true,
       promptTokens,
       completionTokens,
@@ -1262,6 +1305,12 @@ async function recordAccountUsage(env, account, sample = {}) {
       partial: sample.partial === true,
     });
     data.events = events.slice(0, ACCOUNT_USAGE_MAX_EVENTS);
+    // Jumlah request per sumber (API key / aplikasi web / bot) untuk
+    // ringkasan status & pemakaian di dashboard admin.
+    const sources = (data.sources && typeof data.sources === 'object')
+      ? data.sources : {};
+    sources[source] = (Number(sources[source]) || 0) + 1;
+    data.sources = sources;
     data.updatedAt = at;
     await pbStore(env).put(key, JSON.stringify(data));
 
@@ -1278,6 +1327,7 @@ async function recordAccountUsage(env, account, sample = {}) {
           tokens: 0,
           credits: 0,
           mode: String(sample.mode || ''),
+          source,
           status: Number(sample.status) || 500,
           ok: false,
           error,
@@ -7816,6 +7866,11 @@ async function recordTelemetry(env, request, sample = {}) {
     const isBot = !!String(request.headers.get('x-pb-bot-token') || '').trim() ||
       !!String(request.headers.get('x-pb-discord-id') || '').trim() ||
       bearer === 'discord-bot' || /^Bearer\s+pb_/i.test(bearer);
+    // Sumber dari handler (API key / bot / sesi web) lebih akurat daripada
+    // menebak dari header; deteksi header hanya cadangan.
+    const given = String(sample.source || '').toUpperCase();
+    const source = given === 'API' || given === 'BOT' || given === 'WEB'
+      ? given : (isBot ? 'BOT' : 'WEB');
     events.push({
       at: Number(sample.at) || Date.now(),
       accountId: String(sample.accountId || ''),
@@ -7823,7 +7878,7 @@ async function recordTelemetry(env, request, sample = {}) {
       model: String(sample.model || ''),
       status: Number(sample.status) || 200,
       durationMs: Math.max(0, Math.floor(Number(sample.durationMs) || 0)),
-      source: isBot ? 'BOT' : 'WEB',
+      source,
       mode: String(sample.mode || ''),
       ok: sample.ok !== false,
       promptTokens: Math.max(0, Number(sample.promptTokens) || 0),
@@ -8015,6 +8070,9 @@ async function chargeUsage(env, account, options) {
   const totalTokens = promptTokens + completionTokens;
   const mode = options.mode || (options.useCredits ? 'credit' : 'token');
   const useCredits = !!options.useCredits;
+  const source = String(options.source || '').toUpperCase() === 'API'
+    ? 'API' : (String(options.source || '').toUpperCase() === 'BOT'
+      ? 'BOT' : 'WEB');
   const fresh = await getJson(
     pbStore(env), `account:${account.id}`, account) || account;
   let credits = 0;
@@ -8053,6 +8111,7 @@ async function chargeUsage(env, account, options) {
       tokens: mode === 'rpm' || useCredits ? 0 : totalTokens,
       credits: useCredits ? Math.round(credits * 1e8) / 1e8 : 0,
       mode,
+      source,
       timestamp: Date.now(),
     });
     if (logs.length > 200) logs.splice(0, logs.length - 200);
@@ -8076,6 +8135,7 @@ async function recordIncompleteUsage(env, account, info) {
       tokens: 0,
       credits: 0,
       mode: String(info.mode || 'token'),
+      source: String(info.source || 'WEB'),
       status: 'incomplete',
       ok: false,
       partial: true,
@@ -8601,6 +8661,9 @@ async function handleGateway(request, env, pathname) {
   if (account.status === 'banned') {
     return jsonResponse(request, 403, { error: 'Account is banned.' });
   }
+  // Sumber request: API key user, bot Discord, atau sesi login web.
+  // Dicatat di log pemakaian supaya dashboard bisa membedakan API vs WEB.
+  const requestSource = auth.viaApiKey ? 'API' : (auth.viaBot ? 'BOT' : 'WEB');
 
   const config = await getConfig(env);
 
@@ -9873,6 +9936,7 @@ async function handleGateway(request, env, pathname) {
               sentMaxTokens: tokenLimit.maxTokens,
               finishReason,
               error: 'stream ended without finish_reason (answer incomplete)',
+              source: requestSource,
             });
             return;
           }
@@ -9886,6 +9950,7 @@ async function handleGateway(request, env, pathname) {
               error: finishReason == null
                 ? 'stream ended without finish_reason (no usage event)'
                 : 'stream ended with no usage event',
+              source: requestSource,
             });
             return;
           }
@@ -9900,6 +9965,7 @@ async function handleGateway(request, env, pathname) {
               useCredits,
               mode: requestMode,
               mediaMultiplier: hasMediaContent(body.messages) ? 2 : 1,
+              source: requestSource,
             });
             credits = useCredits
               ? Math.max(
@@ -9932,6 +9998,7 @@ async function handleGateway(request, env, pathname) {
             rpmLimit: rpmInfo ? rpmInfo.limit : undefined,
             stream: true,
             durationMs: Date.now() - startedAt,
+            source: requestSource,
           });
           await recordTelemetry(env, request, {
             accountId: account.id,
@@ -9943,6 +10010,7 @@ async function handleGateway(request, env, pathname) {
             promptTokens,
             completionTokens,
             durationMs: Date.now() - startedAt,
+            source: requestSource,
           });
           // Header tidak bisa dikirim setelah stream mulai, jadi usage
           // dikirim sebagai satu event SSE terakhir supaya aplikasi bisa
@@ -10083,6 +10151,7 @@ async function handleGateway(request, env, pathname) {
       useCredits,
       mode: requestMode,
       mediaMultiplier: hasMediaContent(body.messages) ? 2 : 1,
+      source: requestSource,
     });
     // Kredit terpakai = saldo sebelum - saldo sesudah (jangan dibalik).
     const creditsUsed = useCredits
@@ -10104,6 +10173,7 @@ async function handleGateway(request, env, pathname) {
       rpmLimit: rpmInfo ? rpmInfo.limit : undefined,
       stream: false,
       durationMs: Date.now() - startedAt,
+      source: requestSource,
     });
     await recordTelemetry(env, request, {
       accountId: account.id,
@@ -10115,6 +10185,7 @@ async function handleGateway(request, env, pathname) {
       promptTokens,
       completionTokens,
       durationMs: Date.now() - startedAt,
+      source: requestSource,
     });
 
     return new Response(JSON.stringify(responseData), {
@@ -10459,6 +10530,128 @@ async function handleServerModels(request, env, pathname) {
   if (pathname === '/api/admin/usage-logs' && request.method === 'GET') {
     const logs = await getJson(pbStore(env), 'usage_logs', []);
     return jsonResponse(request, 200, { logs: logs.slice().reverse() });
+  }
+
+  // GET /api/admin/api-keys — semua API key gateway dikelompokkan per akun.
+  // Metadata saja (tanpa hash/nilai key); dipakai dashboard untuk filter,
+  // cek masa berlaku, dan mencabut key.
+  if (pathname === '/api/admin/api-keys' && request.method === 'GET') {
+    const accountRows = await storeEntries(env, 'account:');
+    const accounts = new Map();
+    for (const row of accountRows) {
+      if (row.value && row.value.id) accounts.set(String(row.value.id), row.value);
+    }
+    const keys = [];
+    for (const row of await storeEntries(env, 'apikey:')) {
+      const keyData = row.value;
+      if (!keyData) continue;
+      const acc = accounts.get(String(keyData.accountId || ''));
+      const expiresAt = Number(keyData.expiresAt) || 0;
+      const deleteAt = Number(keyData.deleteAt) || 0;
+      const expired = expiresAt > 0 && Date.now() >= expiresAt;
+      keys.push({
+        id: String(keyData.id || row.key.replace(/^apikey:/, '').slice(0, 12)),
+        accountId: String(keyData.accountId || ''),
+        accountName: String((acc && acc.name) || ''),
+        accountStatus: String((acc && acc.status) || 'active'),
+        tier: String((acc && acc.tier) || ''),
+        name: String(keyData.name || 'API key'),
+        prefix: String(keyData.prefix || ''),
+        createdAt: Number(keyData.createdAt) || 0,
+        expiresAt,
+        allowedModels: Array.isArray(keyData.allowedModels)
+          ? keyData.allowedModels.map((m) => String(m || '')).filter(Boolean)
+          : [],
+        deleteAt,
+        status: deleteAt ? 'pending' : (expired ? 'expired' : 'active'),
+      });
+    }
+    keys.sort((a, b) => b.createdAt - a.createdAt);
+    return jsonResponse(request, 200, { keys });
+  }
+
+  // DELETE /api/admin/api-keys — cabut key langsung oleh admin.
+  // Body: { id } (id metadata key) atau { all: true, accountId }.
+  if (pathname === '/api/admin/api-keys' && request.method === 'DELETE') {
+    let body = {};
+    try {
+      body = await request.json();
+    } catch {
+      body = {};
+    }
+    const id = body && body.id ? String(body.id) : '';
+    const accountId = body && body.accountId ? String(body.accountId) : '';
+    if (!id && !(body && body.all && accountId)) {
+      return jsonResponse(request, 400, {
+        error: 'Sebutkan id key (atau all: true + accountId).',
+      });
+    }
+    let removed = 0;
+    for (const row of await storeEntries(env, 'apikey:')) {
+      const keyData = row.value;
+      if (!keyData) continue;
+      const keyId = String(keyData.id ||
+        row.key.replace(/^apikey:/, '').slice(0, 12));
+      if (id && keyId !== id) continue;
+      if (!id && String(keyData.accountId || '') !== accountId) continue;
+      await pbStore(env).delete(row.key);
+      await removeApiKeyLogs(env, {
+        keyId,
+        accountId: keyData.accountId,
+        prefix: String(keyData.prefix || ''),
+      });
+      removed += 1;
+    }
+    return jsonResponse(request, 200, { ok: true, removed });
+  }
+
+  // GET /api/admin/account-usage — status akun + pemakaian per akun,
+  // dipisah sumbernya: API (API key), WEB (aplikasi web), BOT (Discord).
+  if (pathname === '/api/admin/account-usage' && request.method === 'GET') {
+    const accountRows = await storeEntries(env, 'account:');
+    const accounts = new Map();
+    for (const row of accountRows) {
+      if (row.value && row.value.id) accounts.set(String(row.value.id), row.value);
+    }
+    const usageRows = await storeEntries(env, ACCOUNT_USAGE_PREFIX);
+    const rows = [];
+    for (const row of usageRows) {
+      const usage = row.value || {};
+      const accountId = row.key.slice(ACCOUNT_USAGE_PREFIX.length);
+      const acc = accounts.get(accountId) || {};
+      const sources = usage.sources && typeof usage.sources === 'object'
+        ? usage.sources : {};
+      const days = usage.days && typeof usage.days === 'object'
+        ? usage.days : {};
+      let requests = 0;
+      let promptTokens = 0;
+      let completionTokens = 0;
+      let credits = 0;
+      for (const day of Object.values(days)) {
+        requests += Number(day.requests) || 0;
+        promptTokens += Number(day.promptTokens) || 0;
+        completionTokens += Number(day.completionTokens) || 0;
+        credits += Number(day.credits) || 0;
+      }
+      rows.push({
+        accountId,
+        name: String(acc.name || ''),
+        status: String(acc.status || 'active'),
+        tier: String(acc.tier || ''),
+        sources: {
+          API: Number(sources.API) || 0,
+          WEB: Number(sources.WEB) || 0,
+          BOT: Number(sources.BOT) || 0,
+        },
+        requests,
+        promptTokens,
+        completionTokens,
+        credits: Math.round(credits * 1e8) / 1e8,
+        lastUsedAt: Number(usage.updatedAt) || 0,
+      });
+    }
+    rows.sort((a, b) => b.lastUsedAt - a.lastUsedAt);
+    return jsonResponse(request, 200, { rows });
   }
 
   return jsonResponse(request, 404, { error: 'Unknown server-models endpoint.' });
@@ -11022,6 +11215,8 @@ export default {
       if (pathname === '/api/admin/server-models' ||
           pathname.startsWith('/api/admin/server-models/') ||
           pathname === '/api/admin/api-key-logs' ||
+          pathname === '/api/admin/api-keys' ||
+          pathname === '/api/admin/account-usage' ||
           pathname === '/api/admin/usage-logs' ||
           pathname === '/api/admin/telemetry' ||
           pathname === '/api/admin/bot-access' ||

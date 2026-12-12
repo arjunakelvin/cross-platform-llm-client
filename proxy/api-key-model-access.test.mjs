@@ -226,3 +226,72 @@ test('satu setting global membatasi semua API key; web tetap bebas', async () =>
     restore();
   }
 });
+
+test('sumber pemakaian tercatat: API untuk API key, WEB untuk sesi', async () => {
+  const { store, env } = makeEnv();
+  seed(store);
+  const apiKey = await createKey(env);
+  const restore = mockUpstream();
+  try {
+    assert.equal((await chat(env, ALLOWED, apiKey)).status, 200);
+    assert.equal((await chat(env, ALLOWED, SESSION)).status, 200);
+  } finally {
+    restore();
+  }
+  const logs = JSON.parse(store.get('usage_logs') || '[]');
+  const sources = logs.map((l) => l.source);
+  assert.ok(sources.includes('API'), JSON.stringify(sources));
+  assert.ok(sources.includes('WEB'), JSON.stringify(sources));
+});
+
+test('admin bisa melihat dan mencabut API key per akun', async () => {
+  const { store, env } = makeEnv();
+  seed(store);
+  const created = await createKeyWith(env, { name: 'Key admin' });
+  const listRes = await call(env, '/api/admin/api-keys', {
+    headers: { 'X-Admin-Key': ADMIN_KEY },
+  });
+  assert.equal(listRes.status, 200);
+  const list = await listRes.json();
+  const row = (list.keys || []).find((k) => k.id === created.id);
+  assert.ok(row, JSON.stringify(list.keys));
+  assert.equal(row.name, 'Key admin');
+  assert.equal(row.accountName, 'Tester');
+  assert.equal(row.status, 'active');
+  assert.equal(row.expiresAt, 0, 'never digambarkan 0');
+
+  const delRes = await call(env, '/api/admin/api-keys', {
+    method: 'DELETE',
+    headers: { 'X-Admin-Key': ADMIN_KEY },
+    body: JSON.stringify({ id: created.id }),
+  });
+  assert.equal(delRes.status, 200);
+  assert.equal((await delRes.json()).removed, 1);
+  const after = await (await call(env, '/api/admin/api-keys', {
+    headers: { 'X-Admin-Key': ADMIN_KEY },
+  })).json();
+  assert.equal((after.keys || []).length, 0);
+});
+
+test('ringkasan status & pemakaian per user memisahkan API dan WEB', async () => {
+  const { store, env } = makeEnv();
+  seed(store);
+  const apiKey = await createKey(env);
+  const restore = mockUpstream();
+  try {
+    await chat(env, ALLOWED, apiKey);
+    await chat(env, ALLOWED, SESSION);
+  } finally {
+    restore();
+  }
+  const res = await call(env, '/api/admin/account-usage', {
+    headers: { 'X-Admin-Key': ADMIN_KEY },
+  });
+  assert.equal(res.status, 200);
+  const data = await res.json();
+  const row = (data.rows || []).find((r) => r.accountId === 'u1');
+  assert.ok(row, JSON.stringify(data.rows));
+  assert.equal(row.sources.API, 1);
+  assert.equal(row.sources.WEB, 1);
+  assert.equal(row.status, 'active');
+});

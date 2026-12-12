@@ -803,6 +803,34 @@ class ModelView extends GetView<ModelController> {
         _ => cap.isEmpty ? '' : cap[0].toUpperCase() + cap.substring(1),
       };
 
+  /// Ikon kemampuan supaya badge model cepat dipindai.
+  static IconData? capabilityIcon(String cap) => switch (cap.toLowerCase()) {
+        'text' => Icons.chat_bubble_outline_rounded,
+        'image' => Icons.image_outlined,
+        'vision' => Icons.visibility_outlined,
+        'file' => Icons.description_outlined,
+        'pdf' => Icons.picture_as_pdf_outlined,
+        'tools' => Icons.build_outlined,
+        'audio' => Icons.mic_none_rounded,
+        'video' => Icons.videocam_outlined,
+        'text->image' || 'text-to-image' => Icons.auto_awesome_outlined,
+        'image->video' || 'image-to-video' => Icons.movie_creation_outlined,
+        'text->audio' || 'text-to-voice' => Icons.record_voice_over_outlined,
+        'video->audio' || 'video-to-voice' => Icons.voice_over_off_outlined,
+        'video->video' || 'video-to-video' => Icons.video_settings_outlined,
+        _ => null,
+      };
+
+  /// Label transisi dari token ternormalisasi (`text->image`).
+  static String transitionLabel(String token) => switch (token) {
+        'text->image' => 'Teks -> Gambar',
+        'image->video' => 'Gambar -> Video',
+        'text->audio' => 'Teks -> Suara',
+        'video->audio' => 'Video -> Suara',
+        'video->video' => 'Video -> Video',
+        _ => token,
+      };
+
   /// Profil kemampuan model (deteksi otomatis; tidak bergantung pada admin
   /// mencentang kemampuan di dashboard).
   static ModelCapabilityProfile _capabilityOf(AdminModelInfo model) =>
@@ -1013,17 +1041,27 @@ class ModelView extends GetView<ModelController> {
                           color: t.accent,
                         ),
                       if (meta.isNotEmpty) AppTag(meta),
-                      AppTag(_capabilityOf(model).outputLabel,
-                          color: t.accent),
-                      if (_capabilityOf(model).transitionLabels.isNotEmpty)
-                        AppTag(_capabilityOf(model).transitionLabel,
-                            color: t.accent),
+                      // Satu badge per modalitas output, lengkap dengan ikon.
+                      for (final cap in _capabilityOf(model).outputs)
+                        AppTag(
+                          ModelView.capabilityLabel(cap.name),
+                          icon: ModelView.capabilityIcon(cap.name),
+                          color: t.accent,
+                        ),
+                      // Satu badge per transisi input -> output (ikon arah).
+                      for (final token in _capabilityOf(model).transitionTokens)
+                        AppTag(
+                          ModelView.transitionLabel(token),
+                          icon: ModelView.capabilityIcon(token),
+                          color: t.accent,
+                        ),
                       for (final cap in model.capabilities
                           .where((c) =>
                               !const {'text', 'image', 'audio', 'video'}
                                   .contains(c.toLowerCase()))
                           .take(4))
-                        AppTag(capabilityLabel(cap)),
+                        AppTag(capabilityLabel(cap),
+                            icon: ModelView.capabilityIcon(cap)),
                     ],
                   ),
                   const SizedBox(height: 6),
