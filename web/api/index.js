@@ -23,11 +23,29 @@ function isBlockedHost(hostname) {
   return false;
 }
 
+// Hanya origin aplikasi sendiri yang boleh memakai proxy ini. `*` mengizinkan
+// situs sembarangan memakai jembatan CORS kita (dan membaca responsnya).
+const ALLOWED_ORIGINS = new Set([
+  'https://piercingblow.ai.id',
+  'https://www.piercingblow.ai.id',
+  'https://arjunakelvin.github.io',
+]);
+function isAllowedOrigin(origin) {
+  if (!origin) return true;
+  if (ALLOWED_ORIGINS.has(origin)) return true;
+  return /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin);
+}
+
 module.exports = async (req, res) => {
-  // CORS Headers
-  res.setHeader('Access-Control-Allow-Origin', '*');
+  // CORS Headers — jangan pakai wildcard untuk origin.
+  const origin = String(req.headers.origin || '');
+  if (isAllowedOrigin(origin)) {
+    res.setHeader('Access-Control-Allow-Origin', origin || '*');
+  }
+  res.setHeader('Vary', 'Origin');
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS, HEAD');
-  res.setHeader('Access-Control-Allow-Headers', '*');
+  res.setHeader('Access-Control-Allow-Headers',
+    'authorization, content-type, accept, x-pb-mode, x-pb-retry, x-pb-boost, x-secret-key');
   res.setHeader('Access-Control-Expose-Headers', '*');
 
   if (req.method === 'OPTIONS') {
@@ -141,8 +159,10 @@ module.exports = async (req, res) => {
         res.setHeader(key, value);
       }
     }
-    // Re-assert CORS
-    res.setHeader('Access-Control-Allow-Origin', '*');
+    // Re-assert CORS — tetap batasi ke origin aplikasi sendiri.
+    if (isAllowedOrigin(origin)) {
+      res.setHeader('Access-Control-Allow-Origin', origin || '*');
+    }
 
     // Batasi ukuran respons supaya tidak jadi tempat simpan file besar.
     let received = 0;

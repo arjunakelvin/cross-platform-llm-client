@@ -23,8 +23,23 @@
 
 const WORKER_URL = (process.env.WORKER_URL || '').replace(/\/+$/, '');
 
+const ALLOWED_ORIGINS = new Set([
+  'https://piercingblow.ai.id',
+  'https://www.piercingblow.ai.id',
+  'https://arjunakelvin.github.io',
+]);
+function isAllowedOrigin(origin) {
+  if (!origin) return true;
+  if (ALLOWED_ORIGINS.has(origin)) return true;
+  return /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin);
+}
+
 module.exports = async (req, res) => {
-  res.setHeader('Access-Control-Allow-Origin', '*');
+  const reqOrigin = String(req.headers.origin || '');
+  if (isAllowedOrigin(reqOrigin)) {
+    res.setHeader('Access-Control-Allow-Origin', reqOrigin || '*');
+  }
+  res.setHeader('Vary', 'Origin');
   res.setHeader('Access-Control-Allow-Methods',
     'GET, POST, PUT, PATCH, DELETE, OPTIONS, HEAD');
   res.setHeader('Access-Control-Allow-Headers',
@@ -111,10 +126,15 @@ module.exports = async (req, res) => {
     const payload = Buffer.from(await upstream.arrayBuffer());
     res.statusCode = upstream.status;
     upstream.headers.forEach((value, key) => {
-      if (key.toLowerCase() === 'content-encoding') return;
+      const lower = key.toLowerCase();
+      if (lower === 'content-encoding' || lower === 'access-control-allow-origin') {
+        return;
+      }
       res.setHeader(key, value);
     });
-    res.setHeader('Access-Control-Allow-Origin', '*');
+    if (isAllowedOrigin(reqOrigin)) {
+      res.setHeader('Access-Control-Allow-Origin', reqOrigin || '*');
+    }
     res.end(payload);
   } catch (err) {
     res.statusCode = 502;

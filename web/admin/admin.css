@@ -742,3 +742,70 @@
   @media (max-width: 400px) {
     .brand b { font-size: 12.5px; }
   }
+
+  /* ── Tampilan login & indikator sesi yang diperbarui ───────────────── */
+  #login.login-card {
+    position: relative;
+    max-width: 430px;
+    margin: 10vh auto;
+    padding: 26px 24px 22px;
+    border: 1px solid rgba(0,229,255,.22);
+    border-radius: 18px;
+    background:
+      radial-gradient(1100px 260px at 50% -10%, rgba(0,229,255,.12), transparent 70%),
+      linear-gradient(180deg, rgba(22,27,34,.96), rgba(14,17,22,.96));
+    box-shadow: 0 22px 60px rgba(0,0,0,.45), 0 0 0 1px rgba(255,255,255,.02) inset;
+  }
+  .login-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    margin-bottom: 12px;
+    padding: 4px 10px;
+    border: 1px solid rgba(0,229,255,.32);
+    border-radius: 99px;
+    background: rgba(0,229,255,.09);
+    color: #00e5ff;
+    font: 700 10px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace;
+    letter-spacing: .12em;
+  }
+  #login.login-card h2 { margin: 0 0 8px; font-size: 22px; }
+  #login.login-card input {
+    background: rgba(6,10,16,.8);
+    border-color: rgba(0,229,255,.25);
+    letter-spacing: .08em;
+  }
+  #login.login-card input:focus {
+    border-color: #00e5ff;
+    box-shadow: 0 0 0 3px rgba(0,229,255,.12);
+  }
+  .login-note { line-height: 1.7; margin-top: 12px; }
+  .dot {
+    display: inline-block;
+    width: 7px; height: 7px;
+    margin-right: 6px;
+    border-radius: 50%;
+    background: var(--muted, #7d8590);
+    vertical-align: middle;
+  }
+  .dot.ok { background: #00ff9c; box-shadow: 0 0 8px rgba(0,255,156,.6); }
+  .pill.on {
+    display: inline-flex;
+    align-items: center;
+    padding: 4px 10px;
+    border: 1px solid rgba(0,255,156,.3);
+    border-radius: 99px;
+    background: rgba(0,255,156,.09);
+    color: #00ff9c;
+    font-size: 11px;
+    white-space: nowrap;
+  }
+  .topbar h1 { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .nav-item { transition: background .16s ease, color .16s ease; }
+  .nav-item:hover { background: rgba(0,229,255,.07); }
+  .card { transition: border-color .18s ease, box-shadow .18s ease; }
+  .card:hover { border-color: rgba(0,229,255,.24); }
+  @media (max-width: 720px) {
+    #login.login-card { margin: 5vh 12px; padding: 20px 18px; }
+    .pill.on { font-size: 10px; padding: 3px 8px; }
+  }

@@ -688,7 +688,10 @@ const DEFAULT_CONFIG = {
 function isAllowedOrigin(origin) {
   if (!origin) return true; // same-origin requests send no Origin
   if (ALLOWED_ORIGINS.has(origin)) return true;
-  if (/^https:\/\/[a-z0-9_-]+\.github\.io$/i.test(origin)) return true;
+  // Hanya origin web milik sendiri yang boleh dipanggil dari browser.
+  // Regex `*.github.io` yang lama mengizinkan halaman orang lain membaca
+  // endpoint auth/admin (CORS), jadi sekarang dibatasi ke user ini saja.
+  if (origin === 'https://arjunakelvin.github.io') return true;
   // Local development servers.
   return /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin);
 }
@@ -4490,8 +4493,11 @@ async function handleAdmin(request, env, pathname) {
         // Legacy: batas request per akun (default 20). Tidak dipakai menghitung
         // RPM lagi — dipertahankan supaya client lama tetap valid.
         dailyRequestLimit: config.dailyRequestLimit ?? 0,
-        botSecretKey: config.botSecretKey || '',
+        // Secret tidak pernah dikirim ke browser, hanya status ada/tidaknya.
+        botSecretKey: '',
         hasBotSecret: !!config.botSecretKey,
+        hasLocalCloudKey: !!String(config.localCloudKey || '').trim(),
+        hasManagerSecretKey: !!String(config.managerSecretKey || '').trim(),
         discordBot: {
           ...effectiveDiscordBot(config, env),
           hasBotToken: !!String(effectiveDiscordBot(config, env).botToken || '')
@@ -4501,9 +4507,9 @@ async function handleAdmin(request, env, pathname) {
           botToken: '',
         },
         aiServerUrl: config.aiServerUrl || '',
-        localCloudKey: config.localCloudKey || '',
+        localCloudKey: '',
         managerUrl: config.managerUrl || '',
-        managerSecretKey: config.managerSecretKey || '',
+        managerSecretKey: '',
         releaseVersion: String(config.releaseVersion || ''),
         releaseWindowsUrl: String(config.releaseWindowsUrl || ''),
         releaseAndroidUrl: String(config.releaseAndroidUrl || ''),
@@ -4612,7 +4618,10 @@ async function handleAdmin(request, env, pathname) {
           body.dailyRequestLimit >= 0) {
         next.dailyRequestLimit = Math.floor(body.dailyRequestLimit);
       }
-      if (typeof body.botSecretKey === 'string') {
+      // Input rahasia dikirim kosong oleh dashboard kalau tidak diubah —
+      // jangan hapus secret tersimpan hanya karena field-nya kosong.
+      if (typeof body.botSecretKey === 'string' &&
+          body.botSecretKey.trim().length > 0) {
         next.botSecretKey = body.botSecretKey.trim();
       }
       if (body.discordBot && typeof body.discordBot === 'object') {
@@ -4667,13 +4676,15 @@ async function handleAdmin(request, env, pathname) {
       if (typeof body.aiServerUrl === 'string') {
         next.aiServerUrl = body.aiServerUrl.trim();
       }
-      if (typeof body.localCloudKey === 'string') {
+      if (typeof body.localCloudKey === 'string' &&
+          body.localCloudKey.trim().length > 0) {
         next.localCloudKey = body.localCloudKey.trim();
       }
       if (typeof body.managerUrl === 'string') {
         next.managerUrl = body.managerUrl.trim();
       }
-      if (typeof body.managerSecretKey === 'string') {
+      if (typeof body.managerSecretKey === 'string' &&
+          body.managerSecretKey.trim().length > 0) {
         next.managerSecretKey = body.managerSecretKey.trim();
       }
       // Versi update manual dari dashboard admin (mis. "24.33.4").
@@ -5732,7 +5743,25 @@ async function handleAdminServers(request, env, pathname) {
 
   if (pathname === '/api/admin/servers' && request.method === 'GET') {
     const servers = await getJson(pbStore(env), 'mgr_servers', []);
-    return jsonResponse(request, 200, { servers });
+    // Jangan kirim secret manager dalam daftar. Dashboard hanya butuh tahu
+    // apakah key ada; key diambil lewat endpoint khusus saat benar dipakai.
+    const safe = servers.map((s) => {
+      const out = { ...s };
+      out.hasManagerKey = !!String(out.managerKey || '').trim();
+      delete out.managerKey;
+      return out;
+    });
+    return jsonResponse(request, 200, { servers: safe });
+  }
+
+  if (/^\/api\/admin\/servers\/[^/]+\/manager-key$/.test(pathname) &&
+      request.method === 'GET') {
+    const id = decodeURIComponent(pathname.split('/')[4] || '');
+    const servers = await getJson(pbStore(env), 'mgr_servers', []);
+    const found = servers.find((s) => s && s.id === id);
+    return jsonResponse(request, 200, {
+      managerKey: found ? String(found.managerKey || '') : '',
+    });
   }
 
   if (pathname === '/api/admin/servers' && request.method === 'POST') {
@@ -6734,10 +6763,11 @@ async function handleBotApi(request, env, pathname) {
   // Autentikasi bot WAJIB. Kalau "Bot API Key" belum diisi di dashboard,
   // endpoint bot ditutup (fail-closed) supaya tidak bisa dibuka tanpa auth.
   const url = new URL(request.url);
+  // Secret TIDAK boleh diterima lewat query string (?key=...) — mudah bocor
+  // lewat log, riwayat browser, dan referrer. Header saja.
   const providedKey = (
     request.headers.get('x-bot-key') ||
     request.headers.get('x-admin-key') ||
-    url.searchParams.get('key') ||
     bearerToken(request) ||
     ''
   ).trim();
@@ -9974,6 +10004,9 @@ async function handleServerModels(request, env, pathname) {
     return jsonResponse(request, 200, {
       models: models.map((m) => ({
         ...m,
+        // API key model tidak pernah dikirim ke browser — cukup statusnya.
+        hasApiKey: !!String(m.apiKey || '').trim(),
+        apiKey: '',
         publicId: gatewayPublicIdFor(m, servers),
       })),
     });

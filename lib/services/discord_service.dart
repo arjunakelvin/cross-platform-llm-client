@@ -16,6 +16,15 @@ import 'discord_oauth_stub.dart'
     if (dart.library.html) 'discord_oauth_web.dart' as dso;
 import 'hive_service.dart';
 
+/// State OAuth / kunci klaim desktop harus tidak bisa ditebak. `Random.secure()`
+/// memakai entropy OS (crypto.getRandomValues di browser).
+String _strongOAuthState() {
+  final random = Random.secure();
+  return List<int>.generate(32, (_) => random.nextInt(256))
+      .map((b) => b.toRadixString(16).padLeft(2, '0'))
+      .join();
+}
+
 /// Discord user returned by the auth backend.
 class DiscordUser {
   final String id;
@@ -334,8 +343,7 @@ class DiscordService extends GetxService {
   Future<bool> beginLogin() async {
     if (!isReady) return false;
     if (!kIsWeb) return false;
-    final state =
-        '${DateTime.now().millisecondsSinceEpoch.toRadixString(36)}${Random().nextInt(0xFFFFFF).toRadixString(36)}';
+    final state = _strongOAuthState();
     // Persist before navigating so the redirect can be validated.
     await _hive.setSetting(AppConstants.keyDiscordOAuthState, state);
     dso.discordOpenUrl(buildAuthorizeUrl(state));
@@ -372,8 +380,7 @@ class DiscordService extends GetxService {
         return false;
       }
     }
-    final state = '${DateTime.now().millisecondsSinceEpoch.toRadixString(36)}'
-        '${Random().nextInt(0xFFFFFF).toRadixString(36)}';
+    final state = 'pbdesktop:${_strongOAuthState()}';
     // Pakai flow web yang sama: buka browser ke Discord OAuth (redirect URI
     // tetap https://piercingblow.ai.id/auth/discord yang didaftarkan di
     // Discord Portal). Setelah login selesai di browser, worker menyimpan
@@ -437,15 +444,15 @@ class DiscordService extends GetxService {
     final state = dso.discordExtractAuthState() ?? '';
     dso.discordClearRedirectQuery();
     await _hive.setSetting(AppConstants.keyDiscordOAuthState, '');
-    // Jika state tidak cocok dengan yang tersimpan — kemungkinan flow klaim
-    // desktop (browser adalah instance berbeda dari aplikasi yang memulai
-    // login). Pada web→web state harus cocok, tapi pada desktop→web→desktop
-    // state disimpan di Hive desktop yang tidak bisa dibaca browser; jadi
-    // kita tetap lanjutkan pertukaran. Worker sendiri meng-stash claim di
-    // bawah state apa pun dan claim cepat kedaluwarsa (5 menit).
-    if (expectedState.isNotEmpty && state != expectedState) {
-      _log('Discord OAuth state mismatch — mechanism claim desktop, '
-          'tetap tukar kode (state=$state)');
+    // Web→web: state HARUS cocok dengan yang disimpan sebelum redirect.
+    // Mismatch = CSRF / callback yang dipalsukan → tolak, jangan tukar kode.
+    // Pengecualian hanya alur desktop yang sengaja memakai prefix `pbdesktop:`
+    // (browser berbeda dari aplikasi yang memulai login).
+    if (expectedState.isNotEmpty &&
+        state != expectedState &&
+        !state.startsWith('pbdesktop:')) {
+      _log('Discord OAuth state mismatch — callback ditolak', error: true);
+      return null;
     }
     try {
       final res = await http

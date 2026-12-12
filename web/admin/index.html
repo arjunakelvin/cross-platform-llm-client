@@ -9,19 +9,23 @@
 </head>
 <body>
 
-  <div id="login" class="card">
+  <div id="login" class="card login-card">
+    <div class="login-badge">ACCESS RESTRICTED · ADMIN ONLY</div>
     <h2>Admin privat</h2>
-    <p class="hint">Halaman ini tidak ditautkan dari aplikasi. Masukkan admin key
-      (secret <span class="mono">ADMIN_KEY</span> di worker) untuk mengelola login
-      Discord, tier, dan akun.</p>
+    <p class="hint">Masukkan <span class="mono">ADMIN_KEY</span> untuk mengelola
+      server, provider, akun, tier, dan monitor penggunaan.</p>
     <label for="adminKey">Admin key</label>
-    <input type="password" id="adminKey" autocomplete="off" placeholder="ADMIN_KEY">
-    <div class="hint">Token disimpan di <span class="mono">sessionStorage</span>
-      browser ini saja — hilang kalau tab ditutup, tidak pernah disimpan
-      permanen dan tidak pernah dikirim ke pengguna aplikasi. API selalu
-      dipanggil ke domain ini sendiri (<span class="mono">/api</span>).</div>
-    <div style="margin-top:12px">
-      <button class="primary" id="loginBtn" style="width:100%">Masuk</button>
+    <input type="password" id="adminKey" autocomplete="new-password"
+      spellcheck="false" placeholder="••••••••••••••••">
+    <div class="hint login-note">
+      <span class="dot ok"></span> Kunci <b>hanya disimpan di memori tab</b>
+      dan langsung dihapus dari kolom setelah masuk.<br>
+      <span class="dot ok"></span> Tidak ditulis ke
+      <span class="mono">sessionStorage/localStorage</span>, tidak dikirim ke
+      origin lain, dan tidak pernah tampil di aplikasi pengguna.
+    </div>
+    <div style="margin-top:14px">
+      <button class="primary" id="loginBtn" style="width:100%">Masuk ke dashboard</button>
     </div>
     <div class="status" id="loginStatus"></div>
   </div>
@@ -79,6 +83,8 @@
         <h1><span id="viewTitle">Server &amp; model</span>
           <small>Dashboard admin privat</small></h1>
         <div class="top-actions">
+          <span id="securityChip" class="pill on" title="Kunci admin hanya disimpan di memori tab ini">
+            <span class="dot ok"></span><span id="securityChipText">Sesi aman</span></span>
           <span id="adminClock" class="mono"
                 style="font-size:12px;color:var(--muted);align-self:center"
                 title="Waktu server lokal browser">--:--:--</span>

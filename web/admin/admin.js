@@ -12,7 +12,9 @@ function tickAdminClock() {
 }
 tickAdminClock();
 setInterval(tickAdminClock, 1000);
-let adminKey = sessionStorage.getItem('pb_admin_key') || '';
+// Admin key sengaja TIDAK disimpan di sessionStorage/localStorage: setelah
+// login hanya ada di memori tab dan langsung dihapus dari input.
+let adminKey = '';
 let config = null;
 
 // ── Navigasi sidebar ────────────────────────────────────────────────────
@@ -563,13 +565,13 @@ function fmtProofCell(o) {
   if (isVideo) {
     return '<td><button class="proof-btn" type="button" data-proof-i="' + idx +
       '" title="Klik untuk memutar bukti video">' +
-      '<video preload="metadata" muted playsinline src="' + src + '" ' +
+      '<video preload="metadata" muted playsinline src="' + escapeAttr(src) + '" ' +
         'style="height:88px; width:150px; object-fit:cover; border-radius:8px; pointer-events:none">' +
         '</video></button></td>';
   }
   return '<td><button class="proof-btn" type="button" data-proof-i="' + idx +
     '" title="Klik untuk memperbesar bukti gambar">' +
-    '<img loading="lazy" alt="bukti" src="' + src + '" ' +
+    '<img loading="lazy" alt="bukti" src="' + escapeAttr(src) + '" ' +
       'style="max-height:96px; max-width:120px; border-radius:8px">' +
       '</button></td>';
 }
@@ -1021,14 +1023,27 @@ const managerCache = {};
 const managerLogsOpen = {};
 const managerLogsText = {};
 
-function managerApi(server, method, path, body) {
+// Secret manager tidak dikirim dalam daftar server. Ambil sekali saat benar
+// dipakai, lalu simpan di memori tab (bukan storage) untuk sesi ini.
+const managerKeyCache = new Map();
+async function getManagerKey(server) {
+  if (!server || !server.id) return '';
+  if (managerKeyCache.has(server.id)) return managerKeyCache.get(server.id);
+  const res = await api('GET',
+    '/api/admin/servers/' + encodeURIComponent(server.id) + '/manager-key');
+  const key = String((res && res.managerKey) || '');
+  managerKeyCache.set(server.id, key);
+  return key;
+}
+async function managerApi(server, method, path, body) {
   const base = String(server.managerUrl || '').trim().replace(/\/+$/, '');
   if (!base) throw new Error('Manager URL server ini belum diisi.');
+  const secretKey = await getManagerKey(server);
   return fetch(base + path, {
     method,
     headers: {
       'Content-Type': 'application/json',
-      'X-Secret-Key': server.managerKey || '',
+      'X-Secret-Key': secretKey,
     },
     body: body === undefined ? undefined : JSON.stringify(body),
   }).then(async (res) => {
@@ -1313,6 +1328,9 @@ async function refreshAccountsAndUsage() {
 }
 
 async function showApp() {
+  // Jangan tinggalkan secret di DOM setelah autentikasi berhasil.
+  if ($('adminKey')) $('adminKey').value = '';
+  if ($('securityChipText')) $('securityChipText').textContent = 'Sesi aman';
   $('login').style.display = 'none';
   $('app').style.display = 'flex';
   await refreshAll();
@@ -1386,7 +1404,6 @@ $('loginBtn').addEventListener('click', async () => {
   }
   try {
     await api('GET', '/api/admin/health');
-    sessionStorage.setItem('pb_admin_key', adminKey);
     await showApp();
   } catch (e) {
     const msg = String(e.message || e);
@@ -1428,8 +1445,10 @@ $('copyRedirect').addEventListener('click', async () => {
 });
 
 $('logoutBtn').addEventListener('click', () => {
-  sessionStorage.removeItem('pb_admin_key');
   adminKey = '';
+  managerKeyCache.clear();
+  if ($('adminKey')) $('adminKey').value = '';
+  if ($('securityChipText')) $('securityChipText').textContent = 'Keluar';
   if (managerTimer) { clearInterval(managerTimer); managerTimer = null; }
   location.reload();
 });
@@ -1871,11 +1890,8 @@ $('adminKey').addEventListener('keydown', (ev) => {
   if (ev.key === 'Enter') $('loginBtn').click();
 });
 
-if (adminKey) {
-  api('GET', '/api/admin/health')
-    .then(showApp)
-    .catch(() => { sessionStorage.removeItem('pb_admin_key'); adminKey = ''; });
-}
+// Selalu mulai dari layar login. Tidak ada auto-login dari secret tersimpan.
+adminKey = '';
 
 // ── Server manager (KV) ─────────────────────────────────────────────────
 // Server + model + pricing diedit dari sini. Daemon manager hanya dipakai
@@ -2135,7 +2151,7 @@ function renderGatewayServers() {
         running + '/' + daemons.length + ' running</span>'
       : '<span class="tag off">' +
         (s.managerUrl ? 'Daemon offline' : 'Tanpa manager URL') + '</span>';
-    const mgrKeyTag = s.managerKey
+    const mgrKeyTag = s.hasManagerKey
       ? '<span class="tag on">Manager key ✓</span>'
       : (s.managerUrl ? '<span class="tag off">Manager key kosong</span>' : '');
     let stats;
@@ -2507,7 +2523,7 @@ function fillServerFormFrom(server) {
   $('srvIp').value = server ? (server.ip || '') : '';
   $('srvPort').value = server ? (server.port || '') : '';
   $('srvManagerKey').value = '';
-  $('srvManagerKey').placeholder = server && server.managerKey
+  $('srvManagerKey').placeholder = server && server.hasManagerKey
     ? 'Tersimpan — kosongkan = tidak diubah'
     : 'secret key tool Python';
   $('srvEnabled').value = server && server.enabled === false ? '0' : '1';
@@ -2593,7 +2609,10 @@ $('saveServerEntry').addEventListener('click', async () => {
   };
   // Secret kosong saat edit = pertahankan key lama di server.
   const managerKey = $('srvManagerKey').value.trim();
-  if (managerKey) serverBody.managerKey = managerKey;
+  if (managerKey) {
+    serverBody.managerKey = managerKey;
+    managerKeyCache.set(id, managerKey);
+  }
   setStatus($('serverModelStatus'), 'Menyimpan server & mendeteksi model…', null);
   try {
     const result = await api('POST', '/api/admin/servers', serverBody);
