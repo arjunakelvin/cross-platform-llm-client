@@ -3366,10 +3366,9 @@ function publicConfig(request, config) {
     // Legacy: batas request per akun (default 20). Tidak dipakai menghitung
     // RPM lagi — dipertahankan supaya client lama tetap valid.
     dailyRequestLimit: effectiveDailyRequestLimit(config.dailyRequestLimit),
-    // Hanya alamat server yang publik. Secret key TIDAK pernah dibuka di
-    // endpoint publik — dikirim ke user yang sudah login lewat /api/auth/me.
-    aiServerUrl: config.aiServerUrl || '',
-    managerUrl: config.managerUrl || '',
+    // Alamat backend / manager yang di-set admin TIDAK pernah dikirim ke
+    // aplikasi user. Semua request user lewat gateway same-origin.
+    // (Secret sudah lebih dulu tidak pernah dikirim.)
     // Prompt global admin ikut ke aplikasi lewat config publik (bukan rahasia).
     systemPrompt: (config.systemPrompt || '').trim(),
     // Media sosial (link publik yang tampil di Pengaturan → About aplikasi).
@@ -3829,9 +3828,6 @@ async function handleAuth(request, env, pathname) {
     })));
     return jsonResponse(request, 200, {
       ...publicConfig(request, config),
-      // Alamat AI server hanya diisi kalau admin menetapkannya sendiri di
-      // config — alamat hasil deteksi (IP VPS / tunnel) tidak dipublikasikan.
-      aiServerUrl: config.aiServerUrl || '',
       servers,
       models: publicModelList(models, aliasMap),
       gatewayBaseUrl: `${origin}/api/gateway/v1`,

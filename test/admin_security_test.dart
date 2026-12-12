@@ -25,6 +25,21 @@ void main() {
     expect(worker, contains('hasManagerSecretKey:'));
   });
 
+  test('config publik tidak membocorkan base URL / manager URL admin', () {
+    final worker = read('proxy/cloudflare-worker.js');
+    final start = worker.indexOf('function publicConfig');
+    final end = worker.indexOf('function adminAuthorized');
+    final publicFn = worker.substring(start, end);
+    expect(publicFn, isNot(contains('aiServerUrl')));
+    expect(publicFn, isNot(contains('managerUrl')));
+
+    final authStart = worker.indexOf("pathname === '/api/auth/config'");
+    final authBlock = worker.substring(authStart, authStart + 3000);
+    expect(authBlock, isNot(contains('aiServerUrl: config.aiServerUrl')));
+    expect(authBlock, contains('baseUrl: \'\''));
+    expect(authBlock, contains('serverBaseUrl: \'\''));
+  });
+
   test('secret bot tidak diterima dari query string', () {
     final worker = read('proxy/cloudflare-worker.js');
     expect(worker, isNot(contains("url.searchParams.get('key')")));
@@ -45,6 +60,21 @@ void main() {
     expect(worker, contains('hasManagerKey = !!String(out.managerKey'));
     expect(worker, contains('delete out.managerKey'));
     expect(worker, contains("apiKey: ''"));
+  });
+
+  test('UI admin: modal tambah plan/provider & pencarian akun', () {
+    final html = read('web/admin/index.html');
+    expect(html, contains('id="providerDialog"'));
+    expect(html, contains('id="planDialog"'));
+    expect(html, contains('data-open-dialog="planDialog"'));
+    expect(html, contains('id="accountSearch"'));
+    expect(html, contains('class="account-scroll"'));
+    final js = read('web/admin/admin.js');
+    expect(js, contains("\$('accountSearch').addEventListener('input'"));
+    expect(js, contains('closeFormDialog'));
+    final css = read('web/admin/admin.css');
+    expect(css, contains('dialog.form-dialog'));
+    expect(css, contains('.account-scroll'));
   });
 
   test('fmtProofCell meloloskan src lewat escapeAttr', () {

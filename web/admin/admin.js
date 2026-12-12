@@ -910,12 +910,13 @@ async function loadPlanOrders(filter) {
 
 function fillTierSelects() {
   const tiers = (config && config.tiers) || ['free'];
-  for (const id of ['defaultTier', 'newTier']) {
+  for (const id of ['defaultTier', 'newTier', 'planTier']) {
     const el = $(id);
-    const current = id === 'defaultTier'
-      ? (config.defaultTier || tiers[0])
-      : (config.defaultTier || tiers[0]);
-    el.innerHTML = tierOptions(current);
+    if (!el) continue;
+    const current = config.defaultTier || tiers[0];
+    const none = id === 'planTier' ? '<option value="none">none</option>' : '';
+    el.innerHTML = none + tierOptions(current);
+    if (id === 'planTier') el.value = 'none';
   }
 }
 
@@ -1282,7 +1283,15 @@ async function refreshAll() {
 }
 
 function renderAccounts() {
-  const rows = currentAccounts.map((a) => {
+  const queryEl = $('accountSearch');
+  const query = (queryEl ? queryEl.value : '').trim().toLowerCase();
+  const visible = !query ? currentAccounts : currentAccounts.filter((a) => {
+    const plan = a.plan && (a.plan.name || a.plan.tier) || '';
+    return [a.name, a.discordId, a.tier, a.role, a.status, plan]
+      .map((v) => String(v || '').toLowerCase())
+      .some((v) => v.includes(query));
+  });
+  const rows = visible.map((a) => {
     return '<tr data-id="' + escapeAttr(a.id) + '">' +
       '<td><input type="text" data-f="name" value="' + escapeAttr(a.name || '') + '"></td>' +
       '<td><input type="text" data-f="discordId" value="' + escapeAttr(a.discordId || '') + '"></td>' +
@@ -1308,8 +1317,17 @@ function renderAccounts() {
     '</tr>';
   });
   $('accountRows').innerHTML = rows.join('') ||
-    '<tr><td colspan="13" style="color:var(--muted)">Belum ada akun. Akun otomatis dibuat saat user login Discord.</td></tr>';
-  setStatus($('accountsInfo'), currentAccounts.length + ' akun', null);
+    '<tr><td colspan="13" style="color:var(--muted)">' +
+    (query ? 'Tidak ada akun yang cocok.' :
+      'Belum ada akun. Akun otomatis dibuat saat user login Discord.') +
+    '</td></tr>';
+  setStatus($('accountsInfo'),
+    (query ? visible.length + ' dari ' + currentAccounts.length : currentAccounts.length) + ' akun',
+    null);
+}
+
+if ($('accountSearch')) {
+  $('accountSearch').addEventListener('input', renderAccounts);
 }
 
 async function refreshAccountsAndUsage() {
@@ -1696,20 +1714,43 @@ $('saveWallets').addEventListener('click', async () => {
   }
 });
 
-$('addPlanRow').addEventListener('click', () => {
-  const tbody = $('planRows');
-  if (tbody.querySelector('td[colspan]')) tbody.innerHTML = '';
-  const blank = {
+$('confirmAddPlan').addEventListener('click', () => {
+  const name = $('planName').value.trim();
+  if (!name) {
+    setStatus($('plansStatus'), 'Nama paket wajib diisi.', false);
+    $('planName').focus();
+    return;
+  }
+  const num = (id) => Math.max(0, Math.floor(Number($(id).value) || 0));
+  const plan = {
     id: 'plan-' + Date.now().toString(36),
-    name: '', kind: 'credit', priceIdr: 0, credits: 1, tokenBonus: 0,
-    reqQuota: 0, dailyReqLimit: 0,
-    tier: 'none', durationDays: 0, description: '', active: true,
-    discountPercent: 0, saleType: '', saleEvent: '', saleUntil: 0, saleStock: 0,
+    name,
+    kind: $('planKind').value,
+    priceIdr: num('planPrice'),
+    saleType: $('planSaleType').value,
+    discountPercent: Math.min(99, num('planDiscount')),
+    saleEvent: $('planEvent').value.trim().slice(0, 80),
+    saleUntil: dateInputToEpoch($('planUntil').value),
+    saleStock: num('planStock'),
+    credits: Math.max(0, Number($('planCredits').value) || 0),
+    tokenBonus: num('planTokens'),
+    reqQuota: num('planReq'),
+    dailyReqLimit: num('planDailyReq'),
+    tier: $('planTier').value || 'none',
+    durationDays: num('planDuration'),
+    description: $('planDescription').value.trim(),
+    active: $('planActive').checked,
   };
-  const tr = document.createElement('tr');
-  tr.dataset.id = blank.id;
-  tr.innerHTML = planRowHtml(blank, tbody.children.length + 1);
-  tbody.appendChild(tr);
+  const tbody = $('planRows');
+  const current = collectPlans();
+  current.push(plan);
+  renderPlanRows(current);
+  closeFormDialog('planDialog');
+  // Kosongkan form supaya pemakaian berikutnya benar-benar baru.
+  ['planName', 'planEvent', 'planUntil', 'planDescription'].forEach((id) => {
+    $(id).value = '';
+  });
+  setStatus($('plansStatus'), 'Paket ditambahkan — jangan lupa Simpan semua.', true);
 });
 
 $('savePlans').addEventListener('click', async () => {
@@ -2743,6 +2784,36 @@ $('modelDialog').addEventListener('cancel', (ev) => {
   ev.preventDefault();
   closeModelDialog();
 });
+
+// Jendela modal form (provider / plan): buka & tutap dari satu tempat.
+function openFormDialog(id) {
+  const dlg = $(id);
+  if (dlg && !dlg.open) dlg.showModal();
+}
+function closeFormDialog(id) {
+  const dlg = $(id);
+  if (dlg && dlg.open) dlg.close();
+}
+document.querySelectorAll('[data-open-dialog]').forEach((btn) => {
+  btn.addEventListener('click', () => openFormDialog(btn.dataset.openDialog));
+});
+document.querySelectorAll('[data-close-dialog]').forEach((btn) => {
+  btn.addEventListener('click', () => closeFormDialog(btn.dataset.closeDialog));
+});
+document.querySelectorAll('dialog.form-dialog').forEach((dlg) => {
+  dlg.addEventListener('click', (ev) => {
+    if (ev.target === dlg) dlg.close();
+  });
+  dlg.addEventListener('cancel', (ev) => {
+    ev.preventDefault();
+    dlg.close();
+  });
+});
+if ($('openProviderDialog')) {
+  $('openProviderDialog').addEventListener('click', () => {
+    openFormDialog('providerDialog');
+  });
+}
 
 // Ubah status model langsung dari daftar (Active / Maintenance / Offline).
 $('gatewayServerList').addEventListener('change', async (ev) => {

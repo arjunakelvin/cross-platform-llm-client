@@ -809,3 +809,75 @@
     #login.login-card { margin: 5vh 12px; padding: 20px 18px; }
     .pill.on { font-size: 10px; padding: 3px 8px; }
   }
+
+  /* ── Dashboard-style refinements ───────────────────────────────────── */
+  .section-head {
+    display: flex; align-items: center; justify-content: space-between;
+    gap: 12px; flex-wrap: wrap; margin: 4px 0 12px;
+  }
+  .section-head h2, .section-head h3 { margin: 0; }
+  .topbar {
+    position: sticky; top: 0; z-index: 20;
+    backdrop-filter: blur(10px);
+    background: linear-gradient(180deg, rgba(14,17,22,.97), rgba(14,17,22,.86));
+  }
+  .nav-item {
+    border-radius: 10px; margin: 1px 6px;
+    border: 1px solid transparent;
+  }
+  .nav-item.active {
+    border-color: rgba(0,229,255,.28);
+    box-shadow: 0 0 18px rgba(0,229,255,.08) inset;
+  }
+  .search-box.account-search { flex: 0 1 320px; min-width: 210px; }
+  .account-scroll {
+    max-height: min(56vh, 560px);
+    overflow: auto;
+    border: 1px solid var(--line);
+    border-radius: 12px;
+  }
+  .account-scroll thead th {
+    position: sticky; top: 0; z-index: 2;
+    background: var(--card);
+    box-shadow: 0 1px 0 var(--line);
+  }
+  .account-scroll::-webkit-scrollbar,
+  .table-scroll::-webkit-scrollbar { width: 8px; height: 8px; }
+
+  dialog.form-dialog {
+    width: min(760px, 94vw);
+    max-height: 88vh;
+    overflow: auto;
+    padding: 20px 22px;
+    border: 1px solid rgba(0,229,255,.26);
+    border-radius: 16px;
+    background: var(--card);
+    color: var(--text);
+    box-shadow: 0 30px 90px rgba(0,0,0,.6), 0 0 0 1px rgba(255,255,255,.03) inset;
+  }
+  dialog.form-dialog::backdrop {
+    background: rgba(3,6,11,.74);
+    backdrop-filter: blur(3px);
+  }
+  .dialog-head {
+    display: flex; align-items: center; justify-content: space-between;
+    gap: 12px; margin-bottom: 14px;
+    padding-bottom: 10px; border-bottom: 1px solid var(--line);
+  }
+  .dialog-head h2 { margin: 0; font-size: 18px; }
+  .dialog-close {
+    min-width: 32px; height: 32px; padding: 0;
+    border-radius: 9px; color: var(--muted);
+  }
+  dialog.form-dialog .row > div { min-width: 0; }
+  dialog.form-dialog textarea { resize: vertical; }
+
+  @media (max-width: 720px) {
+    .section-head { align-items: stretch; }
+    .section-head > .primary,
+    .section-head > button { width: 100%; }
+    .search-box.account-search { flex: 1 1 100%; width: 100%; }
+    .account-scroll { max-height: 62vh; }
+    dialog.form-dialog { width: 96vw; max-height: 92vh; padding: 16px; }
+    .topbar { padding: 10px 12px; }
+  }

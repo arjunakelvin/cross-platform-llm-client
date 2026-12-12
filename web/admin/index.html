@@ -684,7 +684,15 @@ async with aiohttp.ClientSession() as session:<br>
           otomatis <b>1.000.000</b> (tinggal disesuaikan).</div>
       </div>
 
-      <h3 id="apiProviderFormTitle" style="margin-top:16px">Tambah provider API</h3>
+      <div class="section-head">
+        <h3 id="apiProviderFormTitle">Provider API</h3>
+        <button class="primary" id="openProviderDialog">+ Tambah provider</button>
+      </div>
+      <dialog id="providerDialog" class="form-dialog">
+        <div class="dialog-head">
+          <h2>Tambah / edit provider</h2>
+          <button type="button" class="dialog-close" data-close-dialog="providerDialog">✕</button>
+        </div>
       <div class="row">
         <div>
           <label for="apName">Nama provider (internal admin)</label>
@@ -814,6 +822,7 @@ async with aiohttp.ClientSession() as session:<br>
         <button id="refreshApiProviders">Refresh</button>
       </div>
       <div class="status" id="apiProviderStatus"></div>
+      </dialog>
 
       <h3 style="margin-top:20px">Provider terdaftar</h3>
       <div class="ap-model-toolbar">
@@ -1131,7 +1140,14 @@ async with aiohttp.ClientSession() as session:<br>
 
     <section class="view" id="view-accounts">
     <div class="card">
-      <h2>Akun</h2>
+      <div class="section-head">
+        <h2>Akun</h2>
+        <div class="search-box account-search">
+          <span>⌕</span>
+          <input type="search" id="accountSearch"
+            placeholder="Cari nama, Discord ID, tier, atau plan…" autocomplete="off">
+        </div>
+      </div>
       <p class="hint" style="margin:0 0 10px">
         Batas <b>RPM</b> per <b>model</b> per akun: akun <b>FREE</b> otomatis
         punya <b>15 RPM</b> per model, akun <b>PRO/VIP</b> otomatis dari
@@ -1155,7 +1171,7 @@ async with aiohttp.ClientSession() as session:<br>
         <button class="primary" id="addAccount">Tambah</button>
       </div>
       <div class="status" id="accountsInfo"></div>
-      <div style="overflow-x:auto">
+      <div class="account-scroll">
         <table class="account-table">
           <thead>
             <tr>
@@ -1211,7 +1227,61 @@ async with aiohttp.ClientSession() as session:<br>
         <span class="status" id="walletsStatus"></span>
       </div>
 
-      <h3 style="margin:18px 0 8px">Daftar paket</h3>
+      <div class="section-head">
+        <h3 style="margin:18px 0 8px">Daftar paket</h3>
+        <button class="primary" data-open-dialog="planDialog">+ Tambah paket</button>
+      </div>
+      <dialog id="planDialog" class="form-dialog">
+        <div class="dialog-head">
+          <h2>Tambah paket subscribe</h2>
+          <button type="button" class="dialog-close" data-close-dialog="planDialog">✕</button>
+        </div>
+        <div class="row">
+          <div><label>Nama paket</label><input id="planName" placeholder="Starter"></div>
+          <div><label>Jenis</label><select id="planKind">
+            <option value="credit">Kredit</option>
+            <option value="membership">Membership</option>
+            <option value="discord">Discord request</option>
+          </select></div>
+        </div>
+        <div class="row">
+          <div><label>Harga (Rp)</label><input id="planPrice" type="number" min="0" value="0"></div>
+          <div><label>Tipe sale</label><select id="planSaleType">
+            <option value="">Tanpa promo</option>
+            <option value="limited">Limited Sale</option>
+            <option value="special">Spesial Item</option>
+          </select></div>
+        </div>
+        <div class="row">
+          <div><label>Diskon %</label><input id="planDiscount" type="number" min="0" max="99" value="0"></div>
+          <div><label>Event sale</label><input id="planEvent" placeholder="Harbolnas 11.11"></div>
+        </div>
+        <div class="row">
+          <div><label>Sale sampai</label><input id="planUntil" type="date"></div>
+          <div><label>Stok</label><input id="planStock" type="number" min="0" value="0"></div>
+        </div>
+        <div class="row">
+          <div><label>Kredit ($)</label><input id="planCredits" type="number" min="0" step="0.01" value="0"></div>
+          <div><label>Token bonus</label><input id="planTokens" type="number" min="0" value="0"></div>
+        </div>
+        <div class="row">
+          <div><label>Req Discord</label><input id="planReq" type="number" min="0" value="0"></div>
+          <div><label>Req user/hari</label><input id="planDailyReq" type="number" min="0" value="0"></div>
+        </div>
+        <div class="row">
+          <div><label>Tier</label><select id="planTier"><option value="none">none</option></select></div>
+          <div><label>Durasi (hari)</label><input id="planDuration" type="number" min="0" value="0"></div>
+        </div>
+        <label>Deskripsi</label>
+        <textarea id="planDescription" rows="2" placeholder="Ringkasan paket di aplikasi"></textarea>
+        <label style="display:flex;align-items:center;gap:6px;margin-top:10px">
+          <input type="checkbox" id="planActive" checked> Aktif
+        </label>
+        <div class="actions" style="margin-top:14px;justify-content:flex-end">
+          <button type="button" data-close-dialog="planDialog">Batal</button>
+          <button type="button" class="primary" id="confirmAddPlan">Tambah paket</button>
+        </div>
+      </dialog>
       <div class="table-scroll">
         <table>
           <thead><tr>
@@ -1227,7 +1297,7 @@ async with aiohttp.ClientSession() as session:<br>
         </table>
       </div>
       <div style="margin-top:10px; display:flex; gap:8px; align-items:center; flex-wrap:wrap">
-        <button id="addPlanRow">+ Tambah subscribe</button>
+        <button data-open-dialog="planDialog">+ Tambah subscribe</button>
         <button class="primary" id="savePlans">Simpan semua subscribe</button>
         <span class="status" id="plansStatus"></span>
       </div>
