@@ -146,6 +146,33 @@ test('provider API: kemampuan multimodal terdeteksi (flux = gambar)', async () =
   assert.deepEqual(entry.capabilities, ['image']);
 });
 
+test('provider API: transisi multimodal terdeteksi dari nama model', async () => {
+  const { env } = makeEnv();
+
+  const res = await adminPost(env, '/api/admin/api-providers', {
+    ...deepSeekProvider,
+    name: 'Transition House',
+    models: [
+      { name: 'SDXL Turbo Text-to-Image', modelId: 'sdxl-turbo', pricing: {},
+        rpmEnabled: true, enabled: true },
+      { name: 'Sora Image-to-Video', modelId: 'sora-i2v', pricing: {},
+        rpmEnabled: true, enabled: true },
+      { name: 'Whisper Text-to-Voice', modelId: 'whisper-tts', pricing: {},
+        rpmEnabled: true, enabled: true },
+    ],
+  });
+  const body = await res.json();
+  assert.equal(res.status, 200);
+  const caps = Object.fromEntries(
+    body.provider.models.map((m) => [m.name, m.capabilities]));
+  assert.deepEqual(caps['SDXL Turbo Text-to-Image'],
+    ['image', 'text-to-image']);
+  assert.deepEqual(caps['Sora Image-to-Video'],
+    ['video', 'image-to-video']);
+  assert.deepEqual(caps['Whisper Text-to-Voice'],
+    ['audio', 'text-to-voice']);
+});
+
 test('server models: vendor & vision terdeteksi saat admin menyimpan', async () => {
   const { store, env } = makeEnv();
   store.set('mgr_servers', JSON.stringify([
