@@ -719,7 +719,15 @@ class SettingsView extends GetView<SettingsController> {
                     onPressed: busy
                         ? null
                         : () async {
-                            final error = await controller.deleteUserApiKey();
+                            String currentId = '';
+                            for (final k in controller.apiKeys) {
+                              if (k.prefix == prefix) {
+                                currentId = k.id;
+                                break;
+                              }
+                            }
+                            final error = await controller
+                                .deleteUserApiKey(id: currentId);
                             if (!context.mounted) return;
                             showToast(
                               error == null ? 'API key dihapus' : 'Gagal',

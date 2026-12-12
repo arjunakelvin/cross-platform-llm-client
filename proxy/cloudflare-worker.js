@@ -3747,12 +3747,27 @@ async function accountFromBearer(env, request) {
         deleteAt: keyData.deleteAt,
       };
     }
+    const expiresAt = Number(keyData.expiresAt) || 0;
+    if (expiresAt && Date.now() >= expiresAt) {
+      await pbStore(env).delete(`apikey:${keyHash}`);
+      await removeApiKeyLogs(env, {
+        keyId: String(keyData.id || ''),
+        accountId: keyData.accountId,
+        prefix: String(keyData.prefix || ''),
+      });
+      return {
+        status: 401,
+        error: 'API key has expired.',
+        code: 'api_key_expired',
+      };
+    }
     const account = await getJson(
       pbStore(env), `account:${keyData.accountId}`, null);
     return account
       ? {
           account: await applyAccountLifecycle(env, account),
           viaApiKey: true,
+          apiKeyMeta: keyData,
         }
       : { status: 401, error: 'Invalid API key.' };
   }
@@ -8092,15 +8107,50 @@ async function accountApiKeys(env, accountId) {
   for (const k of list.keys) {
     const keyData = await getJson(pbStore(env), k.name, null);
     if (!keyData || keyData.accountId !== accountId) continue;
+    const expiresAt = Number(keyData.expiresAt) || 0;
+    if (expiresAt && Date.now() >= expiresAt) {
+      // Key kedaluwarsa tidak ditampilkan dan langsung dibersihkan.
+      await pbStore(env).delete(k.name);
+      await removeApiKeyLogs(env, {
+        keyId: String(keyData.id || ''),
+        accountId,
+        prefix: String(keyData.prefix || ''),
+      });
+      continue;
+    }
     keys.push({
-      name: k.name,
+      id: String(keyData.id || k.name.replace(/^apikey:/, '').slice(0, 12)),
+      name: String(keyData.name || 'API key'),
       prefix: keyData.prefix || 'pb_...',
       createdAt: Number(keyData.createdAt) || 0,
+      expiresAt: Number(keyData.expiresAt) || 0,
+      allowedModels: Array.isArray(keyData.allowedModels)
+        ? keyData.allowedModels.map((m) => String(m || '')).filter(Boolean)
+        : [],
       deleteAt: Number(keyData.deleteAt) || 0,
     });
   }
   keys.sort((a, b) => a.createdAt - b.createdAt);
   return keys;
+}
+
+/// Hapus entri audit log milik satu API key (dipakai saat key dihapus atau
+/// kedaluwarsa) supaya dashboard admin tidak menampilkan key yang sudah tidak
+/// ada.
+async function removeApiKeyLogs(env, { keyId, accountId, prefix }) {
+  const logs = await getJson(pbStore(env), 'apikey_logs', []);
+  if (!Array.isArray(logs) || !logs.length) return 0;
+  const next = logs.filter((l) => {
+    if (keyId && String(l.keyId || '') === String(keyId)) return false;
+    if (prefix && String(l.keyPrefix || '') === String(prefix) &&
+        String(l.accountId || '') === String(accountId || '')) return false;
+    return true;
+  });
+  const removed = logs.length - next.length;
+  if (removed) {
+    await pbStore(env).put('apikey_logs', JSON.stringify(next));
+  }
+  return removed;
 }
 
 async function handleApiKey(request, env, pathname) {
@@ -8111,8 +8161,17 @@ async function handleApiKey(request, env, pathname) {
   const account = session.account;
   const accountId = account.id;
 
-  // POST /api/auth/api-key — generate new API key
+  // POST /api/auth/api-key — generate new API key.
+  // Body opsional: { name, expiresAt, allowedModels }. expiresAt null/0 =
+  // key tidak pernah kedaluwarsa; allowedModels kosong = semua model.
   if (pathname === '/api/auth/api-key' && request.method === 'POST') {
+    let body = {};
+    try {
+      body = await request.json();
+    } catch {
+      body = {};
+    }
+    if (!body || typeof body !== 'object' || Array.isArray(body)) body = {};
     const keys = await accountApiKeys(env, accountId);
     const active = keys.filter((k) => !k.deleteAt);
     if (active.length >= MAX_USER_API_KEYS) {
@@ -8123,14 +8182,40 @@ async function handleApiKey(request, env, pathname) {
         count: active.length,
       });
     }
+    const keyName = String(body.name || '').trim().slice(0, 64) || 'API key';
+    const now = Date.now();
+    let expiresAt = 0;
+    const rawExpiry = body.expiresAt;
+    if (rawExpiry !== null && rawExpiry !== undefined && rawExpiry !== '') {
+      const parsed = (typeof rawExpiry === 'number' ||
+          /^\d+$/.test(String(rawExpiry)))
+        ? Number(rawExpiry)
+        : Date.parse(String(rawExpiry));
+      if (Number.isFinite(parsed) && parsed > 0) {
+        expiresAt = Math.floor(parsed);
+      }
+      if (!Number.isFinite(expiresAt) || expiresAt <= now) {
+        return jsonResponse(request, 400, {
+          error: 'Masa berlaku key harus di masa depan (atau never).',
+        });
+      }
+    }
+    const allowedModels = Array.isArray(body.allowedModels)
+      ? [...new Set(body.allowedModels
+          .map((m) => String(m || '').trim())
+          .filter(Boolean))].slice(0, 200)
+      : [];
     const rawKey = `pb_${crypto.randomUUID().replace(/-/g, '')}`;
     const keyHash = await hashApiKey(rawKey);
-    const now = Date.now();
     const keyData = {
+      id: crypto.randomUUID(),
       accountId,
       hash: keyHash,
+      name: keyName,
       prefix: rawKey.slice(0, 8),
       createdAt: now,
+      expiresAt: expiresAt || null,
+      allowedModels,
       deleteAt: null,
     };
     await pbStore(env).put(`apikey:${keyHash}`, JSON.stringify(keyData));
@@ -8140,14 +8225,26 @@ async function handleApiKey(request, env, pathname) {
       accountId,
       accountName: account.name || '',
       action: 'create',
+      keyId: keyData.id,
+      keyName,
       keyPrefix: rawKey.slice(0, 8),
+      expiresAt: keyData.expiresAt,
+      allowedModels,
       timestamp: now,
     };
     const existingLogs = await getJson(pbStore(env), 'apikey_logs', []);
     existingLogs.push(logEntry);
     if (existingLogs.length > 200) existingLogs.splice(0, existingLogs.length - 200);
     await pbStore(env).put('apikey_logs', JSON.stringify(existingLogs));
-    return jsonResponse(request, 200, { ok: true, apiKey: rawKey, prefix: rawKey.slice(0, 8) });
+    return jsonResponse(request, 200, {
+      ok: true,
+      apiKey: rawKey,
+      prefix: rawKey.slice(0, 8),
+      id: keyData.id,
+      name: keyName,
+      expiresAt: keyData.expiresAt,
+      allowedModels,
+    });
   }
 
   // GET /api/auth/api-key — daftar key aktif (masked) + batas pembuatan.
@@ -8163,26 +8260,49 @@ async function handleApiKey(request, env, pathname) {
       limit: MAX_USER_API_KEYS,
       remaining: Math.max(0, MAX_USER_API_KEYS - active.length),
       keys: active.map((k) => ({
+        id: k.id,
+        name: k.name,
         prefix: k.prefix,
         createdAt: k.createdAt,
+        expiresAt: k.expiresAt,
+        allowedModels: k.allowedModels,
       })),
     });
   }
 
-  // DELETE /api/auth/api-key — mark for deletion (3-day cooldown)
+  // DELETE /api/auth/api-key — mark for deletion (3-day cooldown).
+  // Body opsional { id } untuk memilih key tertentu; tanpa id = key aktif
+  // pertama (kompatibel dengan klien lama).
   if (pathname === '/api/auth/api-key' && request.method === 'DELETE') {
+    let body = {};
+    try {
+      body = await request.json();
+    } catch {
+      body = {};
+    }
+    const wantedId = body && body.id ? String(body.id) : '';
     const list = await pbStore(env).list({ prefix: 'apikey:' });
     for (const k of list.keys) {
       const keyData = await getJson(pbStore(env), k.name, null);
-      if (keyData && keyData.accountId === accountId && !keyData.deleteAt) {
-        keyData.deleteAt = Date.now() + 3 * 24 * 60 * 60 * 1000; // 3 days
-        await pbStore(env).put(k.name, JSON.stringify(keyData));
-        return jsonResponse(request, 200, {
-          ok: true,
-          message: 'API key scheduled for deletion in 3 days.',
-          deleteAt: keyData.deleteAt,
-        });
-      }
+      if (!keyData || keyData.accountId !== accountId || keyData.deleteAt) continue;
+      const keyId = String(
+        keyData.id || k.name.replace(/^apikey:/, '').slice(0, 12));
+      if (wantedId && keyId !== wantedId) continue;
+      keyData.deleteAt = Date.now() + 3 * 24 * 60 * 60 * 1000; // 3 days
+      await pbStore(env).put(k.name, JSON.stringify(keyData));
+      // Audit log ikut dibersihkan supaya daftar log = daftar key nyata.
+      await removeApiKeyLogs(env, {
+        keyId,
+        accountId,
+        prefix: String(keyData.prefix || ''),
+      });
+      return jsonResponse(request, 200, {
+        ok: true,
+        id: keyId,
+        prefix: keyData.prefix || '',
+        message: 'API key scheduled for deletion in 3 days.',
+        deleteAt: keyData.deleteAt,
+      });
     }
     return jsonResponse(request, 404, { error: 'No active API key found.' });
   }
@@ -8473,6 +8593,7 @@ async function handleGateway(request, env, pathname) {
   if (!auth.account) {
     return jsonResponse(request, auth.status || 401, {
       error: auth.error || 'Invalid API key.',
+      ...(auth.code ? { code: auth.code } : {}),
       ...(auth.deleteAt ? { deleteAt: auth.deleteAt } : {}),
     });
   }
@@ -9007,23 +9128,36 @@ async function handleGateway(request, env, pathname) {
       });
     }
     const modelId = String(modelConfig.modelId);
-    // SATU pembatasan model global untuk SEMUA API key user (diatur admin).
+    // Pembatasan model untuk API key:
+    //  - global dari admin (berlaku untuk semua key), dan
+    //  - per key (daftar model yang dipilih saat key dibuat).
+    // Kalau keduanya aktif, model harus ada di KEDUA daftar.
     // Session login dari aplikasi web TIDAK kena pembatasan ini.
-    if (auth.viaApiKey && config.apiKeyModelsRestricted) {
-      const allowed = Array.isArray(config.apiKeyAllowedModels)
+    if (auth.viaApiKey) {
+      const meta = auth.apiKeyMeta || {};
+      const keyAllowed = Array.isArray(meta.allowedModels)
+        ? meta.allowedModels.map((m) => String(m || '')).filter(Boolean) : [];
+      const globalRestricted = !!config.apiKeyModelsRestricted;
+      const globalAllowed = Array.isArray(config.apiKeyAllowedModels)
         ? config.apiKeyAllowedModels : [];
       const alias = publicAliases.get(modelId) || '';
       const backend = backendModelName(modelConfig.backendModelId || modelId);
-      if (!allowed.includes(modelId) &&
-          !allowed.includes(alias) &&
-          !allowed.includes(wantedModel) &&
-          !allowed.includes(backend)) {
+      const matches = (list) => list.includes(modelId) ||
+        (alias && list.includes(alias)) ||
+        list.includes(wantedModel) || list.includes(backend);
+      const blockedByGlobal = globalRestricted && !matches(globalAllowed);
+      const blockedByKey = keyAllowed.length > 0 && !matches(keyAllowed);
+      if (blockedByGlobal || blockedByKey) {
+        const keyLabel = String(meta.name || 'API key ini');
         return jsonResponse(request, 403, {
           error: `Model "${modelConfig.name || modelId}" tidak diizinkan ` +
-            'untuk API key ini. Minta admin mengubah daftar model yang ' +
-            'diizinkan.',
+            `untuk ${keyLabel}. ` +
+            (blockedByGlobal
+              ? 'Minta admin mengubah daftar model yang diizinkan.'
+              : 'Ubah daftar model yang diizinkan pada key tersebut.'),
           code: 'api_key_model_not_allowed',
           model: modelId,
+          scope: blockedByGlobal ? 'global' : 'key',
         });
       }
     }
@@ -10266,9 +10400,31 @@ async function handleServerModels(request, env, pathname) {
   }
 
   // GET /api/admin/api-key-logs
+  // Hanya tampilkan log milik key yang masih ada (dan tanpa duplikat), supaya
+  // jumlahnya sama dengan daftar key di web/app. Key lama yang sudah dihapus
+  // tidak lagi muncul sebagai baris log.
   if (pathname === '/api/admin/api-key-logs' && request.method === 'GET') {
     const logs = await getJson(pbStore(env), 'apikey_logs', []);
-    return jsonResponse(request, 200, { logs: logs.slice().reverse() });
+    const liveKeys = await pbStore(env).list({ prefix: 'apikey:' });
+    const live = new Set();
+    for (const k of liveKeys.keys) {
+      const keyData = await getJson(pbStore(env), k.name, null);
+      if (keyData && keyData.prefix) {
+        live.add(`${keyData.accountId || ''}\u0000${keyData.prefix}`);
+      }
+    }
+    const seen = new Set();
+    const cleaned = [];
+    for (const entry of logs.slice().sort(
+      (a, b) => Number(b.timestamp || 0) - Number(a.timestamp || 0))) {
+      const sig = `${entry.accountId || ''}\u0000${entry.keyPrefix || ''}`;
+      if (!live.has(sig)) continue;
+      const dedupe = `${sig}\u0000${entry.action || ''}`;
+      if (seen.has(dedupe)) continue;
+      seen.add(dedupe);
+      cleaned.push(entry);
+    }
+    return jsonResponse(request, 200, { logs: cleaned });
   }
 
   // DELETE /api/admin/api-key-logs — hapus satu entri (body {id}) atau

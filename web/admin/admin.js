@@ -162,36 +162,45 @@ async function loadModelSkills() {
   }
 }
 
+// Daftar model publik yang sama persis dengan yang dilihat user di aplikasi
+// (/api/auth/config). Dipakai semua dropdown model di dashboard supaya
+// jumlah dan id-nya tidak pernah berbeda dengan halaman web.
+async function publicModelOptions() {
+  const cfg = await api('GET', '/api/auth/config');
+  const models = Array.isArray(cfg && cfg.models) ? cfg.models : [];
+  const seen = new Set();
+  const out = [];
+  for (const m of models) {
+    const id = String((m && m.modelId) || '').trim();
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    // `aliases` = id lain yang diterima gateway untuk model yang sama
+    // (id publik lama / nama backend), supaya centang lama tidak hilang.
+    const aliases = [id, String((m && m.backendModelId) || '').trim()]
+      .filter((v, i, arr) => v && arr.indexOf(v) === i);
+    out.push({ id, label: String((m && m.name) || id), aliases });
+  }
+  return out;
+}
+
+// Opsi model terakhir yang dirender, dipakai saat menyimpan supaya id lama
+// yang sudah dicentang admin tidak berubah bentuk.
+let keyModelOptions = [];
+
 // Akses model untuk API key — SATU pengaturan global (bukan per key).
 async function loadKeyModelAccess() {
   const box = $('keyAllowedModels');
   if (!box) return;
   try {
-    const [modelData, providerData] = await Promise.all([
-      api('GET', '/api/admin/server-models').catch(() => ({ models: [] })),
-      api('GET', '/api/admin/api-providers').catch(() => ({ providers: [] })),
-    ]);
-    const options = [];
-    for (const m of (modelData.models || [])) {
-      if (m.modelId) options.push({ id: m.modelId, label: m.name || m.modelId });
-    }
-    for (const p of (providerData.providers || [])) {
-      const list = Array.isArray(p.models) && p.models.length
-        ? p.models
-        : [{ key: 'default', modelId: p.model, name: p.name || p.model }];
-      for (const m of list) {
-        if (!m || !m.modelId) continue;
-        const id = (list.length === 1 && m.key === 'default')
-          ? 'api:' + p.id : 'api:' + p.id + ':' + m.key;
-        options.push({ id, label: m.name || m.modelId });
-      }
-    }
+    const options = await publicModelOptions();
+    keyModelOptions = options;
     const allowed = Array.isArray(config.apiKeyAllowedModels)
       ? config.apiKeyAllowedModels : [];
     box.innerHTML = options.map((o) =>
       '<label class="switch" style="margin:2px 0">' +
       '<input type="checkbox" data-key-model value="' + escapeAttr(o.id) + '"' +
-      (allowed.includes(o.id) ? ' checked' : '') + '>' +
+      ((o.aliases || [o.id]).some((a) => allowed.includes(a))
+        ? ' checked' : '') + '>' +
       '<span>' + escapeHtml(o.label) + ' <span class="mono">' +
       escapeHtml(o.id) + '</span></span></label>'
     ).join('') || '<span class="hint">Belum ada model di dashboard.</span>';
@@ -202,8 +211,18 @@ async function loadKeyModelAccess() {
 }
 
 $('saveKeyModelAccess').addEventListener('click', async () => {
-  const allowed = Array.from($('keyAllowedModels').querySelectorAll(
-    'input[data-key-model]:checked')).map((el) => el.value);
+  const checked = new Set(Array.from($('keyAllowedModels').querySelectorAll(
+    'input[data-key-model]:checked')).map((el) => el.value));
+  const previous = Array.isArray(config.apiKeyAllowedModels)
+    ? config.apiKeyAllowedModels : [];
+  const allowed = [];
+  for (const o of keyModelOptions) {
+    if (!checked.has(o.id)) continue;
+    // Pertahankan id lama yang sudah tersimpan (alias/backend) agar
+    // pembatasan yang sudah jalan tidak berubah bentuk.
+    const keep = (o.aliases || []).find((a) => previous.includes(a));
+    allowed.push(keep || o.id);
+  }
   try {
     await api('PATCH', '/api/admin/config', {
       apiKeyModelsRestricted: $('cfgKeyModelsRestricted').checked,
@@ -222,26 +241,11 @@ $('saveKeyModelAccess').addEventListener('click', async () => {
 // Ambil model langsung dari endpoint — tidak bergantung tab yang pernah
 // dibuka, supaya dropdown bot selalu terisi.
 async function dbModelOptions() {
-  const [modelData, providerData] = await Promise.all([
-    api('GET', '/api/admin/server-models').catch(() => ({ models: [] })),
-    api('GET', '/api/admin/api-providers').catch(() => ({ providers: [] })),
-  ]);
-  const out = [];
-  for (const m of (modelData.models || [])) {
-    if (m.modelId) out.push({ id: m.modelId, label: m.name || m.modelId });
+  try {
+    return await publicModelOptions();
+  } catch (_) {
+    return [];
   }
-  for (const p of (providerData.providers || [])) {
-    const list = Array.isArray(p.models) && p.models.length
-      ? p.models
-      : [{ key: 'default', modelId: p.model, name: p.name || p.model }];
-    for (const m of list) {
-      if (!m || !m.modelId) continue;
-      const id = (list.length === 1 && m.key === 'default')
-        ? 'api:' + p.id : 'api:' + p.id + ':' + m.key;
-      out.push({ id, label: m.name || m.modelId });
-    }
-  }
-  return out;
 }
 
 async function loadDbAccess() {
@@ -3744,7 +3748,9 @@ async function loadApiKeyLogs() {
       return '<tr>' +
         '<td>' + escapeHtml(ts) + '</td>' +
         '<td>' + escapeHtml(l.accountName || l.accountId || '') + '</td>' +
-        '<td>' + escapeHtml(l.action || '') + '</td>' +
+        '<td>' + escapeHtml(l.action || '') +
+          (l.keyName ? ' <span class="tag">' +
+            escapeHtml(l.keyName) + '</span>' : '') + '</td>' +
         '<td><code>' + escapeHtml(l.keyPrefix || '') + '</code></td>' +
         '<td class="actions">' +
         '<button class="danger" data-log-del="' + escapeAttr(l.id || '') +

@@ -9,6 +9,7 @@ import '../core/constants.dart';
 import '../core/api_origin.dart';
 import '../core/haptics.dart';
 import '../core/ui.dart';
+import '../models/api_key_info.dart';
 import '../models/usage_stats.dart';
 import '../services/hive_service.dart';
 import '../services/app_log_service.dart';
@@ -95,6 +96,8 @@ class SettingsController extends GetxController {
   // API key milik user untuk gateway AI (dibuat di Settings).
   final userApiKey = ''.obs;
   final userApiKeyPrefix = ''.obs;
+  // Semua key aktif milik akun (nama, masa berlaku, model yang diizinkan).
+  final apiKeys = <ApiKeyInfo>[].obs;
   final apiKeyBusy = false.obs;
   final apiKeyTestResult = ''.obs;
   // Batas API key aktif per akun (mengikuti worker: maksimal 3).
@@ -1113,12 +1116,14 @@ class SettingsController extends GetxController {
   /// Muat status API key sekali saat halaman Settings dibuka.
   Future<void> ensureApiKeyStatusLoaded() async {
     if (_apiKeyStatusLoaded) return;
-    _apiKeyStatusLoaded = true;
     // Statistik pemakaian dimuat lewat microtask supaya tidak mengubah
     // observable saat build (GetX menolak setState selama build).
     unawaited(Future<void>.microtask(loadUsageStats));
     if (!isLoggedInForApiKey) return;
-    await refreshUserApiKeyStatus();
+    // Cache hanya kalau berhasil; kalau jaringan gagal, bukaan berikutnya
+    // mencoba lagi supaya daftar key tidak tertinggal kosong.
+    final error = await refreshUserApiKeyStatus();
+    _apiKeyStatusLoaded = error == null;
   }
 
   /// Cek apakah akun ini sudah punya API key aktif (prefix saja).
@@ -1142,6 +1147,13 @@ class SettingsController extends GetxController {
       if (data is! Map) return 'Respons server tidak valid.';
       apiKeyLimit.value =
           (data['limit'] is num) ? (data['limit'] as num).toInt() : 3;
+      final rawKeys = data['keys'];
+      apiKeys.assignAll(rawKeys is List
+          ? rawKeys
+              .whereType<Map>()
+              .map(ApiKeyInfo.fromJson)
+              .toList(growable: false)
+          : const <ApiKeyInfo>[]);
       if (data['hasKey'] == true) {
         apiKeyCount.value =
             (data['count'] is num) ? (data['count'] as num).toInt() : 1;
@@ -1150,6 +1162,7 @@ class SettingsController extends GetxController {
             AppConstants.keyUserApiKeyPrefix, userApiKeyPrefix.value);
       } else {
         apiKeyCount.value = 0;
+        apiKeys.clear();
         userApiKeyPrefix.value = '';
         userApiKey.value = '';
         await _secure.write(AppConstants.keyUserApiKey, '');
@@ -1163,7 +1176,11 @@ class SettingsController extends GetxController {
 
   /// Buat API key baru. Key mentah hanya dikembalikan sekali oleh server,
   /// jadi langsung disimpan terenkripsi di perangkat.
-  Future<String?> createUserApiKey() async {
+  Future<String?> createUserApiKey({
+    String name = '',
+    int expiresAt = 0,
+    List<String> allowedModels = const <String>[],
+  }) async {
     final token = _sessionTokenForApiKey;
     if (token.isEmpty) return 'Login Discord dulu untuk membuat API key.';
     if (apiKeyBusy.value) return null;
@@ -1171,7 +1188,15 @@ class SettingsController extends GetxController {
     try {
       final res = await http.post(
         Uri.parse('$apiOrigin/api/auth/api-key'),
-        headers: {'Authorization': 'Bearer $token'},
+        headers: {
+          'Authorization': 'Bearer $token',
+          'Content-Type': 'application/json',
+        },
+        body: jsonEncode({
+          'name': name,
+          'expiresAt': expiresAt > 0 ? expiresAt : null,
+          'allowedModels': allowedModels,
+        }),
       ).timeout(const Duration(seconds: 20));
       if (res.statusCode != 200) {
         String message = '';
@@ -1195,9 +1220,9 @@ class SettingsController extends GetxController {
       if (key.isEmpty) return 'Server tidak mengembalikan API key.';
       userApiKey.value = key;
       userApiKeyPrefix.value = prefix;
-      apiKeyCount.value += 1;
       await _secure.write(AppConstants.keyUserApiKey, key);
       await _hive.setSetting(AppConstants.keyUserApiKeyPrefix, prefix);
+      await refreshUserApiKeyStatus();
       return null;
     } catch (e) {
       return 'Tidak bisa membuat API key: $e';
@@ -1212,30 +1237,40 @@ class SettingsController extends GetxController {
   Future<void> clearLocalApiKeyOnLogout() async {
     userApiKey.value = '';
     userApiKeyPrefix.value = '';
+    apiKeys.clear();
     apiKeyTestResult.value = '';
     await _secure.write(AppConstants.keyUserApiKey, '');
     await _hive.setSetting(AppConstants.keyUserApiKeyPrefix, '');
   }
 
-  /// Hapus API key (server memberi masa tenggang 3 hari).
-  Future<String?> deleteUserApiKey() async {
+  /// Hapus API key (server memberi masa tenggang 3 hari). [id] memilih key
+  /// tertentu; kosong = key pertama (kompatibel dengan klien lama).
+  Future<String?> deleteUserApiKey({String id = ''}) async {
     final token = _sessionTokenForApiKey;
     if (token.isEmpty) return 'Login Discord dulu.';
+    final currentPrefix = userApiKeyPrefix.value;
+    final removed = apiKeys.where((k) => id.isEmpty || k.id == id).toList();
+    final removedCurrent = removed.isEmpty ||
+        removed.any((k) => k.prefix == currentPrefix);
     apiKeyBusy.value = true;
     try {
       final res = await http.delete(
         Uri.parse('$apiOrigin/api/auth/api-key'),
-        headers: {'Authorization': 'Bearer $token'},
+        headers: {
+          'Authorization': 'Bearer $token',
+          'Content-Type': 'application/json',
+        },
+        body: id.isEmpty ? null : jsonEncode({'id': id}),
       ).timeout(const Duration(seconds: 20));
       if (res.statusCode != 200) {
         return 'Gagal menghapus API key (${res.statusCode}): ${res.body}';
       }
-      userApiKey.value = '';
-      userApiKeyPrefix.value = '';
-      if (apiKeyCount.value > 0) apiKeyCount.value -= 1;
-      await _secure.write(AppConstants.keyUserApiKey, '');
-      await _hive.setSetting(AppConstants.keyUserApiKeyPrefix, '');
-      apiKeyTestResult.value = '';
+      if (removedCurrent) {
+        userApiKey.value = '';
+        await _secure.write(AppConstants.keyUserApiKey, '');
+        apiKeyTestResult.value = '';
+      }
+      await refreshUserApiKeyStatus();
       return null;
     } catch (e) {
       return 'Tidak bisa menghapus API key: $e';

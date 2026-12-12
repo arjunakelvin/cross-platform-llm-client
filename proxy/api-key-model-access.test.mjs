@@ -68,12 +68,17 @@ function call(env, path, options = {}) {
   }), env);
 }
 
-async function createKey(env) {
+async function createKeyWith(env, body) {
   const res = await call(env, '/api/auth/api-key', {
     method: 'POST',
     headers: { Authorization: `Bearer ${SESSION}` },
+    body: body === undefined ? undefined : JSON.stringify(body),
   });
-  return (await res.json()).apiKey;
+  return res.json();
+}
+
+async function createKey(env) {
+  return (await createKeyWith(env)).apiKey;
 }
 
 function mockUpstream() {
@@ -104,6 +109,85 @@ function chat(env, model, bearer) {
     }),
   });
 }
+
+test('daftar model per key hanya membatasi key itu sendiri', async () => {
+  const { store, env } = makeEnv();
+  seed(store);
+  const keyA = (await createKeyWith(env, {
+    name: 'Key terbatas',
+    allowedModels: [ALLOWED],
+  })).apiKey;
+  const keyB = (await createKeyWith(env, { name: 'Key bebas' })).apiKey;
+
+  const restore = mockUpstream();
+  try {
+    assert.equal((await chat(env, ALLOWED, keyA)).status, 200);
+    const blocked = await chat(env, BLOCKED, keyA);
+    const body = await blocked.json();
+    assert.equal(blocked.status, 403, JSON.stringify(body));
+    assert.equal(body.code, 'api_key_model_not_allowed');
+    assert.equal(body.scope, 'key');
+    assert.equal((await chat(env, BLOCKED, keyB)).status, 200);
+  } finally {
+    restore();
+  }
+});
+
+test('id model dari /api/auth/config cocok dengan pembatasan', async () => {
+  const { store, env } = makeEnv();
+  seed(store);
+  const apiKey = await createKey(env);
+
+  const cfgRes = await call(env, '/api/auth/config');
+  const cfg = await cfgRes.json();
+  const ids = (cfg.models || []).map((m) => String(m.modelId));
+  assert.ok(ids.length >= 2, 'config mengembalikan model');
+  const allowed = ids[0];
+  const blocked = ids.find((id) => id !== allowed);
+
+  const saved = await call(env, '/api/admin/config', {
+    method: 'PATCH',
+    headers: { 'X-Admin-Key': ADMIN_KEY, 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      apiKeyModelsRestricted: true,
+      apiKeyAllowedModels: [allowed],
+    }),
+  });
+  assert.equal(saved.status, 200);
+
+  const restore = mockUpstream();
+  try {
+    assert.equal((await chat(env, allowed, apiKey)).status, 200,
+      'alias dari config diizinkan');
+    const blockedRes = await chat(env, blocked, apiKey);
+    assert.equal(blockedRes.status, 403, JSON.stringify(await blockedRes.json()));
+  } finally {
+    restore();
+  }
+});
+
+test('log API key hanya menampilkan key yang masih ada', async () => {
+  const { store, env } = makeEnv();
+  seed(store);
+  await createKeyWith(env, { name: 'satu' });
+  await createKeyWith(env, { name: 'dua' });
+
+  // Data lama: duplikat entri dan log untuk key yang sudah tidak ada.
+  const logs = JSON.parse(store.get('apikey_logs'));
+  logs.push({ ...logs[0] });
+  logs.push({
+    id: 'stale', accountId: 'u1', action: 'create', keyPrefix: 'pb_stale',
+  });
+  store.set('apikey_logs', JSON.stringify(logs));
+
+  const res = await call(env, '/api/admin/api-key-logs', {
+    headers: { 'X-Admin-Key': ADMIN_KEY },
+  });
+  const body = await res.json();
+  assert.equal(res.status, 200);
+  assert.equal(body.logs.length, 2, 'duplikat & key hantu tidak ditampilkan');
+  assert.ok(!body.logs.some((l) => l.keyPrefix === 'pb_stale'));
+});
 
 test('satu setting global membatasi semua API key; web tetap bebas', async () => {
   const { store, env } = makeEnv();

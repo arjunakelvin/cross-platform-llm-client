@@ -266,6 +266,99 @@ async function createKey(env, token) {
   return (await res.json()).apiKey;
 }
 
+test('key menyimpan nama, masa berlaku, dan model yang diizinkan', async () => {
+  const { store, env } = makeEnv();
+  const { token } = seedSession(store);
+  const expiresAt = Date.now() + 86400000;
+  const created = await call(env, '/api/auth/api-key', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}` },
+    body: JSON.stringify({
+      name: 'CLI laptop',
+      expiresAt,
+      allowedModels: ['uji:model-satu:free', 'uji:model-dua:free'],
+    }),
+  });
+  const body = await created.json();
+  assert.equal(created.status, 200, JSON.stringify(body));
+  assert.equal(body.name, 'CLI laptop');
+  assert.equal(body.expiresAt, expiresAt);
+  assert.deepEqual(body.allowedModels,
+    ['uji:model-satu:free', 'uji:model-dua:free']);
+
+  const list = await call(env, '/api/auth/api-key', {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  const status = await list.json();
+  assert.equal(status.keys.length, 1);
+  assert.equal(status.keys[0].name, 'CLI laptop');
+  assert.equal(status.keys[0].expiresAt, expiresAt);
+  assert.equal(status.keys[0].allowedModels.length, 2);
+  assert.equal(status.keys[0].id, body.id);
+});
+
+test('membuat key dengan masa berlaku lampau ditolak', async () => {
+  const { store, env } = makeEnv();
+  const { token } = seedSession(store);
+  const res = await call(env, '/api/auth/api-key', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}` },
+    body: JSON.stringify({ name: 'Basi', expiresAt: Date.now() - 1000 }),
+  });
+  assert.equal(res.status, 400);
+  assert.match((await res.json()).error, /masa depan|never/i);
+});
+
+test('key kedaluwarsa ditolak gateway lalu dihapus', async () => {
+  const { store, env } = makeEnv();
+  const { token } = seedSession(store);
+  seedGatewayModel(store);
+  const apiKey = await createKey(env, token);
+  const keyEntry = [...store.entries()]
+    .find(([k]) => k.startsWith('apikey:'));
+  assert.ok(keyEntry, 'key tersimpan di KV');
+  const keyData = JSON.parse(keyEntry[1]);
+  keyData.expiresAt = Date.now() - 1;
+  store.set(keyEntry[0], JSON.stringify(keyData));
+
+  const res = await call(env, '/api/gateway/models', {
+    headers: { Authorization: `Bearer ${apiKey}` },
+  });
+  const body = await res.json();
+  assert.equal(res.status, 401, JSON.stringify(body));
+  assert.equal(body.code, 'api_key_expired');
+  assert.equal(store.has(keyEntry[0]), false, 'key kedaluwarsa dibersihkan');
+});
+
+test('DELETE memilih key lewat id, bukan selalu key pertama', async () => {
+  const { store, env } = makeEnv();
+  const { token } = seedSession(store);
+  const first = await call(env, '/api/auth/api-key', {
+    method: 'POST', headers: { Authorization: `Bearer ${token}` },
+    body: JSON.stringify({ name: 'pertama' }),
+  });
+  const second = await call(env, '/api/auth/api-key', {
+    method: 'POST', headers: { Authorization: `Bearer ${token}` },
+    body: JSON.stringify({ name: 'kedua' }),
+  });
+  const firstBody = await first.json();
+  const secondBody = await second.json();
+
+  const removed = await call(env, '/api/auth/api-key', {
+    method: 'DELETE',
+    headers: { Authorization: `Bearer ${token}` },
+    body: JSON.stringify({ id: secondBody.id }),
+  });
+  assert.equal(removed.status, 200);
+
+  const list = await call(env, '/api/auth/api-key', {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  const status = await list.json();
+  assert.equal(status.count, 1);
+  assert.equal(status.keys[0].id, firstBody.id);
+});
+
 test('maksimal 3 API key aktif per akun', async () => {
   const { store, env } = makeEnv();
   const { token } = seedSession(store);
