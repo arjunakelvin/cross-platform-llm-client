@@ -795,6 +795,11 @@ class ModelView extends GetView<ModelController> {
         'tools' => 'Tools',
         'audio' => 'Audio',
         'video' => 'Video',
+        'text-to-image' => 'Teks -> Gambar',
+        'image-to-video' => 'Gambar -> Video',
+        'text-to-voice' => 'Teks -> Suara',
+        'video-to-voice' => 'Video -> Suara',
+        'video-to-video' => 'Video -> Video',
         _ => cap.isEmpty ? '' : cap[0].toUpperCase() + cap.substring(1),
       };
 
@@ -806,6 +811,7 @@ class ModelView extends GetView<ModelController> {
         name: model.displayName,
         runtime: model.runtime,
         capabilities: model.capabilities,
+        transitions: model.capabilities,
       );
 
   /// Teks sisa RPM untuk satu model (counter gateway per akun, per model).
@@ -1009,6 +1015,9 @@ class ModelView extends GetView<ModelController> {
                       if (meta.isNotEmpty) AppTag(meta),
                       AppTag(_capabilityOf(model).outputLabel,
                           color: t.accent),
+                      if (_capabilityOf(model).transitionLabels.isNotEmpty)
+                        AppTag(_capabilityOf(model).transitionLabel,
+                            color: t.accent),
                       for (final cap in model.capabilities
                           .where((c) =>
                               !const {'text', 'image', 'audio', 'video'}

@@ -1992,6 +1992,7 @@ class ChatController extends GetxController {
             name: model.displayName,
             runtime: model.runtime,
             capabilities: model.capabilities,
+            transitions: model.capabilities,
           );
         }
       }

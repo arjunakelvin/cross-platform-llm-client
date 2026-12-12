@@ -2014,6 +2014,11 @@ function capabilityLabel(value) {
     tools: 'Tools',
     audio: 'Audio',
     video: 'Video',
+    'text-to-image': 'Teks -> Gambar',
+    'image-to-video': 'Gambar -> Video',
+    'text-to-voice': 'Teks -> Suara',
+    'video-to-voice': 'Video -> Suara',
+    'video-to-video': 'Video -> Video',
   }[String(value || '').toLowerCase()]) || escapeHtml(String(value || ''));
 }
 function capabilityChips(model) {

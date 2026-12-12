@@ -1792,6 +1792,8 @@ function cleanPricing(raw, fallback) {
 /// Kemampuan model yang dikenal aplikasi (dipakai sebagai filter).
 const KNOWN_CAPABILITIES = [
   'text', 'vision', 'image', 'audio', 'video', 'tools', 'file', 'pdf',
+  'text-to-image', 'image-to-video', 'text-to-voice', 'video-to-voice',
+  'video-to-video',
 ];
 
 /// Sanitasi daftar kemampuan model. Default: teks.
@@ -2328,7 +2330,36 @@ async function fetchProviderModelMetadata(provider) {
 /// output_modalities provider + deteksi nama model. Admin tidak perlu
 /// mencentang manual: nilai bawaan ['text'] (atau flag capabilitiesAuto)
 /// ditimpa deteksi; kemampuan yang diset eksplisit oleh admin dipertahankan.
+/// Token nama model yang menunjukkan transisi input->output
+/// (text-to-image, image-to-video, text-to-voice, video-to-voice).
+function transitionTokensFromName(haystack) {
+  const tokens = [];
+  if (/text[- ]?to[- ]?image|t2i/.test(haystack)) tokens.push('text-to-image');
+  if (/image[- ]?to[- ]?video|img2vid|i2v/.test(haystack)) tokens.push('image-to-video');
+  if (/text[- ]?to[- ]?voice|txt[- ]?to[- ]?voice/.test(haystack)) {
+    tokens.push('text-to-voice');
+  }
+  if (/video[- ]?to[- ]?voice|v2v/.test(haystack)) tokens.push('video-to-voice');
+  if (/video[- ]?to[- ]?video/.test(haystack)) tokens.push('video-to-video');
+  return tokens;
+}
+
 function detectModelCapabilities(model, outputModalities) {
+  const haystack =
+    `${model && model.modelId || ''} ${model && model.backendModelId || ''} ` +
+    `${model && model.name || ''}`.toLowerCase();
+  const caps = detectModelCapabilitiesByName(model, outputModalities);
+  const seen = new Set(caps);
+  for (const token of transitionTokensFromName(haystack)) {
+    if (!seen.has(token)) {
+      seen.add(token);
+      caps.push(token);
+    }
+  }
+  return caps;
+}
+
+function detectModelCapabilitiesByName(model, outputModalities) {
   if (Array.isArray(outputModalities) && outputModalities.length) {
     const clean = [...new Set(outputModalities
       .map((v) => String(v || '').trim().toLowerCase())

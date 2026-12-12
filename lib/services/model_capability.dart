@@ -3,7 +3,7 @@ import '../models/ai_model.dart';
 /// Jenis keluaran (output) sebuah model.
 ///
 /// Dipakai untuk mendeteksi otomatis apakah model bisa menulis teks/dokumen
-/// atau hanya menghasilkan media (gambar/audio/video) — mirip label
+/// atau hanya menghasilkan media (gambar/audio/video) - mirip label
 /// "output modalities" di OpenRouter.
 enum ModelOutputKind { text, image, audio, video }
 
@@ -14,6 +14,7 @@ class ModelCapabilityProfile {
     required this.outputs,
     this.inputs = const <ModelOutputKind>{},
     this.source = '',
+    this.explicitTransitions = const <String>{},
   });
 
   /// Nama model yang ditampilkan ke user (boleh kosong).
@@ -28,15 +29,48 @@ class ModelCapabilityProfile {
   /// Sumber deteksi: `dashboard`, `provider`, `nama model`, `lokal`, dsb.
   final String source;
 
+  /// Transisi input->output yang ditentukan eksplisit
+  /// (mis. dari metadata provider / token nama model).
+  final Set<String> explicitTransitions;
+
   bool get canWriteText => outputs.contains(ModelOutputKind.text);
   bool get canGenerateImage => outputs.contains(ModelOutputKind.image);
   bool get canGenerateAudio => outputs.contains(ModelOutputKind.audio);
   bool get canGenerateVideo => outputs.contains(ModelOutputKind.video);
 
+  /// Deteksi otomatis: pasangan input -> output yang terbentuk dari
+  /// kombinasi inputs dan outputs. Ini juga mengikuti transisi eksplisit.
+  bool get canTextToImage =>
+      canGenerateImage || explicitTransitions.contains('text->image');
+  bool get canImageToVideo =>
+      (inputs.contains(ModelOutputKind.image) && canGenerateVideo) ||
+      explicitTransitions.contains('image->video');
+  bool get canTextToVoice =>
+      (canGenerateAudio && !inputs.contains(ModelOutputKind.audio)) ||
+      explicitTransitions.contains('text->audio');
+  bool get canVideoToVoice =>
+      (inputs.contains(ModelOutputKind.video) && canGenerateAudio) ||
+      explicitTransitions.contains('video->audio');
+  bool get canVideoToVideo =>
+      (inputs.contains(ModelOutputKind.video) && canGenerateVideo) ||
+      explicitTransitions.contains('video->video');
+
+  List<String> get transitionLabels {
+    final labels = <String>[];
+    if (canTextToImage) labels.add('Teks -> Gambar');
+    if (canImageToVideo) labels.add('Gambar -> Video');
+    if (canTextToVoice) labels.add('Teks -> Suara');
+    if (canVideoToVoice) labels.add('Video -> Suara');
+    if (canVideoToVideo && !canImageToVideo) labels.add('Video -> Video');
+    return labels;
+  }
+
+  String get transitionLabel => transitionLabels.join(' + ');
+
   /// Model yang sama sekali tidak bisa menulis teks (hanya media).
   bool get isMediaOnly => !canWriteText;
 
-  /// Label ringkas untuk UI, mis. "Gambar" atau "Teks + Gambar".
+  /// Label ringkas untuk UI, mis. "Teks + Gambar".
   String get outputLabel {
     if (outputs.isEmpty) return 'Tidak diketahui';
     // Urutan tampil: teks dulu, lalu media.
@@ -85,11 +119,11 @@ class ModelCapabilityProfile {
 /// Deteksi otomatis kemampuan model dari beberapa sumber, berurutan:
 ///
 /// 1. `outputModalities` (metadata provider, mis. OpenRouter
-///    `architecture.output_modalities`) — paling akurat.
+///    `architecture.output_modalities`).
 /// 2. `capabilities` dari dashboard admin (`text`, `image`, `vision`,
 ///    `file`, `pdf`, `tools`, `audio`, `video`).
 /// 3. Nama/ID model & runtime (fallback untuk model text-to-image populer
-///    seperti FLUX, DALL·E, Stable Diffusion, Imagen, Seedream, dsb).
+///    seperti FLUX, DALLA-E, Stable Diffusion, Imagen, Seedream, dsb).
 /// 4. Default: model teks (model chat biasa).
 ModelCapabilityProfile detectModelCapability({
   String id = '',
@@ -98,6 +132,7 @@ ModelCapabilityProfile detectModelCapability({
   List<String> capabilities = const <String>[],
   List<String> outputModalities = const <String>[],
   List<String> inputModalities = const <String>[],
+  List<String> transitions = const <String>[],
 }) {
   final haystack = '$id $name'.toLowerCase();
   final caps = capabilities
@@ -115,10 +150,29 @@ ModelCapabilityProfile detectModelCapability({
 
   final outputs = <ModelOutputKind>{};
   final inputs = <ModelOutputKind>{};
+  final explicitTransitions = transitions
+      .map(_normalizeTransition)
+      .where((value) => value.isNotEmpty)
+      .toSet();
+  // Transisi eksplisit juga bisa berasal dari token capability
+  // seperti `text-to-image`, `image-to-video`, `text-to-voice`, `video-to-voice`.
+  for (final cap in caps) {
+    final t = _transitionFromToken(cap);
+    if (t != null) explicitTransitions.add(t);
+  }
+  // Transisi eksplisit juga bisa berasal dari nama model, mis.
+  // `some-model-text-to-image` atau `image-to-video`.
+  for (final token in _transitionsFromHaystack(haystack)) {
+    explicitTransitions.add(token);
+  }
+
   var source = '';
 
-  if (ins.contains('image') || ins.contains('video')) {
+  if (ins.contains('image')) {
     inputs.add(ModelOutputKind.image);
+  }
+  if (ins.contains('video')) {
+    inputs.add(ModelOutputKind.video);
   }
   if (ins.contains('audio')) inputs.add(ModelOutputKind.audio);
   if (caps.contains('vision')) inputs.add(ModelOutputKind.image);
@@ -157,7 +211,7 @@ ModelCapabilityProfile detectModelCapability({
     outputs.add(ModelOutputKind.image);
   }
 
-  // Gemini Hydrogen multi-modal (teks + gambar + video) — sudah diketahui.
+  // Gemini Hydrogen multi-modal (teks + gambar + video) sudah diketahui.
   if (outputs.isEmpty && haystack.contains('hydrogen')) {
     source = source.isEmpty ? 'nama model' : source;
     outputs.add(ModelOutputKind.text);
@@ -165,7 +219,7 @@ ModelCapabilityProfile detectModelCapability({
     outputs.add(ModelOutputKind.video);
   }
 
-  // Fallback nama/ID model populer — ini yang membuat model text-to-image
+  // Fallback nama/ID model populer - ini yang membuat model text-to-image
   // tetap terdeteksi walau dashboard belum mengisi capabilities.
   if (outputs.isEmpty) {
     final media = _mediaKindFromName(haystack);
@@ -186,7 +240,62 @@ ModelCapabilityProfile detectModelCapability({
     outputs: outputs,
     inputs: inputs,
     source: source,
+    explicitTransitions: explicitTransitions,
   );
+}
+
+/// Deteksi transisi eksplisit dari nama model, mis. `text-to-image`,
+/// `txt to voice`, `image-to-video`, `video-to-voice`.
+List<String> _transitionsFromHaystack(String haystack) {
+  final tokens = <String>[];
+  if (RegExp(r'text[- ]?to[- ]?image|t2i').hasMatch(haystack)) {
+    tokens.add('text->image');
+  }
+  if (RegExp(r'image[- ]?to[- ]?video|img2vid|i2v').hasMatch(haystack)) {
+    tokens.add('image->video');
+  }
+  if (RegExp(r'text[- ]?to[- ]?voice|txt[- ]?to[- ]?voice').hasMatch(haystack)) {
+    tokens.add('text->audio');
+  }
+  if (RegExp(r'video[- ]?to[- ]?voice|v2v').hasMatch(haystack)) {
+    tokens.add('video->audio');
+  }
+  if (RegExp(r'video[- ]?to[- ]?video').hasMatch(haystack)) {
+    tokens.add('video->video');
+  }
+  return tokens;
+}
+
+/// Normalisasi string transisi seperti `text-to-image`, `txt to voice`,
+/// `image to video`, `video-to-voice`, `text->image`.
+String _normalizeTransition(String raw) {
+  final v = raw.trim().toLowerCase();
+  final parts = v
+      .split(RegExp(r'->|to'))
+      .map((p) => p.trim())
+      .where((p) => p.isNotEmpty)
+      .toList();
+  if (parts.length != 2) return '';
+  final from = _transitionSide(parts[0]);
+  final to = _transitionSide(parts[1]);
+  if (from == null || to == null) return '';
+  return '$from->$to';
+}
+
+String? _transitionSide(String s) {
+  if (s.contains('text') || s.contains('txt')) return 'text';
+  if (s.contains('image') || s.contains('img')) return 'image';
+  if (s.contains('video') || s.contains('vid')) return 'video';
+  if (s.contains('voice') || s.contains('audio') || s.contains('tts')) {
+    return 'audio';
+  }
+  return null;
+}
+
+/// Token capability khusus transisi, mis. `text-to-image`.
+String? _transitionFromToken(String token) {
+  final normalized = _normalizeTransition(token);
+  return normalized.isEmpty ? null : normalized;
 }
 
 /// Pola nama model media-only yang umum dipakai provider.
